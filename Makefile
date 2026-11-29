@@ -209,7 +209,7 @@ CLEAN_FILES = *.cat $(PYC_OBJS:.o=.d) pyc_runtime.o pyc_runtime.d libpyc_runtime
 .PHONY: all defaulttarget install deinstall dist clean realclean clean-tests \
         test test-core test-e2e test-unit test-ir test-dparse test_dparse \
         test-links test_links test-explorer test_explorer test_llvm test-ifa-llvm test_ifa_llvm \
-        $(IFALIB) pullifa pushifa diffifa show-sweep
+        pullifa pushifa diffifa show-sweep
 
 all: defaulttarget
 
@@ -261,8 +261,9 @@ pyc.o: LICENSE.i COPYRIGHT.i
 %.g.d_parser.cc: %.g
 	make_dparser -v -Xcc -I $<
 
-# IFA library is built by its own makefile; always recurse.
-$(IFALIB):
+# IFA library is built by its own makefile; always recurse (FORCE, not .PHONY,
+# so pyc relinks only when the sub-make actually changed the archive).
+$(IFALIB): FORCE
 	$(MAKE) -C $(IFA_DIR)
 
 # Manpage as cat-page (strip backspace overstrike from nroff output).
