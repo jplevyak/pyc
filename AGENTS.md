@@ -183,12 +183,12 @@ rather than failing — easy to read as "fine". Two habits follow:
 - Running `./test_pyc.py` alone is NOT the gate. It is one of the four
   things `test-core` does, which is itself one of four things `test`
   does. `make test` is what CI runs.
-- `test-ir` covers **17 phases**, and `./ifa-test --phase <name>` prints
+- `test-ir` covers **18 phases**, and `./ifa-test --phase <name>` prints
   a per-phase summary. Reading the tail of `make test-ir` shows you the
   LAST phase only. Check every phase's `failed:` line, or just trust
   `make test`'s exit code, which is the point of running it.
 
-Expected state when green: `ifa --test` 58/0; `test-ir` 0 failed, 0
+Expected state when green: `ifa --test` 58/0; `test-ir` 0 failed (all 18 phases), 0
 known; `test_pyc.py` 0 failed on both backends.
 
 **Touched a header? `make clean` first, before you trust any of it.**
