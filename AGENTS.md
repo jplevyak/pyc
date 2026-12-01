@@ -708,7 +708,7 @@ status. `ifa/issues/runstatus.sh` predates both.
 
 A pyc for someone else's machine is `make clean && make PORTABLE=1 dist`.
 It produces `dist/pyc-<version>-<os>-<arch>.tar.gz`, a relocatable
-install: `bin/pyc` linked statically (LLVM, Boehm GC, dparser, the C++
+install: `bin/pyc` linked statically (LLVM, Boehm GC, the in-tree dparser, the C++
 runtime; only libc and zstd stay dynamic), and `lib/pyc/` holding the
 library, the runtime and a static Boehm GC that the programs pyc builds
 link. pyc finds `lib/pyc` from its own location, so the tarball unpacks

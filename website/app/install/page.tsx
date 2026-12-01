@@ -25,7 +25,7 @@ export default function Install() {
     <>
       <PageHero title="Install pyc">
         Download a release for Linux or macOS and put it on your <code>PATH</code>, or build it
-        from source with clang, LLVM, the Boehm garbage collector and DParser.
+        from source with clang, LLVM and the Boehm garbage collector.
       </PageHero>
       <DocLayout toc={TOC}>
         <h2 id="download">Download a release</h2>
@@ -97,12 +97,6 @@ $ export PATH="$PWD/${releaseName('darwin', 'arm64')}/bin:$PATH"
           <li>
             <strong>Boehm GC</strong> (<code>libgc</code>, <code>libgccpp</code>)
           </li>
-          <li>
-            <strong>
-              <a href={DPARSER}>DParser</a>
-            </strong>
-            , built with GC support and installed
-          </li>
         </ul>
         <Code lang="shell" title="Ubuntu / Debian">{`
 $ sudo apt-get install clang-20 llvm-20-dev libgc-dev
@@ -119,15 +113,11 @@ $ sudo dnf install clang llvm-devel gc-devel
 
         <h2 id="build">Build from source</h2>
         <p>
-          The IFA analysis library ships inside the repository under <code>ifa/</code> and is
-          built automatically. Install DParser first:
+          The IFA analysis library and the <a href={DPARSER}>DParser</a> parser generator ship
+          inside the repository, under <code>ifa/</code> and <code>dparser/</code>, and are built
+          automatically:
         </p>
         <Code lang="shell">{`
-# 1. DParser, with garbage-collector support
-$ git clone ${DPARSER}.git
-$ cd dparser && sudo make install D_USE_GC=1 && cd ..
-
-# 2. pyc
 $ git clone ${GITHUB}.git
 $ cd pyc
 $ make

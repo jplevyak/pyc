@@ -85,14 +85,25 @@ IFA_LIB_DIR  = $(IFA_DIR)
 # directory that older configurations linked against is gone.
 PLIB_DIR     = $(IFA_DIR)/common
 
+# DParser is a git subtree (dparser/, like ifa/), built here with GC
+# support; its headers, archive and make_dparser are used, never an
+# installed copy. ifa/Makefile finds the same one as ../dparser.
+DPARSER_DIR  = $(CURDIR)/dparser
+DPARSER_LIB  = $(DPARSER_DIR)/libdparse_gc.a
+MAKE_DPARSER = $(DPARSER_DIR)/make_dparser
+export DPARSER_DIR
+
+# dparser's -I goes after ifa's (its directory also holds a parse.h and an
+# arg.h, which would shadow ifa's) and before /usr/local/include (where an
+# installed, older dparse.h may be).
 CFLAGS += -I$(PLIB_DIR) -I$(IFA_DIR) -I$(IFA_DIR)/if1 -I$(IFA_DIR)/frontend \
           -I$(IFA_DIR)/analysis -I$(IFA_DIR)/codegen -I$(IFA_DIR)/optimize \
-          -I/usr/local/include -I/opt/homebrew/include
+          -I$(DPARSER_DIR) -I/usr/local/include -I/opt/homebrew/include
 
 CFLAGS += -I./Python-2.7.18/Include -I./Python-2.7.18/PC
 
 CFLAGS += -DUSE_GC
-LIBS   += -L/opt/homebrew/lib -L/usr/local/lib -L$(IFA_LIB_DIR) -lifa_gc -lgc -lgccpp -ldparse_gc
+LIBS   += -L/opt/homebrew/lib -L/usr/local/lib -L$(IFA_LIB_DIR) -lifa_gc -lgc -lgccpp
 IFALIB  = $(IFA_LIB_DIR)/libifa_gc.a
 
 # Optional backends -----------------------------------------------------------
@@ -209,13 +220,13 @@ CLEAN_FILES = *.cat $(PYC_OBJS:.o=.d) pyc_runtime.o pyc_runtime.d libpyc_runtime
 .PHONY: all defaulttarget install deinstall dist clean realclean clean-tests \
         test test-core test-e2e test-unit test-ir test-dparse test_dparse \
         test-links test_links test-explorer test_explorer test_llvm test-ifa-llvm test_ifa_llvm \
-        pullifa pushifa diffifa show-sweep
+        pullifa pushifa diffifa pulldparser pushdparser diffdparser show-sweep
 
 all: defaulttarget
 
 defaulttarget: $(EXECUTABLES) libpyc_runtime.a pyc_runtime_lto.o pyc.cat
 
-$(PYC): $(PYC_OBJS) $(IFALIB) $(JIT_RUNTIME_OBJ)
+$(PYC): $(PYC_OBJS) $(IFALIB) $(DPARSER_LIB) $(JIT_RUNTIME_OBJ)
 	$(CXX) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LIBS)
 
 # Phase D.3.5: runtime library for the v2 LLVM backend's link
@@ -258,12 +269,21 @@ version.stamp: FORCE
 pyc.o: LICENSE.i COPYRIGHT.i
 
 # Generated parsers.
-%.g.d_parser.cc: %.g
-	make_dparser -v -Xcc -I $<
+%.g.d_parser.cc: %.g $(MAKE_DPARSER)
+	$(MAKE_DPARSER) -v -Xcc -I $<
 
-# IFA library is built by its own makefile; always recurse (FORCE, not .PHONY,
-# so pyc relinks only when the sub-make actually changed the archive).
-$(IFALIB): FORCE
+# DParser and the IFA library are built by their own makefiles; always
+# recurse (FORCE, not .PHONY, so pyc relinks only when a sub-make actually
+# changed an archive). dparser first: ifa compiles against its headers.
+# Each file has its own recipe so make re-reads its time stamp (an empty
+# recipe would count as remade every time, regenerating the grammars on a
+# no-op make); order-only so the two sub-makes never run at once.
+$(DPARSER_LIB): FORCE
+	$(MAKE) -C $(DPARSER_DIR) D_USE_GC=1 libdparse_gc.a
+$(MAKE_DPARSER): FORCE | $(DPARSER_LIB)
+	$(MAKE) -C $(DPARSER_DIR) D_USE_GC=1 make_dparser
+
+$(IFALIB): FORCE | $(DPARSER_LIB)
 	$(MAKE) -C $(IFA_DIR)
 
 # Manpage as cat-page (strip backspace overstrike from nroff output).
@@ -281,9 +301,9 @@ COPYRIGHT.i: LICENSE
 	head -1 LICENSE | sed -e 's/"/\\"/g' -e 's/^/"/' -e 's/$$/\\n"/' > $@
 
 # The static pyc (see "Static link" above).
-pyc-static: $(PYC_OBJS) $(IFALIB) $(JIT_RUNTIME_OBJ) pyc_jit_exports.list
+pyc-static: $(PYC_OBJS) $(IFALIB) $(DPARSER_LIB) $(JIT_RUNTIME_OBJ) pyc_jit_exports.list
 	$(CXX) $(CFLAGS) $(filter-out $(STATIC_NO_RDYNAMIC),$(LDFLAGS)) $(STATIC_LDFLAGS) -o $@ $(PYC_OBJS) $(JIT_RUNTIME_OBJ) \
-	  $(STATIC_GROUP_BEGIN) $(IFALIB) $(call need_static_lib,dparse_gc) $(call need_static_lib,gccpp) \
+	  $(STATIC_GROUP_BEGIN) $(IFALIB) $(DPARSER_LIB) $(call need_static_lib,gccpp) \
 	  $(call need_static_lib,gc) $(wildcard $(shell $(LLVM_CONFIG) --link-static --libfiles)) $(STATIC_GROUP_END) \
 	  $(foreach l,z zstd,$(or $(call static_lib,$(l)),$(call shared_lib,$(l)))) -lpthread -ldl -lm \
 	  $(if $(filter Darwin,$(OS_TYPE)),,-lrt)
@@ -407,7 +427,7 @@ test-e2e: $(PYC) libpyc_runtime.a
 test_llvm: pyc
 	PYC_FLAGS=-b ./test_pyc.py
 
-test-ifa-llvm test_ifa_llvm:
+test-ifa-llvm test_ifa_llvm: $(DPARSER_LIB)
 	$(MAKE) -C $(IFA_DIR) test_llvm
 
 
@@ -419,7 +439,7 @@ test-unit: $(IFALIB)
 	  echo "skipping unit tests: $(IFA_DIR)/ifa not built"; \
 	fi
 
-test-ir:
+test-ir: $(DPARSER_LIB)
 	$(MAKE) -C $(IFA_DIR) test-ir
 
 # `make test-links` — every relative Markdown link in a tracked *.md
@@ -493,6 +513,20 @@ pushifa:
 diffifa:
 	git diff ifa-remote/main HEAD:ifa
 
+# DParser subtree management --------------------------------------------------
+#
+# Same arrangement as ifa/, and as langwb's dparser/: change it here, commit
+# in pyc, then `make pushdparser` so the other trees can pull it.
+
+pulldparser:
+	git subtree pull --prefix=dparser dparser-remote main --squash
+
+pushdparser:
+	git subtree push --prefix=dparser dparser-remote main
+
+diffdparser:
+	git diff dparser-remote/main HEAD:dparser
+
 show-sweep:
 	less sweeps/`ls -t sweeps/ | head -2 | tail -1`
 
@@ -512,6 +546,8 @@ clean: clean-tests
 	  if [ -d "$$f" ]; then rm -rf "$$f"; fi; \
 	done
 	$(MAKE) -C $(IFA_DIR) clean
+	@# Not dparser's own `clean`: it recurses into rust/ and needs cargo.
+	rm -f $(DPARSER_DIR)/*.o $(DPARSER_DIR)/*.a $(DPARSER_DIR)/make_dparser
 
 realclean: clean
 	rm -f *.a *.orig *.rej

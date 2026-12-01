@@ -121,7 +121,6 @@ To build from source:
 - **LLVM** development libraries (`llvm-config` must be on `PATH`); the LLVM backend is always
   built
 - **Boehm GC** (`libgc`, `libgccpp`)
-- **[dparser](https://github.com/jplevyak/dparser)**, built with GC support and installed
 
 On Ubuntu / Debian:
 
@@ -140,23 +139,19 @@ coroutine ABI breaks the generator and async tests.
 
 ## Building
 
-`ifa` (the IFA library) is included as a git subtree under `ifa/` and is built automatically.
-Build and install `dparser` separately first:
+`ifa` (the IFA library) and [dparser](https://github.com/jplevyak/dparser) (the parser
+generator) are included as git subtrees under `ifa/` and `dparser/`, and are built
+automatically. An installed dparser is not used, even if one is present.
 
 ```sh
-# 1. Build and install dparser (with GC support)
-git clone https://github.com/jplevyak/dparser.git
-cd dparser
-sudo make install D_USE_GC=1
-cd ..
-
-# 2. Clone and build pyc
 git clone https://github.com/jplevyak/pyc.git
 cd pyc
 make
 ```
 
-`make` builds `ifa/libifa_gc.a`, the runtime and the `pyc` compiler binary. `pyc` runs from the
+`make` builds `dparser/libdparse_gc.a` and `dparser/make_dparser`, `ifa/libifa_gc.a`, the
+runtime and the `pyc` compiler binary. `make pulldparser` / `make pushdparser` sync `dparser/`
+with its own repository, as `make pullifa` / `make pushifa` do for `ifa/`. `pyc` runs from the
 checkout as it is (it finds its library beside itself), or `make install PREFIX=/usr/local`
 installs `bin/pyc` and its library in `lib/pyc/` (`DESTDIR` is honoured).
 

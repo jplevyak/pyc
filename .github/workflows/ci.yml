@@ -87,16 +87,9 @@ jobs:
             python3 \
             make
 
-      - name: Build and install DParser (libdparse_gc + make_dparser)
-        run: |
-          # pyc and ifa link against -ldparse_gc and invoke
-          # `make_dparser` for grammar codegen. DParser isn't
-          # packaged; build from source with D_USE_GC=1 so it plays
-          # nicely with Boehm GC.
-          git clone --depth 1 https://github.com/jplevyak/dparser.git /tmp/dparser
-          make -C /tmp/dparser D_USE_GC=1
-          sudo make -C /tmp/dparser D_USE_GC=1 install
-          sudo ldconfig
+      # DParser is a git subtree (dparser/), built by `make` with GC
+      # support; nothing to install. (Until 2026-12-01 this step cloned
+      # dparser's main HEAD, so a dparser push changed what CI built.)
 
       - name: Print toolchain versions
         run: |
@@ -104,7 +97,6 @@ jobs:
           $LLVM_CONFIG --version
           make --version | head -1
           python3 --version
-          make_dparser --help 2>&1 | head -1 || true
 
       - name: Build pyc + ifa
         # `USE_LLVM=1` is exported job-wide (see jobs.env above) so
