@@ -77,6 +77,64 @@ that measurement.
    nothing, so it was reverted), and the bounds check of
    [179](179-sequence-index-out-of-range-does-not-raise.md).
 
+## Status (2026-12-03): steps 1 and 2 landed; step 2's item subscripts next
+
+**Step 1.** A check follows every operator send (binop, unary, augassign in
+all four target shapes, single and chained compare). `int.__floordiv__` and
+`__mod__` raise `ZeroDivisionError` with CPython's messages, float and int
+divisors both (`tests/int_zero_division_raises.py`), and
+`operator_raise_propagates.py` passes. `ast_reaches_raise` arms the program
+gate from an operator whose method a builtin raises, and `compute_can_raise`
+follows operator selectors (`op_edges`), so `def f(a, b): return a // b`
+called in a `try` keeps the caller's check.
+
+Found on the way: a computed default (`def f(x=g())`) was built inside the
+new function's scope, so its check jumped to that function's return label
+and crashed SSU (sudoku2). `build_default_exprs` builds defaults in the
+enclosing scope, which is where CPython evaluates them
+(`tests/default_arg_raises.py`). This was pre-existing for any raising
+default.
+
+**Step 2 -- exception liveness in FA.** Three parts:
+
+- `provably_constant_isinstance` answers "no exception pending" for a
+  check whose sends all resolve to contours that cannot raise, so the
+  exceptional arm is not walked. A send not yet resolved counts as cannot
+  raise *yet*: `analyze_edge` re-queues the check (`requeue_exc_check`)
+  when it gains an edge to a raising contour, and a pass whose
+  `EntrySet::can_raise` grew re-runs non-selectively (`raise_flipped`).
+- `EntrySet::can_raise` is seeded from `es->raises` (the contour reached
+  its raising exit this pass) instead of `Sym::direct_raise`. A generator
+  or coroutine body keeps the syntactic seed, and a function that resumes
+  one through the runtime (`IFACallbacks::resumes_generator`: a call of
+  `_CG_generator_advance`) inherits a generator body's bit, since that
+  call has no FA edge.
+- The cost was not the arms but the re-walks. Every growth of an IF
+  condition re-walked the whole contour, and every check is an IF. The
+  walk now resumes where it was asked to: per pass, `EntrySet::walked`
+  holds the walk, and a grown condition or a released gate resumes at that
+  IF or send (`resume_walk`, `ifs_testing`). SSU no longer places a phy at
+  a check for a variable dead on its exceptional arm; it did so for every
+  live variable at every check, which doubled hq2x's nodes. A variable
+  live on that arm keeps its phy, because the handler needs the rename.
+
+Also: an LLVM global for a program variable is named `g.<name>`. With the
+bare name, `from math import sqrt` took `@sqrt` and the libm extern became
+`@sqrt.4`, which does not link (`math_module.py -b`).
+
+**Measured.** `make test` is green (618 on both backends). Corpus sweep
+`check__default__00ab22da+59c27c79` against `check__default__32acb9c9`:
+every compile, warning, run and stdout verdict is unchanged; ES/CS counts
+move by a few per program (cs/shapes 3072/881 vs 3080/881). Compile wall
+time is 1224 s vs 1283 s (-4.6 %). hq2x went from 54 s to 24 s. Two
+programs got slower: othello3 from 197 s to 227 s and ac_encode from 18 s
+to 25 s. Run time is unchanged on nbody (13.3 s), mandelbrot (1.2 s) and
+chaos (75 s; 184 checks vs 94, all of them folded or free).
+
+**Next:** the item-subscript check, with `dict.__getitem__` raising
+`KeyError`, on this mechanism. Re-measure its cost rather than trusting the
++72 % above, which was the full walk.
+
 ## Verification
 
 `tests/operator_raise_propagates.py` (`.known_issue`) flips to PASS; a

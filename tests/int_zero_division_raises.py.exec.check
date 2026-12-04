@@ -1,0 +1,7 @@
+// -> integer division or modulo by zero
+% -> integer modulo by zero
+//= -> integer division or modulo by zero
+%= -> integer modulo by zero
+// 0.0 -> float floor division by zero
+% 0.0 -> float modulo
+-4 1 -1 -4

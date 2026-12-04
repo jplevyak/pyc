@@ -905,29 +905,51 @@ AType *PycCompiler::provably_constant_isinstance(AVar *operand_av, EntrySet *es,
   if (!def->code->ast) return nullptr;
   IFAAST *ast = def->code->ast;
   // Every CALL this check can follow, from the static IF1 (the AST's own
-  // PNodes, complete from pass 0), each with its resolved edges in this
-  // contour. Not es->out_edges alone: that set GROWS during a pass, and this
-  // is a transfer-function fold, whose answer must not sharpen (update_gen
-  // unions). Reading it found the edges analyzed SO FAR -- a `yield from`'s
-  // `__pyc_to_bool__` before its `send` -- and folded the check after the
-  // send to "cannot raise"; nothing re-ran it once the send's edge arrived,
-  // so the sub-generator's StopIteration went unhandled (issues/172).
+  // PNodes, complete from pass 0), each with the edges resolved for it in
+  // this contour SO FAR. The answer is "no exception" until one of them
+  // reaches a contour that can raise, and it only ever WIDENS: update_gen
+  // unions, and FA re-runs this test whenever such an edge arrives
+  // (requeue_exc_check, fa.cc) and resets fully on a pass after any
+  // EntrySet gained can_raise. issues/175 step 2: this used to answer
+  // "unknown" for a call not resolved YET, which is most of them when the
+  // test runs, so the exceptional arm was walked in nearly every contour --
+  // FA paid for every operator check (hq2x: 17.6 s to 66 s) before the
+  // post-FA fold removed it. A call that never resolves in this contour
+  // never runs in it. (Before requeue_exc_check, reading the edges so far
+  // lost a `yield from`'s StopIteration, issues/172: nothing re-ran the
+  // test once the `send`'s edge arrived.)
   bool found_any = false;
   for (PNode *n : ast->pnodes) {
     if (!n || !n->code || n->code->kind != Code_SEND || n->prim) continue;
+    found_any = true;
     Vec<AEdge *> *m = es->out_edge_map.get(n);
-    bool resolved = false;
     if (m)
       for (AEdge *e : *m) {
         if (!e || !es->out_edges.set_in(e)) continue;
-        if (!e->to || e->to->can_raise) return nullptr;  // raising -- stay conservative
-        resolved = true;
+        if (!e->to || e->to->can_raise) return nullptr;  // raising -- the normal test
       }
-    if (!resolved) return nullptr;  // a call not resolved (yet) -- stay conservative
-    found_any = true;
   }
   if (!found_any) return nullptr;  // no call at all -- not a check this recognizes
   return fa->type_world.true_type;
+}
+
+// issues/175: a generator body runs when `_CG_generator_advance` resumes it
+// (__pyc__/09_generator.py), a runtime call with no FA edge to the body. The
+// callee of a C call is the runtime function its constant names: that is
+// its identity, as a Sym is a def's.
+bool PycCompiler::resumes_generator(Fun *f) {
+  static Map<Fun *, int> memo;  // 1 = no, 2 = yes
+  if (int m = memo.get(f)) return m == 2;
+  Vec<PNode *> ps;
+  f->collect_PNodes(ps);
+  bool yes = false;
+  for (PNode *p : ps)
+    if (p && p->code && p->code->kind == Code_SEND && p->rvals.n > 3 && p->rvals[1] &&
+        p->rvals[1]->sym == sym___pyc_c_call__ && p->rvals[3] && p->rvals[3]->sym &&
+        p->rvals[3]->sym->constant && !strcmp(p->rvals[3]->sym->constant, "_CG_generator_advance"))
+      yes = true;
+  memo.put(f, yes ? 2 : 1);
+  return yes;
 }
 
 // ifa/issues/050 (3b, stage 1): resolve a load from a module-level data

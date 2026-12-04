@@ -209,6 +209,32 @@ static Sym *map_pyop_to_cmp(int op) {
   }
 }
 
+void pyc_operator_method_names(PyDAST *n, Vec<cchar *> &out) {
+  switch (n->kind) {
+    case PY_binop:
+      out.add(map_pyop_to_operator(n->op)->name);
+      break;
+    case PY_unaryop:
+      out.add(map_pyop_to_unary(n->op)->name);
+      break;
+    case PY_augassign:
+      if (n->children.n >= 3) {
+        out.add(map_pyop_to_ioperator(n->children[1]->op)->name);
+        out.add(map_pyop_to_operator(n->children[1]->op)->name);  // an int's __ifloordiv__ calls __floordiv__
+      }
+      break;
+    case PY_compare:
+      for (int i = 1; i + 1 < n->children.n; i += 2) {
+        int op = n->children[i]->op;
+        if (op == PY_CMP_IN || op == PY_CMP_NOT_IN) out.add(cannonicalize_string("__contains__"));
+        else if (op != PY_CMP_IS && op != PY_CMP_IS_NOT) out.add(map_pyop_to_cmp(op)->name);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
 // `x in y` / `x not in y` are asymmetric: unlike every other comparison
 // operator (where the left operand is always the dispatch receiver), `in`
 // calls the *container's* (right operand's) __contains__ with the item
@@ -4143,6 +4169,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         } else
           if1_send(if1, &ast->code, 4, 1, sym_operator, t->rval, sym_period, t->sym, tmp2)->ast = ast;
         if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), tmp2, v->rval, tmp)->ast = ast;
+        emit_exc_check(&ast->code, ast, ctx);  // issues/175
         emit_member_store(&ast->code, ast, tgt_node, t->rval, t->sym, tmp, (ast->rval = new_sym(ast)), ctx);
       } else if (t->is_object_index) {
         if (t->is_slice && ctx.aug_slice_obj) {
@@ -4153,6 +4180,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // into the slice unread, so `a[1:3] += [10, 20]` acted like `=`.
           Sym *result = new_sym(ast);
           if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), t->rval, v->rval, result)->ast = ast;
+          emit_exc_check(&ast->code, ast, ctx);  // issues/175
           call_method(&ast->code, ast, ctx.aug_slice_obj, sym___pyc_setslice__, (ast->rval = new_sym(ast)), 4,
                       ctx.aug_slice_l, ctx.aug_slice_u, ctx.aug_slice_s, result);
           emit_exc_check(&ast->code, ast, ctx);  // issues/175
@@ -4169,11 +4197,13 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           Sym *cur = new_sym(ast), *result = new_sym(ast);
           call_method(&ast->code, ast, t->rval, sym___getitem__, cur, 1, t->sym);
           if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), cur, v->rval, result)->ast = ast;
+          emit_exc_check(&ast->code, ast, ctx);  // issues/175
           call_method(&ast->code, ast, t->rval, sym___setitem__, (ast->rval = new_sym(ast)), 2, t->sym, result);
         }
       } else {
         if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), t->rval, v->rval, (ast->rval = new_sym(ast)))
             ->ast = ast;
+        emit_exc_check(&ast->code, ast, ctx);  // issues/175
         if1_move(if1, &ast->code, ast->rval, t->sym, ast);
       }
       return 0;
@@ -4567,6 +4597,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         } else {
           if1_send(if1, &ast->code, 3, 1, map_pyop_to_cmp(op),
                    lv->rval, rv->rval, ast->rval)->ast = ast;
+          emit_exc_check(&ast->code, ast, ctx);  // issues/175
         }
       } else {
         ast->label[0] = if1_alloc_label(if1);
@@ -4584,6 +4615,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             emit_in_pyda(&ast->code, ast, ls, rv->rval, op_node->op, s);
           } else {
             if1_send(if1, &ast->code, 3, 1, map_pyop_to_cmp(op_node->op), ls, rv->rval, s)->ast = ast;
+            emit_exc_check(&ast->code, ast, ctx);  // issues/175
           }
           ls = rv->rval;
           Code *ifcode = if1_if_goto(if1, &ast->code, s, ast);
@@ -4757,6 +4789,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       if1_gen(if1, &ast->code, rv->code);
       ast->rval = new_sym(ast);
       if1_send(if1, &ast->code, 3, 1, map_pyop_to_operator(n->op), lv->rval, rv->rval, ast->rval)->ast = ast;
+      emit_exc_check(&ast->code, ast, ctx);  // issues/175: an operator method can raise
       return 0;
     }
 
@@ -4800,6 +4833,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       if1_gen(if1, &ast->code, v->code);
       ast->rval = new_sym(ast);
       if1_send(if1, &ast->code, 2, 1, map_pyop_to_unary(n->op), v->rval, ast->rval)->ast = ast;
+      emit_exc_check(&ast->code, ast, ctx);  // issues/175
       return 0;
     }
 

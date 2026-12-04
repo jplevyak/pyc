@@ -711,22 +711,45 @@ static bool pyda_contains_return(PyDAST *n) {
 // body; class bodies run at definition time, not as a call target) --
 // their contents are still walked (for nested defs), just not
 // attributed to any enclosing function.
-static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, Map<PyDAST *, bool> &resolved_calls,
-                               Map<Sym *, Vec<Sym *> *> &call_edges, Vec<Sym *> &raisers) {
+struct CanRaiseGraph {
+  Map<PyDAST *, bool> resolved_calls;
+  Map<Sym *, Vec<Sym *> *> call_edges;
+  // issues/175: the operator selectors each function sends. An operator
+  // dispatches on its selector, so it can raise iff some method with that
+  // selector can.
+  Map<Sym *, Vec<cchar *> *> op_edges;
+  Vec<Sym *> raisers;
+  Vec<Sym *> defs;
+};
+
+static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanRaiseGraph &g) {
   if (!n) return;
   switch (n->kind) {
     case PY_funcdef: {
       Sym *fn_sym = getAST(n, ctx)->sym;
-      for (auto c : n->children.values()) collect_can_raise(c, ctx, fn_sym, resolved_calls, call_edges, raisers);
+      if (fn_sym) g.defs.set_add(fn_sym);
+      for (auto c : n->children.values()) collect_can_raise(c, ctx, fn_sym, g);
       return;
     }
     case PY_lambda:
     case PY_classdef:
-      for (auto c : n->children.values()) collect_can_raise(c, ctx, nullptr, resolved_calls, call_edges, raisers);
+      for (auto c : n->children.values()) collect_can_raise(c, ctx, nullptr, g);
       return;
+    case PY_binop:
+    case PY_unaryop:
+    case PY_augassign:
+    case PY_compare:
+      if (current_fn) {
+        Vec<cchar *> names;
+        pyc_operator_method_names(n, names);
+        Vec<cchar *> *ops = g.op_edges.get(current_fn);
+        if (!ops) g.op_edges.put(current_fn, (ops = new Vec<cchar *>));
+        for (cchar *nm : names) ops->set_add(cannonicalize_string(nm));
+      }
+      break;
     case PY_raise_stmt:
     case PY_assert_stmt:
-      if (current_fn) raisers.add(current_fn);
+      if (current_fn) g.raisers.add(current_fn);
       break;
     case PY_power:
       if (n->children.n >= 2 && n->children[0]->kind == PY_name && n->children[0]->ctx != PY_STORE &&
@@ -737,12 +760,17 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, Map<
           Sym *ifn = ctx.def_internal_fn.get(ref);
           callee = ifn ? ifn : (ref->is_fun ? ref : nullptr);
         }
-        resolved_calls.put(n->children[1], true);  // don't ALSO flag this node as unresolved below
-        if (current_fn) {
+        g.resolved_calls.put(n->children[1], true);  // don't ALSO flag this node as unresolved below
+        // issues/175: an intrinsic (a primitive, an operator primitive, a C
+        // runtime call) does not raise: a C helper returns an error code
+        // and the pyc code around it raises. Counted as an unresolved call,
+        // every builtin operator method could raise -- int.__add__ too.
+        bool intrinsic = ref && (ref == sym_primitive || ref == sym_operator || ref == sym___pyc_c_call__);
+        if (current_fn && !intrinsic) {
           if (callee)
-            map_set_add(call_edges, current_fn, callee);
+            map_set_add(g.call_edges, current_fn, callee);
           else
-            raisers.add(current_fn);  // e.g. a constructor call: ref resolves to a class, not a def
+            g.raisers.add(current_fn);  // e.g. a constructor call: ref resolves to a class, not a def
         }
       }
       break;
@@ -751,7 +779,7 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, Map<
       // above -- a method call (obj.method(...)), a call on a
       // subscript/further-chained result (foo(...).bar(), foo[i]()),
       // or a call whose atom didn't resolve at all.
-      if (current_fn && !resolved_calls.get(n)) raisers.add(current_fn);
+      if (current_fn && !g.resolved_calls.get(n)) g.raisers.add(current_fn);
       break;
     case PY_subscript:
       // issues/175: a SLICE subscript is a method send (`__pyc_setslice__`,
@@ -762,12 +790,12 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, Map<
       // exception stopped at the function boundary. Item subscripts are
       // left out with their check: counting every `a[i]` multiplied
       // hq2x's compile time.
-      if (current_fn && n->children.n && n->children[0] && n->children[0]->kind == PY_slice) raisers.add(current_fn);
+      if (current_fn && n->children.n && n->children[0] && n->children[0]->kind == PY_slice) g.raisers.add(current_fn);
       break;
     default:
       break;
   }
-  for (auto c : n->children.values()) collect_can_raise(c, ctx, current_fn, resolved_calls, call_edges, raisers);
+  for (auto c : n->children.values()) collect_can_raise(c, ctx, current_fn, g);
 }
 
 // issues/011/049: pyc_program_has_raise (python_ifa_build_if1.cc,
@@ -862,6 +890,25 @@ static bool ast_reaches_raise(PyDAST *n, PycCompiler &ctx) {
     // builtin __delitem__ (issues/205), as `del x` can raise NameError.
     case PY_del_stmt:
       return true;
+    // issues/175: an operator is a method send, and a builtin operator
+    // method can raise (int.__floordiv__'s ZeroDivisionError,
+    // bytes.__mod__'s OverflowError). Pre-FA the receiver is unknown, so
+    // the name is matched against the builtin direct raisers, as a
+    // method call's is below; the post-FA fold then removes every check
+    // whose resolved callee cannot raise.
+    case PY_binop:
+    case PY_unaryop:
+    case PY_augassign:
+    case PY_compare: {
+      Vec<cchar *> names;
+      pyc_operator_method_names(n, names);
+      for (cchar *nm : names) {
+        cchar *c = cannonicalize_string(nm);
+        for (auto raiser : pyc_builtin_raise_names.values())
+          if (raiser == c) return true;
+      }
+      break;
+    }
     case PY_power:
       for (int i = 1; i < n->children.n; i++) {
         PyDAST *trailer = n->children[i];
@@ -913,20 +960,28 @@ bool user_code_reaches_raise(Vec<PycModule *> &mods, PycCompiler &ctx) {
 // (ast_to_if1_extend, per compile): builtin callees already carry
 // their final bit by the second call, so that pass's fixed point
 // only needs to iterate over the newly-collected user-level edges.
+// issues/175: the selectors of every function with can_raise, builtin and
+// user. An operator send dispatches on its selector, so its candidates are
+// among the methods with that selector: if none of them can raise, neither
+// can the send, and build_if1 emits no check after it (emit_op_exc_check).
+// Interned names, pointer-compared.
+Vec<cchar *> pyc_raising_selectors;
+
 void compute_can_raise(Vec<PycModule *> &mods, PycCompiler &ctx) {
-  Map<PyDAST *, bool> resolved_calls;
-  Map<Sym *, Vec<Sym *> *> call_edges;
-  Vec<Sym *> raisers;
-  for (auto m : mods.values()) collect_can_raise(m->pymod, ctx, nullptr, resolved_calls, call_edges, raisers);
-  for (auto f : raisers.values()) f->can_raise = 1;
-  Vec<Sym *> callers;
-  call_edges.get_keys(callers);
+  CanRaiseGraph g;
+  for (auto m : mods.values()) collect_can_raise(m->pymod, ctx, nullptr, g);
+  for (auto f : g.raisers.values()) f->can_raise = 1;
+  Vec<Sym *> callers, op_callers;
+  g.call_edges.get_keys(callers);
+  g.op_edges.get_keys(op_callers);
   bool changed = true;
   while (changed) {
     changed = false;
+    for (Sym *f : g.defs.values())
+      if (f && f->can_raise && f->name && pyc_raising_selectors.set_add(cannonicalize_string(f->name))) changed = true;
     for (auto caller : callers.values()) {
       if (caller->can_raise) continue;
-      Vec<Sym *> *callees = call_edges.get(caller);
+      Vec<Sym *> *callees = g.call_edges.get(caller);
       for (auto callee : callees->values())
         if (callee->can_raise) {
           caller->can_raise = 1;
@@ -934,6 +989,21 @@ void compute_can_raise(Vec<PycModule *> &mods, PycCompiler &ctx) {
           break;
         }
     }
+    for (auto caller : op_callers.values()) {
+      if (caller->can_raise) continue;
+      for (cchar *sel : g.op_edges.get(caller)->values())
+        if (sel && pyc_raising_selectors.set_in(sel)) {
+          caller->can_raise = 1;
+          changed = true;
+          break;
+        }
+    }
+  }
+  if (getenv("PYC_DBG_RAISING_SELECTORS")) {
+    fprintf(stderr, "raising selectors:");
+    for (cchar *sel : pyc_raising_selectors.values())
+      if (sel && !strncmp(sel, "__", 2)) fprintf(stderr, " %s", sel);
+    fprintf(stderr, "\n");
   }
 }
 

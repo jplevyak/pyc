@@ -246,6 +246,7 @@ class PycCompiler : public PycCallbacks {
   // this method's definition (python_ifa_sym.cc) for the specific
   // __pyc_exc__ pattern it recognizes.
   AType *provably_constant_isinstance(AVar *operand_av, EntrySet *es, PNode *send_pnode);
+  bool resumes_generator(Fun *f) override;
   // ifa/issues/050 (3b, stage 1): resolve a load from a module-level data
   // cell to the single store it provably sees. See ifa.h's declaration
   // for the contract, python_ifa_sym.cc for the rule.
@@ -426,6 +427,10 @@ void collect_builtin_raise_names(PyDAST *builtin_pymod, PycCompiler &ctx);
 bool user_code_reaches_raise(Vec<PycModule *> &mods, PycCompiler &ctx);
 
 // From python_ifa_build_if1.cc:
+// issues/175: the operator method names an operator node (PY_binop,
+// PY_unaryop, PY_augassign, PY_compare) sends -- the same names
+// build_if1 lowers it to -- for user_code_reaches_raise.
+void pyc_operator_method_names(PyDAST *n, Vec<cchar *> &out);
 int build_if1_module_pyda(PyDAST *mod, PycCompiler &ctx, Code **code);
 
 // From python_ifa_main.cc:

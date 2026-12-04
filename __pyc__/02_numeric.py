@@ -53,6 +53,11 @@ class int:
     # coordinates instead of 0/-1.)
     return __pyc_operator__(float(self), __pyc_symbol__("/"), float(x))
   def __mod__(self, x):
+    # A zero divisor raises, as CPython's (issues/175); C's % traps.
+    if x == 0:
+      if isinstance(x, float):
+        raise ZeroDivisionError("float modulo")
+      raise ZeroDivisionError("integer modulo by zero")
     return __pyc_operator__(self, __pyc_symbol__("%"), x)
   def __pow__(self, x):
     return __pyc_operator__(self, __pyc_symbol__("**"), x)
@@ -77,7 +82,12 @@ class int:
     # analysis from finishing its first pass on fysphun (issues/212). A
     # float right operand floors as a float, as CPython's does.
     if isinstance(x, float):
+      if x == 0.0:
+        raise ZeroDivisionError("float floor division by zero")
       return float(self).__floordiv__(x)
+    # A zero divisor raises, as CPython's (issues/175); C's / traps.
+    if x == 0:
+      raise ZeroDivisionError("integer division or modulo by zero")
     return __pyc_c_call__(int, "_CG_int_floordiv", int, self, int, x)
   def __iadd__(self, x):
     return __pyc_operator__(self, __pyc_symbol__("+"), x)
@@ -89,7 +99,7 @@ class int:
     # /= is true division too (see __truediv__).
     return __pyc_operator__(float(self), __pyc_symbol__("/"), float(x))
   def __imod__(self, x):
-    return __pyc_operator__(self, __pyc_symbol__("%"), x)
+    return self.__mod__(x)
   def __ipow__(self, x):
     return __pyc_operator__(self, __pyc_symbol__("**"), x)
   def __ilshift__(self, x):
