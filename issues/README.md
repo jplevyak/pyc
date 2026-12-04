@@ -109,6 +109,7 @@ Ordered by value against effort. Items in one row are independent.
 | issue | what |
 | --- | --- |
 | [187](187-self-import-overflows-the-frontend.md) | `import X` from `X.py` recurses without bound in the frontend. |
+| [217](217-which-library-gaps-are-necessarily-dynamic.md) | tracking: which `pyc_lib` gaps are necessarily dynamic under `--strict` (only `argparse` as a whole) and which are porting work or general pyc fixes. |
 | [209](209-star-call-of-a-float-tuple-into-a-none-method.md) | `p.g(*t)` with a float tuple into a method returning None emits an invalid cast on both backends (C clang error, LLVM verifier). |
 | [201](201-list-layout-tuple-at-a-computed-format-segfaults.md) | a list-layout tuple (`tuple(list)`, a slice) as a computed format's operand is passed as one argument and segfaults. |
 | [188](188-static-ctypes-subset.md) | **foreign calls**: the static `ctypes` subset landed 2026-11-11; callbacks, out-parameters, arrays, unions and `--jit` are not done. |
