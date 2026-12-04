@@ -201,7 +201,9 @@ class dict:
           return self._vals[p - 1]
         s = (s + 1) & m
         p = self._index[s]
-    return self._vals[0]
+    # A missing key raises, as CPython's (issues/175). This returned
+    # self._vals[0], the first value or garbage, silently.
+    raise KeyError(repr(key))
   def __setitem__(self, key, value):
     if (self._len + 1) * 2 > self._mask:
       self.__pyc_rehash__()

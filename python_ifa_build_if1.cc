@@ -223,6 +223,14 @@ void pyc_operator_method_names(PyDAST *n, Vec<cchar *> &out) {
         out.add(map_pyop_to_operator(n->children[1]->op)->name);  // an int's __ifloordiv__ calls __floordiv__
       }
       break;
+    // issues/175: an item or slice subscript sends one of these, which the
+    // trailer's context decides only at build_if1; either can raise.
+    case PY_subscript:
+      out.add(cannonicalize_string("__getitem__"));
+      out.add(cannonicalize_string("__setitem__"));
+      out.add(cannonicalize_string("__pyc_getslice__"));
+      out.add(cannonicalize_string("__pyc_setslice__"));
+      break;
     case PY_compare:
       for (int i = 1; i + 1 < n->children.n; i += 2) {
         int op = n->children[i]->op;
@@ -3226,13 +3234,16 @@ static void emit_assign_to_target(PyDAST *tgt, Sym *val, Code **code, PycAST *as
       // issues/175: a slice store is a method send that can raise
       // (bytearray's length check). Its send was built with the target's
       // AST (`a`); the check carries the same one, so the post-FA fold can
-      // find its callee. Item stores get no check yet: one after every
-      // `a[i] = v` multiplied hq2x's compile time by 4.6 (27 s -> 125 s).
+      // find its callee. An item store gets one too (dict, bytearray and
+      // tuple stores raise); FA's exception liveness (issues/175 step 2)
+      // keeps it free where the store cannot raise.
       if (a->is_slice) {
         if1_add_send_arg(if1, find_send(a->code), val);
         emit_exc_check(code, a, ctx);
-      } else
+      } else {
         call_method(code, ast, a->rval, sym___setitem__, (ast->rval = new_sym(ast)), 2, a->sym, val);
+        emit_exc_check(code, ast, ctx);
+      }
     } else {
       if (ctx.decorated_self_refs.set_in(a->sym))
         fail("error line %d: '%s' is rebound after its decorated definition, whose body calls it recursively; "
@@ -4103,8 +4114,10 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         if (a->is_slice) {
           if1_add_send_arg(if1, find_send(a->code), v->rval);
           emit_exc_check(&ast->code, a, ctx);  // issues/175
-        } else
+        } else {
           call_method(&ast->code, ast, a->rval, sym___setitem__, new_sym(ast), 2, a->sym, v->rval);
+          emit_exc_check(&ast->code, ast, ctx);  // issues/175
+        }
       } else {
         if1_move(if1, &ast->code, v->rval, a->sym, a);
       }
@@ -4128,8 +4141,10 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           if (a->is_slice) {
             if1_add_send_arg(if1, find_send(a->code), v->rval);
             emit_exc_check(&ast->code, a, ctx);  // issues/175
-          } else
+          } else {
             call_method(&ast->code, ast, a->rval, sym___setitem__, new_sym(ast), 2, a->sym, v->rval);
+            emit_exc_check(&ast->code, ast, ctx);  // issues/175
+          }
         } else {
           if1_move(if1, &ast->code, v->rval, a->sym, a);
         }
@@ -4196,9 +4211,11 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // shape one case up.
           Sym *cur = new_sym(ast), *result = new_sym(ast);
           call_method(&ast->code, ast, t->rval, sym___getitem__, cur, 1, t->sym);
+          emit_exc_check(&ast->code, ast, ctx);  // issues/175: d[missing] += 1
           if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), cur, v->rval, result)->ast = ast;
           emit_exc_check(&ast->code, ast, ctx);  // issues/175
           call_method(&ast->code, ast, t->rval, sym___setitem__, (ast->rval = new_sym(ast)), 2, t->sym, result);
+          emit_exc_check(&ast->code, ast, ctx);  // issues/175
         }
       } else {
         if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), t->rval, v->rval, (ast->rval = new_sym(ast)))
@@ -5205,8 +5222,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             // call gets. Not the store here: its value is attached later,
             // by the assignment, which finds the send as the LAST one in
             // this code (find_send), so the assignment emits that check
-            // after it. Item subscripts get no check yet (see the plain
-            // assignment's store).
+            // after it. An item subscript gets its check below.
             if (store && ctx.building_del_target) {
               call_method(&ast->code, ast, cur_val, sym___pyc_delslice__, (ast->rval = new_sym(ast)), 3, l, u, s);
               emit_exc_check(&ast->code, ast, ctx);
@@ -5241,6 +5257,8 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
               ast->sym = sub_ast->rval;
             } else {
               call_method(&ast->code, ast, cur_val, sym___getitem__, (ast->rval = new_sym(ast)), 1, sub_ast->rval);
+              // issues/175: d[missing] raises KeyError.
+              emit_exc_check(&ast->code, ast, ctx);
               cur_val = ast->rval;
             }
           }

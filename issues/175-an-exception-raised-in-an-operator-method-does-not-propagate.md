@@ -131,9 +131,31 @@ programs got slower: othello3 from 197 s to 227 s and ac_encode from 18 s
 to 25 s. Run time is unchanged on nbody (13.3 s), mandelbrot (1.2 s) and
 chaos (75 s; 184 checks vs 94, all of them folded or free).
 
-**Next:** the item-subscript check, with `dict.__getitem__` raising
-`KeyError`, on this mechanism. Re-measure its cost rather than trusting the
-+72 % above, which was the full walk.
+**Item subscripts (2026-12-04).** A check follows every item
+`__getitem__` and `__setitem__` send: a load, a store in a plain, named or
+annotated assignment, and both halves of `a[i] op= v`. `dict.__getitem__`
+raises `KeyError(repr(key))` on a missing key, as `pop` and `__delitem__`
+already did; it returned `self._vals[0]` before, silently. A subscript is
+an operator to `ast_reaches_raise` and `compute_can_raise`
+(`pyc_operator_method_names` gives `__getitem__`, `__setitem__` and the
+slice selectors), which replaces the slice-only `raisers` rule.
+`tests/dict_missing_key_raises.py` covers a load, a function boundary, the
+`try: d[w] += 1 except KeyError` idiom, an int key and an empty dict.
+
+The +72 % above was the full re-walk. On this mechanism, hq2x compiles in
+6.9 s (6.6 s without the checks), ac_encode in 6.7 s (6.4 s), and chaos,
+nbody and mandelbrot are within 3 %. Corpus sweep
+`check__default__723d448d+75451d94` against
+`check__default__00ab22da+59c27c79`: every verdict is unchanged, compile
+wall time is 1262 s vs 1224 s (+3.1 %), and othello3 went from 227 s to
+253 s. `splitter_mark_type.py`'s census gained `niltest=1`: the subscript
+arms the program gate, so `__pyc_unhandled_exception__` is live, as for
+`nil_receiver_method_send` in step 1.
+
+**Next: step 3**, `tuple.__setitem__` raising `TypeError` and the bounds
+check of [179](179-sequence-index-out-of-range-does-not-raise.md), both
+of which now have their check. othello3's compile time (197 s at
+`32acb9c9`, 253 s now) is worth a look first.
 
 ## Verification
 

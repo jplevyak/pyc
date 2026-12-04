@@ -739,6 +739,10 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanR
     case PY_unaryop:
     case PY_augassign:
     case PY_compare:
+    // issues/175: a subscript, item or slice, is a method send FA
+    // resolves; its function can raise iff a method of that selector can,
+    // as for an operator.
+    case PY_subscript:
       if (current_fn) {
         Vec<cchar *> names;
         pyc_operator_method_names(n, names);
@@ -780,17 +784,6 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanR
       // subscript/further-chained result (foo(...).bar(), foo[i]()),
       // or a call whose atom didn't resolve at all.
       if (current_fn && !g.resolved_calls.get(n)) g.raisers.add(current_fn);
-      break;
-    case PY_subscript:
-      // issues/175: a SLICE subscript is a method send (`__pyc_setslice__`,
-      // ...) resolved only by FA, so it is the method-call case above:
-      // assume it can raise. It is followed by a pending-exception check,
-      // and without this its function stayed can_raise == false, so
-      // CALLERS skipped their check (emit_exc_check's known_callee) and the
-      // exception stopped at the function boundary. Item subscripts are
-      // left out with their check: counting every `a[i]` multiplied
-      // hq2x's compile time.
-      if (current_fn && n->children.n && n->children[0] && n->children[0]->kind == PY_slice) g.raisers.add(current_fn);
       break;
     default:
       break;
@@ -899,7 +892,8 @@ static bool ast_reaches_raise(PyDAST *n, PycCompiler &ctx) {
     case PY_binop:
     case PY_unaryop:
     case PY_augassign:
-    case PY_compare: {
+    case PY_compare:
+    case PY_subscript: {
       Vec<cchar *> names;
       pyc_operator_method_names(n, names);
       for (cchar *nm : names) {
