@@ -64,23 +64,85 @@ which that inliner does not take:
 
 ## Plan
 
-1. **The check in the primitive.** `index_object` / `set_index_object`
-   on a list compare with the length in codegen (`_CG_norm_idx` already
-   normalizes; it is where the compare goes), and on failure call a cold
-   runtime function that raises `IndexError`. `__getitem__` stays one
-   primitive, so it is still inlined and never dispatched. FA must know the
-   primitive can raise: the contour gets `raises`, and the `IndexError`
-   CreationSet the raise builds must exist, through a call edge the
-   transfer function adds (as a `__pyc_c_call__` cannot raise today: a C
-   helper returns, and pyc code raises).
-2. **Fold it where the index is in range.** The exception check after the
-   subscript stays as long as the primitive can raise. `for i in
-   range(len(l))` with no store to `l` in the loop is the common shape;
-   proving `0 <= i < len(l)` there removes both the compare and the
-   exception check. Measure what fraction of corpus subscripts the fold
-   covers before building more of it.
-3. Then remove the two `.known_issue` files, and measure timsort, score4
-   and the corpus against `11b8ce6b`'s numbers above.
+The goal: `l[i]` raises `IndexError` out of range, `list.__getitem__` stays
+a primitive chain the IF1 inliner removes (so it is never a call, and never
+dispatched), and an index the analysis can prove in range pays nothing.
+
+### Phase 0 -- attribute the 44 % before building anything
+
+The measured cost has two parts that the first attempt could not separate,
+and the design depends on which one dominates:
+
+- **(a) the compare.** A codegen-only bounds test in `index_object` /
+  `set_index_object` on a list (C and LLVM), trapping on failure, with no
+  FA change and no exception check. This is the floor any correct design
+  pays at an unproven site.
+- **(b) the exception check after the subscript.** `list.__getitem__`
+  counted as raising (so issues/175's fold keeps the check after every
+  `l[i]`: a global load and a branch), with no compare.
+
+Measure both on timsort and score4 against the HEAD numbers above (8.2 s,
+32.2 s), each alone. **Stop condition:** if (a) alone costs more than 5 %
+on either, the compare itself is the problem, and phase 2 (the fold) has
+to land with phase 1, not after it; say so in this issue before going on.
+If (b) dominates, phase 1's direct-to-handler lowering (below) is the part
+that matters.
+
+### Phase 1 -- the check in a primitive, so `__getitem__` stays inlinable
+
+A new primitive, `checked_index_object(self, key, raiser)` (and
+`checked_set_index_object`), used only by `list.__getitem__` and
+`list.__setitem__`. The many internal `index_object` uses (`__list_iter__`,
+the unrolled tuple methods in python_ifa_main.cc, bytearray) are in range
+by construction and keep the unchecked one.
+
+- **FA.** The transfer function is `index_object`'s, plus a call of
+  `raiser`: a builtin `def __pyc_index_error__(): raise IndexError("list
+  index out of range")` passed as an argument, applied the way
+  `P_prim_apply` applies its function (`all_applications`, fa_prims.cc).
+  That gives the contour a real out-edge to a contour that can raise, so
+  `compute_es_can_raise` marks it, the `IndexError` CreationSet exists,
+  and issues/175's check after the subscript is kept. No new FA concept:
+  a call edge FA already knows how to make.
+- **Codegen (C and LLVM).** Compare with the length; on failure call the
+  raiser (a cold, out-of-line call) and yield a zero of the element type;
+  otherwise read. The check after the subscript routes the exception.
+- **Inliner.** Confirm `match_prim_chain` / `prim_chain_substitution_safe`
+  (ifa/optimize/inline.cc) accept the chain; it is still primitives only.
+  **Stop condition:** softrender must compile and `list.__getitem__` must
+  leave no out-of-line calls in timsort's binary; if the chain is refused,
+  fix the inliner's test rather than move the check back into Python.
+
+If phase 0 says (b) dominates: lower the exceptional edge directly. The
+check after a subscript whose callee is this primitive tests the
+primitive's own failure (a local flag the compare sets) instead of
+reloading `__pyc_exc__`, so the normal path has no global load. Measure
+before and after; drop it if it buys nothing.
+
+### Phase 2 -- fold the check where the index is provably in range
+
+First measure what to fold: count the corpus's `list` subscript sites by
+shape (index from `range(len(l))` / `range(n)` with `n = len(l)`; a
+`while i < len(l)` guard; a constant; anything else), weighted by
+execution where a profile is cheap. **Stop condition:** if the provable
+shapes cover less than half of the hot sites in timsort and score4, the
+fold is not where the cost goes back; report that instead of building it.
+
+The fold itself, for the shapes that pay: the index's range is known and
+the list's length cannot change in between (no store, append, pop or call
+that can reach the list inside the loop). Then the primitive becomes
+`index_object`, and the exception check after it folds as for any callee
+that cannot raise. Where this lives (an FA fact on the index AVar, or a
+post-FA pass beside `exc_check_fold`) is decided by the phase 2
+measurement, not now.
+
+### Phase 3 -- land
+
+Remove the two `.known_issue` files. Measure timsort, score4 and the corpus
+(`check`) against `11b8ce6b` and against this issue's numbers. Done when
+verdicts are unchanged, softrender compiles, and run and compile wall are
+within noise, or the remaining cost is written here with the reason it is
+irreducible.
 
 A flag to omit the check is not a fix: it would be an accommodation
 ([171](closed/171-permissive-accommodations-must-be-flagged-and-non-strict.md)).
