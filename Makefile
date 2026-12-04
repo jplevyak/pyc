@@ -274,7 +274,9 @@ pyc.o: LICENSE.i COPYRIGHT.i
 
 # DParser and the IFA library are built by their own makefiles; always
 # recurse (FORCE, not .PHONY, so pyc relinks only when a sub-make actually
-# changed an archive). dparser first: ifa compiles against its headers.
+# changed an archive). dparser first: ifa compiles against its headers and
+# runs make_dparser, and with no rule for it would build it with make's
+# builtin one (pyc's C++ flags on a C file) if it raced ahead.
 # Each file has its own recipe so make re-reads its time stamp (an empty
 # recipe would count as remade every time, regenerating the grammars on a
 # no-op make); order-only so the two sub-makes never run at once.
@@ -283,7 +285,7 @@ $(DPARSER_LIB): FORCE
 $(MAKE_DPARSER): FORCE | $(DPARSER_LIB)
 	$(MAKE) -C $(DPARSER_DIR) D_USE_GC=1 make_dparser
 
-$(IFALIB): FORCE | $(DPARSER_LIB)
+$(IFALIB): FORCE | $(DPARSER_LIB) $(MAKE_DPARSER)
 	$(MAKE) -C $(IFA_DIR)
 
 # Manpage as cat-page (strip backspace overstrike from nroff output).
