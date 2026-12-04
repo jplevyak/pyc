@@ -14,11 +14,15 @@ class bytearray:
   def __getitem__(self, key):
     if key < 0:
       key = key + self.length
+    if key < 0 or key >= self.length:
+      raise IndexError("bytearray index out of range")  # issues/179
     return __pyc_primitive__(__pyc_symbol__("coerce"), int,
                              __pyc_primitive__(__pyc_symbol__("index_object"), self, key))
   def __setitem__(self, key, value):
     if key < 0:
       key = key + self.length
+    if key < 0 or key >= self.length:
+      raise IndexError("bytearray index out of range")  # issues/179
     return __pyc_primitive__(__pyc_symbol__("set_index_object"), self,
                              key,
                              __pyc_primitive__(__pyc_symbol__("coerce"), __pyc_char__, value))

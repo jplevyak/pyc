@@ -50,6 +50,10 @@ class __list_iter__:
 class list:
   def __len__(self):
     return __pyc_primitive__(__pyc_symbol__("len"), self)
+  # issues/179: NOT bounds-checked yet. A check written here puts a branch
+  # in __getitem__, which the IF1 inliner then cannot remove: timsort ran
+  # 44 % slower and softrender's dispatch failed. The plan is a check in
+  # the index_object primitive that FA knows can raise (issues/218).
   def __getitem__(self, key):
     return __pyc_primitive__(__pyc_symbol__("index_object"), self, key)
   def __pyc_getslice__(self, i, j, s):
@@ -660,9 +664,14 @@ class tuple:
                           int, j,
                           int, s)
   def __getitem__(self, key):
+    # issues/179: out of range raises, as CPython's.
+    n = __pyc_primitive__(__pyc_symbol__("len"), self)
+    if key >= n or key < -n:
+      raise IndexError("tuple index out of range")
     return __pyc_primitive__(__pyc_symbol__("index_object"), self, __pyc_clone_constants__(key))
+  # issues/175 step 3: a tuple is immutable. This stored, silently.
   def __setitem__(self, key, value):
-    return __pyc_primitive__(__pyc_symbol__("set_index_object"), self, key, value)
+    raise TypeError("'tuple' object does not support item assignment")
   def __iter__(self):
     return __tuple_iter__(self)
   def __len__(self):

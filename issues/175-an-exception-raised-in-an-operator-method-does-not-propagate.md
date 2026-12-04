@@ -152,10 +152,30 @@ wall time is 1262 s vs 1224 s (+3.1 %), and othello3 went from 227 s to
 arms the program gate, so `__pyc_unhandled_exception__` is live, as for
 `nil_receiver_method_send` in step 1.
 
-**Next: step 3**, `tuple.__setitem__` raising `TypeError` and the bounds
-check of [179](179-sequence-index-out-of-range-does-not-raise.md), both
-of which now have their check. othello3's compile time (197 s at
-`32acb9c9`, 253 s now) is worth a look first.
+**Step 3 (2026-12-04).** `tuple.__setitem__` raises `TypeError` ("'tuple'
+object does not support item assignment"); it stored, silently. The bounds
+checks of [179](179-sequence-index-out-of-range-does-not-raise.md) landed
+for `tuple`, `str`, `bytes` and `bytearray`, and not for `list`, whose
+check cost timsort 44 % at run time:
+[218](218-list-index-bounds-check-without-the-cost.md). Three bugs the
+checks exposed were fixed with them:
+
+- FA did not normalize a negative constant index (`get_obj_index`), so
+  `u[-1]` on `("a", 2.5, 3)` read every field and was refused as
+  `{str, float, int}`, while codegen normalized it. Pre-existing.
+- Stage 5 skipped a demand on an SSU rename of a formal as a non-formal
+  rvalue (`ssu_rename_of_formal`). A branch in a builtin method renames
+  its `self`, and `none_default_arg_splits_record.py` (ifa/178) stopped
+  splitting.
+- The LLVM backend read a renamed function-valued variable from its
+  slot, which nothing stored, since a formal typed by a function is left
+  out of the signature: `d = {"a": f}; d["a"](3)` trapped. A Var typed by
+  one function is now its address before anything else.
+
+Measured: `make test` green (621 on both backends). Corpus sweep
+`check__default__11b8ce6b+58ecd7a9` against
+`check__default__723d448d+75451d94`: every verdict unchanged, compile wall
+1266 s vs 1262 s, run wall 1254 s vs 1251 s.
 
 ## Verification
 

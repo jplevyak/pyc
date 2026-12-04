@@ -83,6 +83,10 @@ class bytes:
         r += "\\x" + digits[c >> 4] + digits[c & 15]
     return r + q
   def __getitem__(self, key):
+    # issues/179: out of range raises, as CPython's.
+    n = __pyc_primitive__(__pyc_symbol__("len"), self)
+    if key >= n or key < -n:
+      raise IndexError("index out of range")
     return __pyc_primitive__(__pyc_symbol__("index_object"), self, key)
   def __pyc_getslice__(self, i, j, s):
     # Mirrors str.__pyc_getslice__ exactly -- same buffer layout, slicing

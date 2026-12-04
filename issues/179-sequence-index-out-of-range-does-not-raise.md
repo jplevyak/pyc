@@ -1,7 +1,18 @@
 # 179 — an out-of-range sequence index reads memory instead of raising `IndexError`
 
-**Status:** open. Found 2026-10-16 (the root of issues/178's defaultdict
-symptom). Silent wrong answer, both backends, every mode.
+**Status:** open for `list` only. Found 2026-10-16 (the root of
+issues/178's defaultdict symptom). Silent wrong answer, both backends,
+every mode.
+
+**2026-12-04:** `tuple`, `str`, `bytes` and `bytearray` raise CPython's
+`IndexError` on a read and a store (`tests/str_bytes_index_raises.py`,
+`tests/tuple_and_store_index_raises.py`), with the check that
+[175](175-an-exception-raised-in-an-operator-method-does-not-propagate.md)
+step 2 put after every subscript. The same check on `list` slowed timsort
+by 44 % and broke softrender's dispatch, so it was not landed:
+[218](218-list-index-bounds-check-without-the-cost.md) has the measurement
+and the plan (the check in the primitive, folded where the index is in
+range).
 
 ## Symptom
 

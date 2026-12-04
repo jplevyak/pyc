@@ -1,1 +1,1 @@
-issues/179 (179-sequence-index-out-of-range-does-not-raise): pyc is wrong here; the .exec.check holds CPython's output, so this flips to PASS when the issue is fixed.
+issues/179 (179-sequence-index-out-of-range-does-not-raise), list half: str and bytes raise since 2026-12-04, but list indexing is not bounds-checked yet (issues/218), so l[i] past the end still reads memory. The .exec.check holds CPython's output, so this flips to PASS when 218 lands.

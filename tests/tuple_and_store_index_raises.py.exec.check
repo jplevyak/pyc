@@ -1,0 +1,10 @@
+1 2 a 2.5 3 a
+3
+IndexError tuple index out of range
+IndexError tuple index out of range
+TypeError 'tuple' object does not support item assignment
+(1, 2)
+[1, 7]
+IndexError bytearray index out of range
+IndexError bytearray index out of range
+97 99

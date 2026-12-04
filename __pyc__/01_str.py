@@ -12,6 +12,10 @@ class str:
     # CPython's quoting and escaping (_CG_str_repr); was "'" + self + "'".
     return __pyc_c_call__(str, "_CG_str_repr", str, self)
   def __getitem__(self, key):
+    # issues/179: out of range raises; it read the NUL or past it.
+    n = __pyc_primitive__(__pyc_symbol__("len"), self)
+    if key >= n or key < -n:
+      raise IndexError("string index out of range")
     return __pyc_primitive__(__pyc_symbol__("index_object"), self, key)
   def __pyc_getslice__(self, i, j, s):
     # issue 025: str had no __pyc_getslice__ of its own (unlike

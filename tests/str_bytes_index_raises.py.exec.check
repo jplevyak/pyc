@@ -1,0 +1,4 @@
+str string index out of range
+str negative string index out of range
+bytes index out of range
+'a' 97 'y' 122
