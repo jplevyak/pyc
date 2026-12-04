@@ -7,3 +7,8 @@ ABCDEFGHIJKLMNOPQRSTUVWXYZ
 0123456789
 52
 a A
+'0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c'
+100
+!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~
+Hello World Foo
+A-B-C

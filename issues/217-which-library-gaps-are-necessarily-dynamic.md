@@ -4,7 +4,7 @@
 closed-on-landing library issues ([195](195-typing-and-dataclasses.md),
 [197](197-logging.md), [202](202-os-and-pathlib.md), [205](205-textwrap.md),
 [206](206-argparse.md), [207](207-core-library-batch.md), [208](208-enum.md),
-[210](210-re-complete.md), [closed/213](closed/213-functools-partial-and-total-ordering.md)…[216](216-dataclasses-functions-and-operator-getters.md)).
+[210](210-re-complete.md), [213](213-functools-partial-and-total-ordering.md)…[216](216-dataclasses-functions-and-operator-getters.md)).
 Not re-measured module by module: each row says what its issue records.
 
 ## The question
@@ -46,7 +46,7 @@ form is static, and pyc already lowers constant forms per call site
 | `enum` ([208](208-enum.md)) | `Flag`, `IntFlag`: unported. `IntEnum`, `StrEnum`: an int/str subclass that carries attributes | porting, representation |
 | `collections` ([207](207-core-library-batch.md)) | `Counter`/`OrderedDict` not `isinstance(..., dict)`: pyc cannot subclass `dict`. `defaultdict` repr: the factory is known statically, pyc cannot print a class's repr | representation |
 | `logging` (197) | `%(lineno)d`, `%(funcName)s`, `%(filename)s`, `%(module)s` are refused for lack of a stack frame, but each is a compile-time fact at the logging call site and can be passed in by a lowering. `%(process)d`, `%(thread)d`, `{`/`$` styles, `handlers`, `LoggerAdapter`: unported. `exception()`/`exc_info`: needs tracebacks, large but static. A dict as the only argument: a second type for `args`, per call site | porting |
-| `string` (207) | the Python 2 names (`string.split`, `letters`, …) are provided with no flag: an unflagged accommodation, which `--strict` must refuse (README rule 2) | rule 2 defect |
+| `string` (207) | **done 2026-12-03.** The Python 2 names (`letters`, `lowercase`, `uppercase`, `split`, `join`) were provided with no flag, a rule 2 defect. Nothing in the corpus, the suite or `pyc_lib` used them, so they were removed rather than flagged: a use is now CPython's `module 'string' has no attribute 'letters'`, at compile time (`tests/string_python2_names_refused.py`). `printable` now reads `ascii_letters`; its value and `capwords` are checked against CPython in `tests/string_module.py` | done |
 
 ### Still blocked: `{None, int}` that is read
 
@@ -88,5 +88,4 @@ not cover a value that is read.
 ## Verification
 
 Each row closes in its own issue. This one closes when every row in
-"Completable" is done or refused by a decision recorded in its issue, and
-`--strict` refuses `string`'s Python 2 names.
+"Completable" is done or refused by a decision recorded in its issue.

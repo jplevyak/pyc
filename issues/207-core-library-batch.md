@@ -120,10 +120,10 @@ Builtins:
   [ifa/072](../ifa/issues/072-FA-empty-container-notype-current-mechanism-and-plan.md).
 - **A module-level variable reused with another type** (`for f in names:`
   then `f = open(...)`) is a union pyc refuses; CPython rebinds.
-- `string`'s Python 2 names (`string.split`, `join`, `letters`,
-  `lowercase`, `uppercase`) are still provided, so a program using them
-  compiles where CPython raises AttributeError, and `string.split`
-  ignores `maxsplit`. An unflagged accommodation under rule 2.
+- ~~`string`'s Python 2 names~~ removed 2026-12-03
+  ([217](217-which-library-gaps-are-necessarily-dynamic.md)): no program
+  used them, and CPython 3 raises AttributeError, which pyc now matches at
+  compile time. `printable` is built from `ascii_letters`.
 
 ## Tests
 
