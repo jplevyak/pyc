@@ -2288,6 +2288,22 @@ static void emit_exc_check(Code **code, PycAST *ast, PycCompiler &ctx, Sym *know
   if1_label(if1, code, ast, Lfollow);
 }
 
+// A parameter default is evaluated when the `def` (or `lambda`) runs, in
+// the ENCLOSING scope: build_syms resolves it there, and gen_fun_pyda /
+// gen_lambda_pyda emit its code into the enclosing scope's code. Build it
+// with that scope on top too. Built inside the new function's scope, an
+// exception check in it (a raising call, and since issues/175 any
+// operator) jumped to the NEW function's return label from the enclosing
+// function's code: a goto across functions, which crashed SSU liveness
+// (sudoku2's `vals=9 * [True]`; `def f(x=g())` with a raising g, before).
+static void build_default_exprs(PyDAST *varargsl, PycCompiler &ctx) {
+  if (!varargsl) return;
+  PycScope *inner = ctx.scope_stack.pop();
+  for (auto c : varargsl->children.values())
+    if (c->kind == PY_arg_default) build_if1_pyda(c->children[1], ctx);
+  ctx.scope_stack.add(inner);
+}
+
 // issues/114: contribute one yielded value's TYPE to the enclosing
 // generator's return type.
 //
@@ -3567,9 +3583,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // Process default exprs (pre-scope in build_syms)
       PyDAST *params = n->children[1];
       PyDAST *varargsl = (params->children.n > 0) ? params->children[0] : nullptr;
-      if (varargsl)
-        for (auto c : varargsl->children.values())
-          if (c->kind == PY_arg_default) build_if1_pyda(c->children[1], ctx);
+      build_default_exprs(varargsl, ctx);
       // Process body (recurse to set up child AST codes)
       if (n->children.n >= 3) {
         PyDAST *body_node = n->children[2];
@@ -3678,9 +3692,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         if (dec_gen) ctx.gen_retcell.put(def_ast->sym, new_sym(def_ast));
         PyDAST *params = def->children[1];
         PyDAST *varargsl = (params->children.n > 0) ? params->children[0] : nullptr;
-        if (varargsl)
-          for (auto c : varargsl->children.values())
-            if (c->kind == PY_arg_default) build_if1_pyda(c->children[1], ctx);
+        build_default_exprs(varargsl, ctx);
         if (def->children.n >= 3) {
           PyDAST *bn = def->children[2];
           if (bn->kind == PY_suite) { for (auto c : bn->children.values()) build_if1_pyda(c, ctx); }
@@ -3977,9 +3989,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         ast->rval->self->must_implement_and_specialize(closure_cls);
       }
       PyDAST *varargsl = (n->children.n > 0 && n->children[0]->kind == PY_varargslist) ? n->children[0] : nullptr;
-      if (varargsl)
-        for (auto c : varargsl->children.values())
-          if (c->kind == PY_arg_default) build_if1_pyda(c->children[1], ctx);
+      build_default_exprs(varargsl, ctx);
       build_if1_pyda(n->children.last(), ctx);
       gen_lambda_pyda(n, ast, ctx);
       exit_scope(ctx);
