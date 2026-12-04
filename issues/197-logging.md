@@ -17,7 +17,11 @@ the output is CPython's byte for byte:
   formats it, not when the call is made, as CPython does. `created`, `msecs`
   and `relativeCreated` are real.
 - **`Formatter`.** `%` style, any `%(field)spec` over `name`, `levelname`,
-  `levelno`, `message`, `asctime`, `created`, `msecs` and `relativeCreated`.
+  `levelno`, `message`, `asctime`, `created`, `msecs` and `relativeCreated`,
+  and the caller's location, `pathname`, `filename`, `module`, `lineno` and
+  `funcName` (since 2026-12-03, [217](217-which-library-gaps-are-necessarily-dynamic.md)):
+  each public logging call takes `_pyc_caller=__pyc_call_site__`, which pyc
+  fills at the call site and the library forwards explicitly.
   `formatTime` uses the default time format, with `,msecs`, or a `datefmt`.
   `%%` is a literal `%`. A format with no field is CPython's `ValueError`.
   Subclasses that override `format` work.
@@ -46,7 +50,7 @@ Each of these is a compile error (an unknown name, member or keyword) or a
 
 | what | why |
 | --- | --- |
-| `%(lineno)d`, `%(funcName)s`, `%(pathname)s`, `%(filename)s`, `%(module)s`, `%(process)d`, `%(thread)d`, … | CPython reads them from the caller's stack frame, which pyc does not have. Refused when the `Formatter` is made |
+| `%(process)d`, `%(thread)d`, `%(threadName)s`, `%(stack_info)s`, … | not ported (the caller's location is, see above). Refused when the `Formatter` is made |
 | `Logger.exception()`, `exc_info=`, `stack_info=` | they need the traceback |
 | `extra=`, `stacklevel=` | not ported |
 | `warn()` | a `DeprecationWarning` in CPython, which pyc does not model |

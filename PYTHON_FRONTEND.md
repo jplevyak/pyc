@@ -233,7 +233,8 @@ class PycCompiler : public PycCallbacks {
   // PycCallbacks overrides:
   void finalize_functions();
   Sym *new_Sym(cchar *name);
-  Fun *default_wrapper(Fun *, Vec<MPosition *> &defaults);
+  Fun *default_wrapper(Fun *, Vec<MPosition *> &defaults, IFAAST *call_site = nullptr);
+  bool has_call_site_default(Fun *);
   bool reanalyze(Vec<ATypeViolation *> &);
   bool c_codegen_pre_file(FILE *);
 
@@ -591,7 +592,8 @@ The frontend implements these (declared `virtual` in
 | `~PycCallbacks()` | `python_ifa_util.cc:27` | vtable anchor (out-of-line). |
 | `new_Sym(name)` | `python_ifa_sym.cc:25` | Allocate a `PycSymbol`; bind `sym->asymbol`. |
 | `finalize_functions()` | `python_ifa_sym.cc:172` | Per-Fun: extract `default_args` from `varargslist` and populate `fn->fun->default_args`. Handles `__new__` wrappers from `gen_class_pyda` (fn's `init` points to the matching `__init__`). |
-| `default_wrapper(f, defaults)` | `python_ifa_sym.cc:234` | Build a wrapper Fun that supplies default args at the specified positions. Like `order_wrapper`, `signature_wrapper` and `unpack_wrapper`, it forwards through a fresh send that the matcher resolves again; for a method, the receiver formal carries the aspect of the wrapped method's class (`pin_wrapped_receiver`), so `Base.m(self)` and `super().m()` still reach the base method (issues/198). |
+| `default_wrapper(f, defaults)` | `python_ifa_sym.cc:234` | Build a wrapper Fun that supplies default args at the specified positions. Like `order_wrapper`, `signature_wrapper` and `unpack_wrapper`, it forwards through a fresh send that the matcher resolves again; for a method, the receiver formal carries the aspect of the wrapped method's class (`pin_wrapped_receiver`), so `Base.m(self)` and `super().m()` still reach the base method (issues/198). A `p=__pyc_call_site__` default is filled with the caller's `(pathname, lineno, funcName)` (`call_site_location`, issues/217). |
+| `has_call_site_default(f)` | `python_ifa_sym.cc` | True when one of `f`'s defaults is `__pyc_call_site__` (flagged `PyDAST::is_call_site_default` in `put_default_args`); the matcher then builds `f`'s default and signature wrappers per call site. |
 | `reanalyze(violations)` | `python_ifa_sym.cc:216` | On NOTYPE violations for missing instance variables, add them to the receiver's class and return true to force another analysis pass. |
 | `c_codegen_pre_file(fp)` | `python_ifa_sym.cc:241` | Emit accumulated `__pyc_insert_c_code__` blobs (`c_code` Vec) at the top of the generated `.c`. |
 

@@ -8,9 +8,10 @@
 # Refused, so that a program needing them fails at compile time (an
 # unknown name, member or keyword) or raises NotImplementedError before
 # it prints anything wrong:
-#   - the caller's location in a format: %(pathname)s, %(filename)s,
-#     %(module)s, %(lineno)d, %(funcName)s, and %(process)d,
-#     %(thread)d and friends. CPython reads them from the stack frame;
+#   - %(process)d, %(thread)d and friends, and %(stack_info)s. The
+#     caller's location (%(pathname)s, %(filename)s, %(module)s,
+#     %(lineno)d, %(funcName)s) is supported: pyc fills it at each call
+#     site (issues/217), where CPython reads it from the stack frame;
 #   - exc_info / stack_info / extra / stacklevel, Logger.exception(),
 #     warn() (a DeprecationWarning in CPython);
 #   - '{' and '$' format styles; a dict as the single message argument;
@@ -28,6 +29,13 @@
 
 import sys
 import time
+
+# issues/217: as a parameter default, `p=__pyc_call_site__` is filled at each
+# call with the CALLER's (pathname, lineno, funcName) -- C++'s
+# std::source_location::current() -- by pyc's default and signature wrappers
+# (python_ifa_sym.cc, call_site_location). This value only types the default.
+# Bound here, not in __pyc__, so a program that does not log pays nothing.
+__pyc_call_site__ = ('', 0, '')
 
 CRITICAL = 50
 FATAL = CRITICAL
@@ -98,6 +106,10 @@ class LogRecord:
         self.levelname = getLevelName(level)
         self.levelno = level
         self.pathname = pathname
+        # CPython: os.path.basename, then os.path.splitext's root.
+        self.filename = pathname[pathname.rfind('/') + 1:]
+        dot = self.filename.rfind('.')
+        self.module = self.filename[:dot] if dot > 0 else self.filename
         self.lineno = lineno
         self.funcName = func
         self.created = ct
@@ -116,11 +128,10 @@ class LogRecord:
 
 # The fields a '%' format may name. CPython formats `fmt % record.__dict__`;
 # pyc parses the format once and formats each field with its own spec.
-_STR_FIELDS = ('name', 'levelname', 'message', 'asctime')
-_INT_FIELDS = ('levelno',)
+_STR_FIELDS = ('name', 'levelname', 'message', 'asctime', 'pathname', 'filename', 'module', 'funcName')
+_INT_FIELDS = ('levelno', 'lineno')
 _FLOAT_FIELDS = ('created', 'msecs', 'relativeCreated')
-_FRAME_FIELDS = ('pathname', 'filename', 'module', 'lineno', 'funcName',
-                 'stack_info', 'exc_info', 'exc_text', 'thread', 'threadName',
+_FRAME_FIELDS = ('stack_info', 'exc_info', 'exc_text', 'thread', 'threadName',
                  'process', 'processName', 'taskName')
 _SPEC_FLAGS = '#0+ -'
 _SPEC_CONV = 'diouxXeEfFgGcrsa'
@@ -242,6 +253,16 @@ class Formatter:
                 out += p.spec % record.msecs
             elif k == 'relativeCreated':
                 out += p.spec % record.relativeCreated
+            elif k == 'pathname':
+                out += p.spec % record.pathname
+            elif k == 'filename':
+                out += p.spec % record.filename
+            elif k == 'module':
+                out += p.spec % record.module
+            elif k == 'lineno':
+                out += p.spec % record.lineno
+            elif k == 'funcName':
+                out += p.spec % record.funcName
             else:
                 raise KeyError(k)
         return out
@@ -409,40 +430,45 @@ class Logger(Filterer):
     def setLevel(self, level):
         self.level = _checkLevel(level)
 
-    def debug(self, msg, *args):
+    def debug(self, msg, *args, _pyc_caller=__pyc_call_site__):
         if self.isEnabledFor(DEBUG):
-            self._log(DEBUG, msg, args)
+            self._log(DEBUG, msg, args, _pyc_caller)
 
-    def info(self, msg, *args):
+    def info(self, msg, *args, _pyc_caller=__pyc_call_site__):
         if self.isEnabledFor(INFO):
-            self._log(INFO, msg, args)
+            self._log(INFO, msg, args, _pyc_caller)
 
-    def warning(self, msg, *args):
+    def warning(self, msg, *args, _pyc_caller=__pyc_call_site__):
         if self.isEnabledFor(WARNING):
-            self._log(WARNING, msg, args)
+            self._log(WARNING, msg, args, _pyc_caller)
 
-    def error(self, msg, *args):
+    def error(self, msg, *args, _pyc_caller=__pyc_call_site__):
         if self.isEnabledFor(ERROR):
-            self._log(ERROR, msg, args)
+            self._log(ERROR, msg, args, _pyc_caller)
 
-    def critical(self, msg, *args):
+    def critical(self, msg, *args, _pyc_caller=__pyc_call_site__):
         if self.isEnabledFor(CRITICAL):
-            self._log(CRITICAL, msg, args)
+            self._log(CRITICAL, msg, args, _pyc_caller)
 
-    def fatal(self, msg, *args):
+    def fatal(self, msg, *args, _pyc_caller=__pyc_call_site__):
         if self.isEnabledFor(CRITICAL):
-            self._log(CRITICAL, msg, args)
+            self._log(CRITICAL, msg, args, _pyc_caller)
 
-    def log(self, level, msg, *args):
+    def log(self, level, msg, *args, _pyc_caller=__pyc_call_site__):
         if not isinstance(level, int):
             if raiseExceptions:
                 raise TypeError("level must be an integer")
             return None
         if self.isEnabledFor(level):
-            self._log(level, msg, args)
+            self._log(level, msg, args, _pyc_caller)
 
-    def _log(self, level, msg, args):
-        record = LogRecord(self.name, level, "(unknown file)", 0, msg, args, None, "(unknown function)")
+    # `caller` is (pathname, lineno, funcName): CPython's findCaller() walks
+    # the stack to the first frame outside this file; here each public
+    # entry point takes the caller's location as `_pyc_caller`, which pyc
+    # fills at the call site (__pyc_call_site__, issues/217), and passes it
+    # on explicitly, so it names the user's call however many layers deep.
+    def _log(self, level, msg, args, caller):
+        record = LogRecord(self.name, level, caller[0], caller[1], msg, args, None, caller[2])
         self.handle(record)
 
     def handle(self, record):
@@ -583,44 +609,44 @@ def basicConfig(*, filename=None, filemode='a', format=None, datefmt=None, style
             root.setLevel(level)
 
 
-def critical(msg, *args):
+def critical(msg, *args, _pyc_caller=__pyc_call_site__):
     if len(root.handlers) == 0:
         basicConfig()
-    root.critical(msg, *args)
+    root.critical(msg, *args, _pyc_caller=_pyc_caller)
 
 
-def fatal(msg, *args):
-    critical(msg, *args)
+def fatal(msg, *args, _pyc_caller=__pyc_call_site__):
+    critical(msg, *args, _pyc_caller=_pyc_caller)
 
 
-def error(msg, *args):
+def error(msg, *args, _pyc_caller=__pyc_call_site__):
     if len(root.handlers) == 0:
         basicConfig()
-    root.error(msg, *args)
+    root.error(msg, *args, _pyc_caller=_pyc_caller)
 
 
-def warning(msg, *args):
+def warning(msg, *args, _pyc_caller=__pyc_call_site__):
     if len(root.handlers) == 0:
         basicConfig()
-    root.warning(msg, *args)
+    root.warning(msg, *args, _pyc_caller=_pyc_caller)
 
 
-def info(msg, *args):
+def info(msg, *args, _pyc_caller=__pyc_call_site__):
     if len(root.handlers) == 0:
         basicConfig()
-    root.info(msg, *args)
+    root.info(msg, *args, _pyc_caller=_pyc_caller)
 
 
-def debug(msg, *args):
+def debug(msg, *args, _pyc_caller=__pyc_call_site__):
     if len(root.handlers) == 0:
         basicConfig()
-    root.debug(msg, *args)
+    root.debug(msg, *args, _pyc_caller=_pyc_caller)
 
 
-def log(level, msg, *args):
+def log(level, msg, *args, _pyc_caller=__pyc_call_site__):
     if len(root.handlers) == 0:
         basicConfig()
-    root.log(level, msg, *args)
+    root.log(level, msg, *args, _pyc_caller=_pyc_caller)
 
 
 def disable(level=CRITICAL):

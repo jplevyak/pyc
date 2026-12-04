@@ -1,0 +1,11 @@
+logging_caller_location.py|logging_caller_location|19|f|INFO|in f
+logging_caller_location.py|logging_caller_location|20|f|WARNING|multi 3
+logging_caller_location.py|logging_caller_location|27|m|ERROR|in m
+logging_caller_location.py|logging_caller_location|32|<module>|DEBUG|top
+logging_caller_location.py|logging_caller_location|33|<lambda>|INFO|lam
+logging_caller_location.py|logging_caller_location|35|<module>|INFO|via log
+logging_caller_location.py|logging_caller_location|36|<module>|CRITICAL|module crit
+logging_caller_location.py|logging_caller_location|37|<module>|CRITICAL|fatal
+logging_caller_location.py|logging_caller_location|46|<module>|WARNING|star 5
+True True logging_caller_location.py logging_caller_location 41 <module>
+c           |    7|

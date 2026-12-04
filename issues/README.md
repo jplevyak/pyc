@@ -97,7 +97,7 @@ Ordered by value against effort. Items in one row are independent.
 | [205](205-textwrap.md) | `textwrap` landed 2026-11-20; widths count UTF-8 bytes (203). Fixed on the way: `del l[-1]` deleted nothing, `del` of a missing index or key did nothing, str lacked `isalpha`/`isalnum`/`expandtabs`/... |
 | [206](206-argparse.md) | `argparse` is refused at the import, with the reason (decided 2026-11-20): its Namespace's attributes are named and typed at run time. Two ways to support it are recorded. |
 | [202](202-os-and-pathlib.md) | `os` (now a package with a real `os.path`) and `pathlib` landed 2026-11-20, POSIX only; bytes paths, `OSError.errno`, the Windows flavour and binary `Path.open()` are refused. |
-| [197](197-logging.md) | `logging` landed 2026-11-19; the caller's location in a format, `exception()`, `exc_info`/`extra`, the `{`/`$` styles and `logging.handlers` are refused. |
+| [197](197-logging.md) | `logging` landed 2026-11-19 (caller location since 2026-12-03, 217); `%(process)d`/`%(thread)d`, `exception()`, `exc_info`/`extra`, the `{`/`$` styles and `logging.handlers` are refused. |
 | [195](195-typing-and-dataclasses.md) | `typing` and `@dataclass` landed 2026-11-19; `NamedTuple`, `TypedDict`, `order=True`, `fields()`/`asdict()` and a non-dataclass subclass of a dataclass are refused. |
 | [186](186-duplicate-method-definitions-are-an-ambiguous-call.md) | a class defining a method twice is an ambiguous call; CPython takes the last. |
 | [189](189-unpacking-into-named-parameters.md) | `f(**d)` into named parameters (the forwarding decorator), `f(*xs)` of a list into them, and `**kw` with mixed value types. `f(*t)` of a tuple works (2026-11-14). |

@@ -1,1 +1,1 @@
-Unhandled exception: pyc: logging format field %(lineno) is not implemented (issues/197)
+Unhandled exception: pyc: logging format field %(process) is not implemented (issues/197)

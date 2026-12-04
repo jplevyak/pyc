@@ -233,9 +233,10 @@ class PycCompiler : public PycCallbacks {
   // --- PycCallbacks overrides ---
   void finalize_functions();
   Sym *new_Sym(cchar *name = 0);
-  Fun *default_wrapper(Fun *, Vec<MPosition *> &defaults);
-  Fun *signature_wrapper(Fun *, int npositional, Vec<cchar *> &keywords);
-  Fun *unpack_wrapper(Fun *, int star_at, int arity, Vec<cchar *> &names);
+  Fun *default_wrapper(Fun *, Vec<MPosition *> &defaults, IFAAST *call_site = nullptr);
+  Fun *signature_wrapper(Fun *, int npositional, Vec<cchar *> &keywords, IFAAST *call_site = nullptr);
+  bool has_call_site_default(Fun *);
+  Fun *unpack_wrapper(Fun *, int star_at, int arity, Vec<cchar *> &names, IFAAST *call_site = nullptr);
   Fun *order_wrapper(Fun *, Map<MPosition *, MPosition *> &substitutions);
   bool reanalyze(Vec<ATypeViolation *> &type_violations);
   bool retract_derived_state();  // issues/128 step 2

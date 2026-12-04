@@ -145,7 +145,11 @@ static void put_default_args(Sym *fn, PyDAST *varargslist, PycAST *a) {
     if (c->kind != PY_arg_default) continue;
     MPosition p;
     p.push(base + index[i] + 1);
-    fn->fun->default_args.put(cannonicalize_mposition(p), getAST(c->children[1], a));
+    // issues/217: `p=__pyc_call_site__` is pyc's intrinsic for the caller's
+    // (pathname, lineno, funcName), filled per call site (call_site_location).
+    PyDAST *d = c->children[1];
+    if (d->kind == PY_name && d->str_val && !strcmp(d->str_val, "__pyc_call_site__")) d->is_call_site_default = 1;
+    fn->fun->default_args.put(cannonicalize_mposition(p), getAST(d, a));
   }
 }
 
@@ -231,7 +235,67 @@ static void pin_wrapped_receiver(Fun *f, int i, Sym *a) {
     a->aspect = self->must_specialize;
 }
 
-Fun *PycCompiler::default_wrapper(Fun *f, Vec<MPosition *> &default_args) {
+// issues/217: `def f(..., p=__pyc_call_site__)`. Like C++'s
+// `std::source_location::current()` as a default, the value is the CALLER's:
+// the tuple (pathname, lineno, funcName) that CPython's logging reads off
+// the stack frame (`findCaller`), known here at compile time per call. An
+// explicit actual (`p=p`) forwards it, which is how one call reaches through
+// a library's own layers with the user's location.
+static bool is_call_site_default(IFAAST *d) {
+  PycAST *a = (PycAST *)d;
+  return a && a->xpyd && a->xpyd->is_call_site_default;
+}
+
+bool PycCompiler::has_call_site_default(Fun *f) {
+  typedef MapElem<MPosition *, IFAAST *> DefaultElem;
+  form_Map(DefaultElem, x, f->default_args) if (is_call_site_default(x->value)) return true;
+  return false;
+}
+
+// CPython's names: the enclosing def, `<lambda>`, a class body's class, or
+// `<module>`. Comprehensions are inlined (3.12, PEP 709); a generator
+// expression's own `<genexpr>` frame is not modelled.
+static cchar *call_site_function_name(PyDAST *n) {
+  for (; n; n = n->parent) {
+    if (n->kind == PY_lambda) return "<lambda>";
+    if ((n->kind == PY_funcdef || n->kind == PY_classdef) && n->children.n && n->children[0]->str_val)
+      return n->children[0]->str_val;
+  }
+  return "<module>";
+}
+
+// issues/217: the forwarding call of a per-call-site wrapper names the
+// user's call, so the call it makes fills `__pyc_call_site__` with that
+// location, not the wrapper's. A fresh node: the user's own keeps its pnodes.
+static PycAST *call_site_ast(PycAST *cs) {
+  PycAST *a = new PycAST;
+  a->xpyd = cs->xpyd;
+  a->filename = cs->filename;
+  a->parent = cs->parent;
+  return a;
+}
+
+// The default's value at `call_site`: a (str, int, str) tuple built in the
+// wrapper's body, the same type as the definition's own default.
+static Sym *call_site_location(IF1 *if1, Code **body, PycAST *ast, IFAAST *call_site) {
+  PycAST *cs = (PycAST *)call_site;
+  cchar *path = cs && cs->pathname() ? cs->pathname() : "";
+  char *abs = path[0] ? realpath(path, nullptr) : nullptr;  // CPython's co_filename is absolute
+  cchar *pathname = abs ? dupstr(abs) : path;
+  free(abs);
+  Sym *tup = new_sym(ast);
+  Code *mk = if1_send1(if1, body, ast);
+  if1_add_send_arg(if1, mk, sym_primitive);
+  if1_add_send_arg(if1, mk, sym_make);
+  if1_add_send_arg(if1, mk, sym_tuple);
+  if1_add_send_arg(if1, mk, make_string(pathname));
+  if1_add_send_arg(if1, mk, int64_constant(cs ? cs->line() : 0));
+  if1_add_send_arg(if1, mk, make_string(call_site_function_name(cs ? cs->xpyd : nullptr)));
+  if1_add_send_result(if1, mk, tup);
+  return tup;
+}
+
+Fun *PycCompiler::default_wrapper(Fun *f, Vec<MPosition *> &default_args, IFAAST *call_site) {
   PycAST *ast = (PycAST *)f->ast;
   Sym *fn = new_fun(ast);
   fn->nesting_depth = f->sym->nesting_depth;
@@ -266,6 +330,10 @@ Fun *PycCompiler::default_wrapper(Fun *f, Vec<MPosition *> &default_args) {
   for (MPosition *cp : defaults_set) {
     if (!cp) continue;
     PycAST *d = (PycAST *)f->default_args.get(cp);
+    if (call_site && is_call_site_default(d)) {  // issues/217
+      made.put(cp, call_site_location(if1, &body, ast, call_site));
+      continue;
+    }
     if (!d->xpyd || !d->xpyd->is_default_factory) continue;
     Sym *v = new_sym(ast);
     Code *call = if1_send(if1, &body, 1, 1, d->sym, v);
@@ -335,7 +403,7 @@ Fun *PycCompiler::default_wrapper(Fun *f, Vec<MPosition *> &default_args) {
 // A call CPython raises TypeError for has no wrapper: too many positionals
 // with no `*args`, a keyword no formal has with no `**kw`, two values for one
 // formal, or a formal left with neither a value nor a default.
-Fun *PycCompiler::signature_wrapper(Fun *f, int npositional, Vec<cchar *> &keywords) {
+Fun *PycCompiler::signature_wrapper(Fun *f, int npositional, Vec<cchar *> &keywords, IFAAST *call_site) {
   PycAST *ast = (PycAST *)f->ast;
   int n = f->sym->has.n;
   int star = f->star_pos();
@@ -397,7 +465,7 @@ Fun *PycCompiler::signature_wrapper(Fun *f, int npositional, Vec<cchar *> &keywo
       p.push(i + 1);
       PycAST *d = (PycAST *)f->default_args.get(cannonicalize_mposition(p));
       if (!d) return nullptr;
-      bound[i] = d->sym;
+      bound[i] = call_site && is_call_site_default(d) ? call_site_location(if1, &body, ast, call_site) : d->sym;
     }
   }
   Sym *fn = new_fun(ast);
@@ -424,7 +492,7 @@ Fun *PycCompiler::signature_wrapper(Fun *f, int npositional, Vec<cchar *> &keywo
 // `*args`; defaults fill the rest; one left unbound is CPython's
 // TypeError, reported there. The `**d` actual keeps its mark, so it still
 // binds only a `**kw` formal.
-Fun *PycCompiler::unpack_wrapper(Fun *f, int star_at, int arity, Vec<cchar *> &names) {
+Fun *PycCompiler::unpack_wrapper(Fun *f, int star_at, int arity, Vec<cchar *> &names, IFAAST *call_site) {
   PycAST *ast = (PycAST *)f->ast;
   Vec<Sym *> as, inner;
   Vec<cchar *> inner_names;
@@ -459,7 +527,7 @@ Fun *PycCompiler::unpack_wrapper(Fun *f, int star_at, int arity, Vec<cchar *> &n
   fn->clone_methods_per_cs = f->sym->clone_methods_per_cs;
   Sym *ret = new_sym(ast);
   Code *send = if1_send(if1, &body, 0, 1, ret);
-  send->ast = ast;
+  send->ast = call_site ? call_site_ast((PycAST *)call_site) : ast;
   for (int i = 0; i < inner.n; i++) if1_add_send_arg(if1, send, inner[i], inner_names[i]);
   if1_move(if1, &body, ret, fn->ret, ast);
   if1_send(if1, &body, 4, 0, sym_primitive, sym_reply, fn->cont, fn->ret)->ast = ast;
