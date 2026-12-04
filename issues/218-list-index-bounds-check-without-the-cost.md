@@ -88,6 +88,40 @@ to land with phase 1, not after it; say so in this issue before going on.
 If (b) dominates, phase 1's direct-to-handler lowering (below) is the part
 that matters.
 
+**Measured 2026-12-04 (C backend, each binary alone, mean of two runs):**
+
+| | timsort | score4 |
+| --- | --- | --- |
+| base: `5c1b0efc`, list unchecked | 8.0 s | 30.1 s |
+| (a) compare only, trapping | 8.9 s (+11 %) | 31.4 s (+4 %) |
+| (b) exception check only | 8.2 s (+2 %) | 33.5 s (+11 %) |
+| (a) + (b): phase 1 with no fold | 9.2 s (+15 %) | 34.7 s (+15 %) |
+| the Python-level check of `f2bc742d`'s first attempt | +44 % | +38 % |
+
+How the variants were built, all throwaway:
+
+- (a): codegen emitted `_CG_norm_idx_chk` (a compare that
+  `__builtin_trap()`s) in place of `_CG_norm_idx` for a list
+  `index_object` / `set_index_object` whose node's source file is not
+  `__pyc__` -- after inlining, that is exactly the ones that came from
+  `list.__getitem__` / `__setitem__`; the iterator's own reads stay in
+  `__pyc__` code. 152 sites in timsort, 59 in score4.
+- (b): `Fun::can_raise` (`compute_fun_can_raise`) and
+  `EntrySet::can_raise` (`compute_es_can_raise`) seeded for those two
+  methods, so both exception-check folds keep the check after every list
+  subscript and the bit reaches callers. Exception reads went 374 -> 525
+  in timsort and 23 -> 89 in score4.
+
+Noise: score4's base ran 29.4 s and 30.8 s.
+
+**Both stop conditions fired.** The compare alone costs timsort 11 %, over
+the 5 % line, so phase 2's fold lands WITH phase 1, not after it. In score4
+the exception check is the larger part (11 % against 4 %), so phase 1's
+direct-to-handler lowering, which removes the reload of `__pyc_exc__` after
+a subscript, is worth building, not optional. Moving the check into a
+primitive alone recovers most of the cost: +15 % on both against the
+Python-level check's +44 % and +38 %. The rest is the fold's job.
+
 ### Phase 1 -- the check in a primitive, so `__getitem__` stays inlinable
 
 A new primitive, `checked_index_object(self, key, raiser)` (and
