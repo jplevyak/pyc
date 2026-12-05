@@ -2,8 +2,13 @@
 
 **Status:** open. Filed 2026-12-04, split out of
 [179](179-sequence-index-out-of-range-does-not-raise.md) when the
-straightforward check was measured too expensive. `tuple`, `str`, `bytes`
-and `bytearray` raise `IndexError` since 2026-12-04; `list` does not.
+straightforward check was measured too expensive. Every sequence raises
+`IndexError` since 2026-12-04, `list` included (`bb49a829`). Corpus run and
+compile wall are within 1 % of no check (`6c1bfc55`). What keeps this open:
+timsort on the C backend is still about 11 % slower than with no check
+(7.79 s against 8.64 s; LLVM about 3 %), and score4 on C about 5 %. The
+iterator is not where it goes (measured; Phase 1). Where it does go is
+unmeasured.
 
 ## Symptom
 
@@ -179,8 +184,20 @@ without phase 2, which is blocked (below).
   [ifa/215](../ifa/issues/closed/215-a-primitive-argument-violation-is-not-backtracked.md).
   ifa/215 closed 2026-12-04: a type violation now backtracks to the merged
   CreationSet, and with the unchecked iterator method bytes_from_list
-  types. Switching the iterator, and measuring it, is this issue's next
-  step.
+  types. **Measured, and not taken (2026-12-04):** with the iterator on an
+  unchecked `__pyc_getitem_in_range__`, `make test` passed (623/0 both
+  backends; two call-count goldens fell by the raiser call), but timsort
+  did not get faster. Medians of 5, interleaved:
+
+  | | no list check | checked iterator (`5bce80a2`) | unchecked iterator |
+  | --- | --- | --- | --- |
+  | timsort, C | 7.79 s | 8.64 s | 8.75 s |
+  | timsort, LLVM | 7.76 s | 7.97 s | 8.03 s |
+
+  The 7 % this was once worth was measured before the out-of-range arm
+  stopped rejoining and before the C branch hint; those took what the
+  iterator's check cost. The iterator keeps the checked read, and the
+  library has no unchecked entry point.
 
 `make test` green on both backends (622, 0 failed);
 `sequence_index_out_of_range` flips to PASS. `empty_container_elem`
