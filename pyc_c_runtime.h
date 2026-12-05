@@ -2098,6 +2098,14 @@ inline int32 _CG_norm_idx(int32 idx, int32 len) { return idx < 0 ? idx + len : i
 // issues/218: is `idx` outside [-len, len)? Computed in 64 bits, so an
 // index past 2**31 is not truncated into range.
 inline bool _CG_idx_oob(int64 idx, int64 len) { return (uint64)(idx < 0 ? idx + len : idx) >= (uint64)len; }
+// issues/218: the branch to a checked subscript's out-of-range arm. That
+// arm leaves the loop, and __builtin_expect's 2000:1 is too weak for
+// that: clang multiplies loop trip estimates (about 31 per level), so
+// six checks in a doubly nested loop read as more than one exit per call
+// of the function. Every loop after them then looked cold, and clang
+// stopped inlining their range iterators (score4's score_board). One in a
+// million, as the LLVM backend's 1:2^20.
+#define _CG_idx_oob_unlikely(idx, len) __builtin_expect_with_probability(_CG_idx_oob(idx, len), 0, 0.999999)
 
 // `str` has no __getitem__ that handles a slice key (str.__getitem__
 // always calls index_object, a single-char op) -- unlike list/range/

@@ -359,6 +359,72 @@ What remains is mostly the C backend's score4, at +14–16 %, against
 LLVM's +5 % for the same checks. That gap is the next thing to look at:
 the same compare costs three times as much in C.
 
+**The C backend's score4 gap: clang thought the loops after the first
+were cold, 2026-12-04.** It was neither the compare nor the check. In the
+checked build, clang stopped inlining five of `score_board`'s ten
+`range.__iter__` calls (`-Rpass-missed=inline`: cost 45 against the
+cold-call-site threshold 45, where the base build inlined all ten at
+threshold 225). So in the later loop groups, each range iterator
+escaped and was not broken into scalars, and every iteration went
+through memory. The cause is clang's block-frequency estimate, read with
+`opt -passes='print<block-freq>'` on the IR captured with
+`-mllvm -print-before=inline -mllvm -print-module-scope`. The inner-loop
+call site that sits at frequency 31 in the base build was at 1.8, the
+next group's at 0.06, the last at 0.0002. Two things drained the loops:
+
+1. **An exception check that could not fire, with no branch hint.**
+   `counters[score + 4] += 1` lowers to `__getitem__`, check, `+`,
+   check, `__setitem__`, check, all under one AST (PY_augassign).
+   `exc_check_fold` asked `call_info(f, ast)`, every callee under that
+   AST, and saw `list.__getitem__`/`__setitem__`, which can raise. So
+   the check after `int + 1` was kept: a load of `__pyc_exc__` and a
+   branch to the function's exit, which clang reads as an ordinary
+   1-in-32 loop exit, once per inner iteration. Fix:
+   `exc_check_region` (exc_check_fold.cc) asks about the code the check
+   guards. It walks back through single-predecessor nodes to the
+   previous check's true arm, or to the function's entry. Every send on
+   the way must have only non-raising callees, and nothing may store
+   into the slot. A join, an unresolved send, or a registered primitive
+   (`P_prim_primitive`: a C call can resume a generator, whose `raise`
+   reaches no `Fun::can_raise`; tests/generator_yield_from.py caught a
+   first version that did not exclude it) falls back to `call_info`.
+   Exception reloads: score4 42 -> 35, timsort 387 -> 212. On
+   generator_yield_from, the new test keeps two checks the old one
+   folded; that is the conservative direction.
+2. **`__builtin_expect`'s 2000:1 is too weak in a nested loop.** clang
+   multiplies trip-count estimates (about 31 per level), so six checks
+   in score_board's doubly nested loop read as more than one exit per
+   call of the function. The C backend now emits
+   `_CG_idx_oob_unlikely`, which is `__builtin_expect_with_probability`
+   at one in a million, close to the LLVM backend's 1:2^20.
+   With both, all ten `range.__iter__` calls are inlined.
+
+Interleaved runs, median of 3; load average 19–24 at the start, so LLVM
+especially is noisy:
+
+| | no list check | committed (`bb49a829`) | this fix |
+| --- | --- | --- | --- |
+| score4, C | 30.0 s | 38.5 s | 31.6 s (+5 %) |
+| timsort, C | 8.14 s | 8.48 s | 8.55 s (+5 %) |
+| score4, LLVM | 33.5 s | 33.9 s | 35.5 s |
+| timsort, LLVM | 8.02 s | 7.96 s | 8.09 s |
+
+All three fixed score4 C runs beat all three committed ones. The fix's
+LLVM score4 runs spread 33.0–36.9 s and overlap the committed ones; this
+does not show a change there.
+
+Corpus `check` sweep `check__default__bb49a829+613ab9b6`: all 77
+verdicts, EntrySets and CreationSets are identical to the committed
+tree; the only stdout difference is othello2, as before. Sums of the
+sweep's wall times:
+
+| | no list check | committed | this fix |
+| --- | --- | --- | --- |
+| corpus run wall | 1254 s | 1307 s | 1262 s |
+| corpus compile wall | 1266 s | 1378 s | 1276 s |
+
+`make test` green, 622/0 on both backends, all 18 IR phases.
+
 - **Lower the exceptional edge directly** (phase 1's option above): the
   oob arm goes to the handler instead of the caller re-reading
   `__pyc_exc__` after every subscript. Phase 0 put score4's exception
