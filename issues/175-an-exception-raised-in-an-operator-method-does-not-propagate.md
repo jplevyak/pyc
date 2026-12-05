@@ -75,7 +75,7 @@ that measurement.
    `TypeError` (today `t[i] = x` mutates; making it raise without an item
    store check killed everything after the store and the program printed
    nothing, so it was reverted), and the bounds check of
-   [179](179-sequence-index-out-of-range-does-not-raise.md).
+   [179](closed/179-sequence-index-out-of-range-does-not-raise.md).
 
 ## Status (2026-12-03): steps 1 and 2 landed; step 2's item subscripts next
 
@@ -154,7 +154,7 @@ arms the program gate, so `__pyc_unhandled_exception__` is live, as for
 
 **Step 3 (2026-12-04).** `tuple.__setitem__` raises `TypeError` ("'tuple'
 object does not support item assignment"); it stored, silently. The bounds
-checks of [179](179-sequence-index-out-of-range-does-not-raise.md) landed
+checks of [179](closed/179-sequence-index-out-of-range-does-not-raise.md) landed
 for `tuple`, `str`, `bytes` and `bytearray`, and not for `list`, whose
 check cost timsort 44 % at run time:
 [218](218-list-index-bounds-check-without-the-cost.md). Three bugs the

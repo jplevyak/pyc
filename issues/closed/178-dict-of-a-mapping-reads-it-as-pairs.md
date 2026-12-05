@@ -27,7 +27,7 @@ path only when `x` has no `keys()`. For a mapping it copies `x[k]` for each
 `k in x.keys()`. Iterating a dict yields its KEYS, so each key string is read
 as a pair: `"ab"` gives `("a", "b")`. The defaultdict's `"a"` gives
 `("a", "a"[1])`, and `"a"[1]` reads the terminating NUL instead of raising
-([179](../179-sequence-index-out-of-range-does-not-raise.md)).
+([179](179-sequence-index-out-of-range-does-not-raise.md)).
 
 ## Fix
 

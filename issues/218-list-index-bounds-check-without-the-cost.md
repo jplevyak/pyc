@@ -1,7 +1,7 @@
 # 218 — a list index needs a bounds check that costs nothing where the index is in range
 
 **Status:** open. Filed 2026-12-04, split out of
-[179](179-sequence-index-out-of-range-does-not-raise.md) when the
+[179](closed/179-sequence-index-out-of-range-does-not-raise.md) when the
 straightforward check was measured too expensive. Every sequence raises
 `IndexError` since 2026-12-04, `list` included (`bb49a829`). Corpus run and
 compile wall are within 1 % of no check (`6c1bfc55`). What keeps this open:

@@ -1,16 +1,20 @@
 # 179 — an out-of-range sequence index reads memory instead of raising `IndexError`
 
-**Status:** open for `list` only. Found 2026-10-16 (the root of
-issues/178's defaultdict symptom). Silent wrong answer, both backends,
-every mode.
+**Status:** closed 2026-12-04. Found 2026-10-16 (the root of
+issues/178's defaultdict symptom). Every sequence raises CPython's
+`IndexError`, `list` included since `bb49a829`
+(`tests/sequence_index_out_of_range.py` passes on both backends, its
+`.known_issue` removed). What is left is the check's cost on two
+benchmarks, which is
+[218](../218-list-index-bounds-check-without-the-cost.md)'s.
 
 **2026-12-04:** `tuple`, `str`, `bytes` and `bytearray` raise CPython's
 `IndexError` on a read and a store (`tests/str_bytes_index_raises.py`,
 `tests/tuple_and_store_index_raises.py`), with the check that
-[175](175-an-exception-raised-in-an-operator-method-does-not-propagate.md)
+[175](../175-an-exception-raised-in-an-operator-method-does-not-propagate.md)
 step 2 put after every subscript. The same check on `list` slowed timsort
 by 44 % and broke softrender's dispatch, so it was not landed:
-[218](218-list-index-bounds-check-without-the-cost.md) has the measurement
+[218](../218-list-index-bounds-check-without-the-cost.md) has the measurement
 and the plan (the check in the primitive, folded where the index is in
 range).
 
