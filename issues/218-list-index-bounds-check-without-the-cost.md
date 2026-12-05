@@ -176,7 +176,11 @@ without phase 2, which is blocked (below).
   The list iterator still reads through the checked `__getitem__`: an
   unchecked iterator method changed which contours FA shares and
   `tests/bytes_from_list.py` stopped typing, a latent FA gap filed as
-  [ifa/215](../ifa/issues/215-a-primitive-argument-violation-is-not-backtracked.md).
+  [ifa/215](../ifa/issues/closed/215-a-primitive-argument-violation-is-not-backtracked.md).
+  ifa/215 closed 2026-12-04: a type violation now backtracks to the merged
+  CreationSet, and with the unchecked iterator method bytes_from_list
+  types. Switching the iterator, and measuring it, is this issue's next
+  step.
 
 `make test` green on both backends (622, 0 failed);
 `sequence_index_out_of_range` flips to PASS. `empty_container_elem`
