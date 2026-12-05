@@ -217,6 +217,14 @@ def __byte_hex2(x):
 def isinstance(obj, ci):
   return __pyc_primitive__(__pyc_symbol__("isinstance"), obj, ci)
 
+# issues/219: the class of obj, as a class value. A direct call `type(x)` is
+# lowered to the primitive at its call site (python_ifa_build_if1.cc), so
+# each site keeps its own argument type; this body serves `type` used as a
+# value. The three-argument form, which makes a class at run time, is
+# refused by arity.
+def type(obj):
+  return __pyc_primitive__(__pyc_symbol__("typeof"), obj)
+
 def issubclass(c1, c2):
   return __pyc_primitive__(__pyc_symbol__("issubclass"), c1, c2)
 

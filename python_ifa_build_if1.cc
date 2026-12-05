@@ -1207,6 +1207,17 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
   // instead of going through the shared wrapper -- each call site
   // then gets its own genuinely monomorphic send with a compile-time-
   // constant class operand, nothing left to merge across call sites.
+  // issues/219: `type(x)`, for the same reason: one typeof send per site,
+  // so each keeps its own argument's type instead of a shared wrapper's union.
+  if (f && pos_args.n == 1 && f->name && !strcmp(f->name, "type")) {
+    PycSymbol *type_sym = make_PycSymbol(ctx, "type", PYC_USE);
+    if (type_sym && f == type_sym->sym) {
+      PycAST *obj_ast = getAST(pos_args[0], ctx);
+      ast->rval = new_sym(ast);
+      if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("typeof"), obj_ast->rval, ast->rval)->ast = ast;
+      return 1;
+    }
+  }
   if (f && pos_args.n == 2 && f->name && !strcmp(f->name, "isinstance")) {
     PycSymbol *isinstance_sym = make_PycSymbol(ctx, "isinstance", PYC_USE);
     if (isinstance_sym && f == isinstance_sym->sym) {
@@ -4920,6 +4931,24 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             qual_cls = qual_fn = nullptr;
           }
           cchar *attr = trailer->children[0]->str_val;
+          // issues/219: `o.__class__` is `type(o)` (CPython's data model
+          // reserves the name). Not for a store, and not on a literal class,
+          // whose class is the metaclass.
+          if (!strcmp(attr, "__class__") && !(n->ctx == PY_STORE && i == n->children.n - 1) &&
+              !(cur_val && cur_val->self && cur_val->type_kind == Type_RECORD)) {
+            Sym *t = new_sym(ast);
+            if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("typeof"), cur_val, t)->ast = ast;
+            cur_val = t;
+            continue;
+          }
+          // issues/219 (and 190): `c.__name__`, the name of a class value,
+          // a literal class (`C.__name__`) included. A read only.
+          if (!strcmp(attr, "__name__") && !(n->ctx == PY_STORE && i == n->children.n - 1)) {
+            Sym *t = new_sym(ast);
+            if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("class_name"), cur_val, t)->ast = ast;
+            cur_val = t;
+            continue;
+          }
           // issues/171 #13: a READ of a name some class defines as a
           // @property is the accessor call `o.__pyc_get_NAME__()`; dispatch
           // on o's class picks the getter or the default field read

@@ -518,9 +518,14 @@ typedef enum {
   PYC_TAG_ANY
 } _CG_TypeTag;
 
-typedef struct {
+typedef struct _CG_TypeObject_s {
   _CG_TypeTag tag;
   const char *name;
+  // issues/219: the class object this descriptor's instances belong to. A
+  // class used as a value is the address of its family's canonical
+  // descriptor (`_CG_class_*`, whose `cls` is itself); every tag descriptor
+  // of the family points at it, so `type(x)` is `x->__pyc_tag->cls`.
+  const struct _CG_TypeObject_s *cls;
 } _CG_TypeObject;
 
 static _CG_TypeObject _CG_type_int64 = { PYC_TAG_INT64, "int64" };

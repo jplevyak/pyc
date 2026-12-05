@@ -63,7 +63,7 @@ a constant reaches `array` and raises `NotImplementedError`. Also added:
 `itemsize`, `repr`/`str`, `in`, `'l'`/`'L'` at 8 bytes, CPython's
 bad-typecode `ValueError`, and `must be real number` for a non-number. That
 message names the type only for the builtin types, since pyc has no
-`type(x).__name__` ([190](190-class-name-attribute.md)).
+`type(x).__name__` ([190](closed/190-class-name-attribute.md); since 2026-12-04 it does, for user classes).
 
 ## Found on the way: `isinstance(True, int)` was False
 

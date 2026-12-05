@@ -2,7 +2,7 @@
 
 **Status:** closed 2026-11-18. FA's `P_prim_period` reads a class-valued
 receiver's members through the class prototype. `cls.__name__` is split out
-as [190](../190-class-name-attribute.md): no class has a `__name__`, by name
+as [190](190-class-name-attribute.md): no class has a `__name__`, by name
 or through `cls`. Found 2026-10-16 while closing issues/181. A refusal, not a
 wrong answer.
 

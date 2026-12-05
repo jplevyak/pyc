@@ -478,8 +478,10 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   that takes `*args` or uses `super()` are refused
   ([issues/007](issues/closed/007-decorators-not-applied.md)).
 - **`complex`** is not supported.
-- **`__name__`** on a class (`C.__name__`, `cls.__name__`) is refused
-  ([issues/190](issues/190-class-name-attribute.md)).
+- **Class values**: `type(x)`, `x.__class__` and a class's `__name__` work for
+  user classes; a builtin class or `None` as a value (`type(3)`), and a class
+  value as a dict key or printed, are refused
+  ([issues/219](issues/219-class-values-type-and-getattr.md)).
 - **Generators**: `StopIteration.value` read in
   an `except` clause is refused when the program raises `StopIteration` with more than one value
   type ([issues/172](issues/172-stopiteration-value-reads-the-global-exception-slot.md)).

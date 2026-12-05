@@ -1,7 +1,16 @@
 # 190 — a class has no `__name__`
 
-**Status:** open. Split from [184](closed/184-classmethod-attribute-through-cls.md)
-on 2026-11-18, when the rest of 184 was fixed. A refusal, not a wrong answer.
+**Status:** closed 2026-12-04, by
+[219](../219-class-values-type-and-getattr.md) part A. Split from
+[184](184-classmethod-attribute-through-cls.md) on 2026-11-18, when the rest
+of 184 was fixed. A refusal, not a wrong answer.
+
+**Resolution:** neither option below. A class used as a value is now a
+run-time object (its class object), and `c.__name__` is a primitive,
+`class_name`, that reads the name from it: a constant for one class, a load
+for a union. No prototype field, so instances get no slot and
+`inst.__name__` is still refused, as CPython raises. `type(x).__name__`
+works too. `tests/class_name_attribute.py` passes on both backends.
 
 ## Symptom
 

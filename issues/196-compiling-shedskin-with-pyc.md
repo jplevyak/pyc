@@ -47,9 +47,10 @@ method = "visit_" + node.__class__.__name__
 visitor = getattr(self, method, None)
 ```
 
-pyc refuses both parts: `getattr` with "builtin 'getattr' is not supported
-by pyc", and `x.__class__` (see also [190](190-class-name-attribute.md) for
-`__name__`). A `getattr` whose name is a run-time string is a lookup of an
+pyc refused both parts: `getattr` with "builtin 'getattr' is not supported
+by pyc", and `x.__class__`. **The first line compiles since 2026-12-04**
+([219](219-class-values-type-and-getattr.md) part A: class values,
+`type`, `__class__`, `__name__`); `getattr` is 219 part B. A `getattr` whose name is a run-time string is a lookup of an
 attribute from a string at run time. Two answers fit pyc's contract:
 
 - support `getattr`/`hasattr` with a computed string on a receiver whose

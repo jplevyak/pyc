@@ -1156,7 +1156,7 @@ static bool is_unimplemented_builtin(cchar *name) {
       "divmod", "property", "EOFError", "staticmethod", "classmethod", "eval", "exec", "compile",
       "globals", "locals", "vars", "dir", "hasattr", "getattr", "setattr", "delattr", "callable",
       "memoryview", "frozenset", "bytearray", "complex", "format", "hash", "id", "iter", "next",
-      "object", "repr", "reversed", "slice", "super", "type", "OverflowError", "RecursionError",
+      "object", "repr", "reversed", "slice", "super", "OverflowError", "RecursionError",
       "NotImplementedError", "UnicodeDecodeError", "FileNotFoundError", "PermissionError", nullptr};
   for (int i = 0; kNames[i]; i++)
     if (!strcmp(name, kNames[i])) return true;
