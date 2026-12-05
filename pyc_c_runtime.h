@@ -2095,6 +2095,9 @@ inline char *_CG_string_identity(char *s) { return s; }
 // ternary in the generated code, no FA-visible branch at all --
 // sidesteps that fragility entirely.
 inline int32 _CG_norm_idx(int32 idx, int32 len) { return idx < 0 ? idx + len : idx; }
+// issues/218: is `idx` outside [-len, len)? Computed in 64 bits, so an
+// index past 2**31 is not truncated into range.
+inline bool _CG_idx_oob(int64 idx, int64 len) { return (uint64)(idx < 0 ? idx + len : idx) >= (uint64)len; }
 
 // `str` has no __getitem__ that handles a slice key (str.__getitem__
 // always calls index_object, a single-char op) -- unlike list/range/

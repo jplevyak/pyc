@@ -153,7 +153,222 @@ primitive's own failure (a local flag the compare sets) instead of
 reloading `__pyc_exc__`, so the normal path has no global load. Measure
 before and after; drop it if it buys nothing.
 
+**Built 2026-12-04, not landed.** Correct on both backends; too slow to land
+without phase 2, which is blocked (below).
+
+- `index_object_checked` / `set_index_object_checked` (ifa/if1/prim.cc)
+  share their base primitive's `index`, so every analysis that switches on
+  it treats them as the base operation; `Prim::raiser` marks the trailing
+  rval as the function to apply, and `prim_operand_end` is what operand
+  loops ask. FA applies the raiser (`apply_prim_raiser`, fa_prims.cc), so
+  the send has a real call edge, its contour can raise, and the check
+  after the subscript is kept. dead.cc keeps a raiser primitive live and
+  its operands live; `virtual_cg_is_const_folded_send` never folds one.
+- The inliner's single-send matcher accepts a raiser primitive and carries
+  the raiser operand like a constant (`is_raiser_rval`), so
+  `list.__getitem__` is still inlined: timsort has 177 checked sites and
+  no out-of-line `__getitem__` call.
+- Codegen (C and LLVM) compares with the length -- the list header's, or
+  a fixed-length list literal's field count -- and on failure calls the
+  raiser and yields zero.
+- `list.__getitem__` and `__setitem__` raise CPython's two messages
+  through `__pyc_list_index_error__` / `__pyc_list_assignment_index_error__`.
+  The list iterator still reads through the checked `__getitem__`: an
+  unchecked iterator method changed which contours FA shares and
+  `tests/bytes_from_list.py` stopped typing, a latent FA gap filed as
+  [ifa/215](../ifa/issues/215-a-primitive-argument-violation-is-not-backtracked.md).
+
+`make test` green on both backends (622, 0 failed);
+`sequence_index_out_of_range` flips to PASS. `empty_container_elem`
+(`x = []; x[0]`) still fails to compile: the read now raises at run time,
+but FA types it as the empty element, and treating a checked read of an
+empty element as one that only raises would be unsound (an append later in
+a loop, which that gate would hold back, can be what fills the list).
+
+| | base (no list check) | phase 1 |
+| --- | --- | --- |
+| timsort run | 7.9 s | 9.4 s (+19 %) |
+| score4 run | 29.8 s | 38.2 s (+28 %) |
+| corpus run wall (sum) | 1254 s | 1307 s (+4 %) |
+| corpus compile wall (sum) | 1266 s | 1350 s (+7 %); othello3 256 -> 311 s |
+| corpus verdicts | | all 77 unchanged |
+| EntrySets / CreationSets | 36564 / 152073 | 36729 / 152457 |
+
+Sweeps: `check__default__11b8ce6b+58ecd7a9` (base) and
+`check__default__f3c5e32d+df43bd23` (phase 1). Both programs' outputs
+are identical but for their TIME lines. Declaring the raisers
+`__attribute__((cold))` measured within noise and was dropped.
+
+The cost is more than phase 0's +15 % for both. Phase 0's variants did not
+check the iterator's reads (they were in `__pyc__` code); phase 1 does.
+
 ### Phase 2 -- fold the check where the index is provably in range
+
+**Stop condition fired, 2026-12-04, before building anything.** The hot
+list subscripts of both programs are none of the provable shapes:
+
+- score4: `board[y][x]` with `y`, `x` from `range(HEIGHT)` /
+  `range(WIDTH)`, and `counters[score + 4]` with a data-dependent index.
+  Proving the first needs each list's LENGTH tracked as a value
+  (`[0] * 9`; a comprehension over `range(HEIGHT)`), which pyc does not
+  do; the second is unprovable.
+- timsort: gallop and merge cursors, `list_[base + hint + offset]`,
+  `tmp[cursor1]`, `list2[base2 + offset]` in `array_copy`.
+
+So the fold as planned buys back nothing measurable. What remains:
+
+**Try 1, 2026-12-04: the reload goes to the out-of-range arm. Built, and
+it buys almost nothing.** `cg_raiser_exc_reload` (codegen_common.cc) finds
+the exception check's reload of `__pyc_exc__` directly after a checked
+subscript (the move, `isinstance(t, None)` and the `exc_check` IF in
+sequence, the temp used once). The subscript's emitter takes it over: the
+in-range arm sets the temp to null, the out-of-range arm calls the raiser
+and then reloads (C: `t = 0; if (oob) { raise(); t = g; } else read`;
+LLVM: a phi at the guard's join), and the move is skipped. clang then
+folds the check on the in-range path, which no longer loads the global.
+Correct on both backends, `make test` green (622, 0 failed). It covers
+152 of timsort's 177 checked sites and 59 of score4's 62.
+
+| | phase 1 | try 1 |
+| --- | --- | --- |
+| timsort run (median of 3) | 9.94 s | 9.90 s |
+| score4 run (median of 6) | 39.3 s | 38.3 s (−2.5 %) |
+
+Same tree and compiler, the lowering switched off by a temporary env
+check; the machine was loaded (load average 4–8), so score4's −2.5 % is at
+the edge of noise. So phase 0's 11 % "exception check" for score4 was not the reload
+after the subscript. What it measured is the `can_raise` bit reaching
+callers: a function that contains a list subscript can now raise, so
+every call to it gets a check. In try 1's output, score4 still reloads
+`__pyc_exc__` at 42 sites outside the out-of-range arms, and timsort at
+387. Those checks after calls are what's left to attribute.
+
+**The iterator's read, measured 2026-12-04 (throwaway).** The C backend
+emitted the unchecked read for checked sites from `__pyc__` code: either
+the list iterator's `__next__` alone (one site in each program), or every
+`__pyc__` site, which is phase 0's split (25 in timsort: the iterator,
+`append`, `__eq__`, `sorted`'s `__pyc_isort__` / `__pyc_symmerge__` /
+`__pyc_swaprange__`; 3 in score4). Interleaved runs; the machine was loaded
+(load average 3–8):
+
+| | try 1 | iterator unchecked | all `__pyc__` sites unchecked |
+| --- | --- | --- | --- |
+| timsort (median of 5) | 10.20 s | 9.49 s (−7 %) | 9.55 s (−6 %) |
+| score4 (median of 4) | 38.3 s | 38.2 s | 38.3 s |
+
+- In timsort, the iterator's one read is worth about 7 %: the
+  `sorted(timsort_object.list_)` in its check builds a list by iterating.
+  The other `__pyc__` sites add nothing beyond that. That justifies fixing
+  ifa/215 so that `__next__` can use an unchecked read.
+- score4 is unchanged in both arms. Its phase-0-to-phase-1 gap (34.7 s ->
+  38.2 s) is not the `__pyc__` sites. score4 loops over `range`, and its
+  hot subscripts are its own, which both phase 0 and phase 1 check.
+  Phase 0's (a)+(b) compare called `__builtin_trap()`, which cannot
+  return. Phase 1 calls a raiser, which returns, so code after the
+  subscript cannot assume memory is unchanged. Whether that blocks
+  hoisting a row pointer or the list's length out of a loop is the next
+  thing to test.
+
+**The out-of-range arm that rejoins IS the cost, measured 2026-12-04
+(throwaway, C backend).** On try 1's tree, the out-of-range arm either
+called the raiser and then `__builtin_trap()` (so it never rejoins the
+in-range path; the compare and the call stay), or only trapped (phase 0's
+(a)). Interleaved runs:
+
+| | try 1 (rejoins) | raiser, then trap | trap only |
+| --- | --- | --- | --- |
+| timsort (median of 3) | 10.09 s | 8.96 s (−11 %) | 8.82 s (−13 %) |
+| score4 (median of 4, load average about 3) | 39.9 s | 35.5 s (−11 %) | |
+
+The trap-only arm of score4 was also run, but only in a round at load
+average 14, which is too noisy to report. In score4, "raiser, then trap"
+was faster in all 4 of the quiet rounds.
+
+So what costs is the out-of-range path flowing back into the in-range
+one, not the compare and not the cold call. Once a call that may write
+any memory can reach the code after a subscript, clang must reload
+around it. Line 25 of score4, `board[y][0] + board[y][1] +
+board[y][2]`, then reads `board[y]` and its length three times instead of
+once. With the arm never rejoining, the call is invisible to the in-range
+path. That puts both programs about where phase 0's (a) put the bare
+compare.
+
+**This is the real direct-to-handler lowering, and it is what lands.**
+Try 1 moved only the reload. The out-of-range arm must also call the raiser
+and jump straight to the exception check's propagate arm (the false
+successor of the `exc_check` IF that `cg_raiser_exc_reload` already
+finds), instead of joining. In C, that is a `goto` to a label emitted at
+that arm. In LLVM, it is a branch to its block. Where no check follows
+(`cg_raiser_exc_reload` is null: builtin code, a folded check), the
+out-of-range arm still has to go somewhere that does not rejoin: the
+function's own exception exit.
+
+**Built 2026-12-04, both backends.** After calling the raiser, the
+out-of-range arm leaves one of three ways (cg.cc `c_oob_begin` /
+`c_oob_arm`, cg_emit_llvm.cc `emit_list_bounds_guard`):
+
+- **direct:** `cg_raiser_exc_check_if` (codegen_common.cc) names the
+  exception check that follows, if that IF is emitted with both arms. The
+  arm jumps to its propagate arm. In C, that is `goto Lx<id>`, to a label
+  write_c_pnode puts at the top of the `else`, before the edge copies. In
+  LLVM, it is a branch to the IF's false edge block, which the guard
+  creates and emit_block_terminator reuses. The in-range arm keeps try 1's
+  null reload.
+- **return:** the function has no live exception check
+  (`cg_fun_has_exc_check`), so nothing in it can catch. Return at once,
+  as for a raising call with no check after it (ifa/049).
+- **rejoin**, with the destination zeroed: any other shape, or a
+  generator or async function.
+
+Every checked site in both programs takes one of the first two: timsort
+152 direct and 25 return, score4 59 direct and 3 return. `make test` is
+green (622, 0 failed, both backends; all 18 IR phases). The program
+output is identical to try 1's. An out-of-range read in a function
+called with no `try` anywhere ends as CPython does, `IndexError`, exit
+status 1, on both backends.
+
+Interleaved runs, medians of 3 or 4:
+
+| | no list check (`f3c5e32d`) | try 1 | direct |
+| --- | --- | --- | --- |
+| timsort, C | 8.24 s | 10.03 s | 8.64–8.95 s (+5–9 %) |
+| score4, C | 30.1 s | 37.6 s | 34.3–34.8 s (+14–16 %) |
+| timsort, LLVM | 8.08 s | | 8.33 s (+3 %) |
+| score4, LLVM | 33.3 s | | 34.8 s (+5 %) |
+
+The C ranges are two sessions; the baseline was only in the second. Each
+round, direct beat try 1 (4 of 4 on both programs). One LLVM timsort run
+of 13.0 s is left out as an outlier.
+
+Corpus `check` sweep `check__default__f3c5e32d+5e995080`: all 77
+verdicts, EntrySets and CreationSets are identical to the base
+(`11b8ce6b+58ecd7a9`) and to phase 1. The only stdout difference is
+othello2, the same as in both. Sums of the sweep's own wall times:
+
+| | base | phase 1 | direct |
+| --- | --- | --- | --- |
+| corpus run wall | 1254 s | 1307 s | 1307 s |
+| corpus compile wall | 1266 s | 1350 s | 1378 s; othello3 256 -> 311 -> 264 s |
+
+The sweep runs programs in parallel and records whole seconds, so
+single-program times in it are noisy. Its chull reading (29 -> 40 s,
++38 %) timed alone over five interleaved rounds is 32.0 s against 33.4 s
+(about +4 %).
+
+What remains is mostly the C backend's score4, at +14–16 %, against
+LLVM's +5 % for the same checks. That gap is the next thing to look at:
+the same compare costs three times as much in C.
+
+- **Lower the exceptional edge directly** (phase 1's option above): the
+  oob arm goes to the handler instead of the caller re-reading
+  `__pyc_exc__` after every subscript. Phase 0 put score4's exception
+  check at 11 %.
+- **A length and index-range analysis**: list lengths as abstract values
+  on CreationSets, plus induction-variable ranges. A new analysis, sized
+  as its own issue.
+- **Land at this cost**, for CPython semantics.
+
+
 
 First measure what to fold: count the corpus's `list` subscript sites by
 shape (index from `range(len(l))` / `range(n)` with `n = len(l)`; a

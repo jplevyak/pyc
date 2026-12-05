@@ -45,17 +45,31 @@ class __list_iter__:
     if self.position >= len(self.thelist):
       raise StopIteration()
     self.position += 1
+    # issues/218: in range by the test above, but read through the checked
+    # __getitem__ all the same. A separate unchecked method changes which
+    # contours FA shares, and tests/bytes_from_list.py then fails to type:
+    # its `bytes([])` list merges with `parts = []` in __pyc_tobytes__, and
+    # the chr(str) violation is not backtracked to that CreationSet (it
+    # compiles today only because the merged list also holds ints).
     return self.thelist.__getitem__(self.position-1)
+
+# issues/218: what a list index out of range does. index_object_checked /
+# set_index_object_checked call it, in place of the read or store, when
+# the index is outside [-len, len).
+def __pyc_list_index_error__():
+  raise IndexError("list index out of range")
+
+def __pyc_list_assignment_index_error__():
+  raise IndexError("list assignment index out of range")
 
 class list:
   def __len__(self):
     return __pyc_primitive__(__pyc_symbol__("len"), self)
-  # issues/179: NOT bounds-checked yet. A check written here puts a branch
-  # in __getitem__, which the IF1 inliner then cannot remove: timsort ran
-  # 44 % slower and softrender's dispatch failed. The plan is a check in
-  # the index_object primitive that FA knows can raise (issues/218).
+  # issues/179, 218: the bounds check is in the primitive, not an `if`
+  # here, so __getitem__ stays one primitive the IF1 inliner removes (an
+  # `if` made every l[i] a call: timsort +44 %, softrender undispatchable).
   def __getitem__(self, key):
-    return __pyc_primitive__(__pyc_symbol__("index_object"), self, key)
+    return __pyc_primitive__(__pyc_symbol__("index_object_checked"), self, key, __pyc_list_index_error__)
   def __pyc_getslice__(self, i, j, s):
     return __pyc_c_call__(__pyc_primitive__(__pyc_symbol__("merge"), self, self),
                           "_CG_list_getslice",
@@ -79,8 +93,8 @@ class list:
                           int, s,
                           list, v)
   def __setitem__(self, key, value):
-    return __pyc_primitive__(__pyc_symbol__("set_index_object"), self,
-                             key, value)
+    return __pyc_primitive__(__pyc_symbol__("set_index_object_checked"), self,
+                             key, value, __pyc_list_assignment_index_error__)
   def __pyc_delslice__(self, i, j, s):
     # ifa/133: deletion cannot ADD an element type, so the constraint
     # must be a SELF-merge (as append uses), not merge_in(self, v).
