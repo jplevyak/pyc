@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+#include <string>
 #include "python_ifa_int.h"
 #include "python_parse.h"
 #include <cerrno>
@@ -1028,6 +1029,21 @@ static Sym *float_array_class(Sym *f, Vec<PyDAST *> &pos_args, PycCompiler &ctx)
   return fcls->sym;
 }
 
+// issues/219: the identifier a plain string literal spells ('name' or
+// "name", no prefix, no escapes), canonicalized; null for anything else.
+static cchar *literal_identifier(PyDAST *n) {
+  if (!n || n->kind != PY_string || !n->str_val) return nullptr;
+  bool is_raw, is_fstring, is_bytes;
+  const char *p = skip_string_prefix(n->str_val, &is_raw, &is_fstring, &is_bytes);
+  if (is_fstring || is_bytes || p != n->str_val || (*p != '\'' && *p != '"')) return nullptr;
+  char q = *p++;
+  const char *e = p;
+  if (!(isalpha((unsigned char)*e) || *e == '_')) return nullptr;
+  while (isalnum((unsigned char)*e) || *e == '_') e++;
+  if (*e != q || e[1]) return nullptr;
+  return cannonicalize_string(std::string(p, e - p).c_str());
+}
+
 static int lower_struct_call(Sym *f, Vec<PyDAST *> &pos_args, Vec<PyDAST *> &kw_keys, PycAST *ast,
                              PycCompiler &ctx) {
   if (!f || kw_keys.n || !pos_args.n) return 0;
@@ -1207,6 +1223,22 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
   // instead of going through the shared wrapper -- each call site
   // then gets its own genuinely monomorphic send with a compile-time-
   // constant class operand, nothing left to merge across call sites.
+  // issues/219: `getattr(o, "name")` with a literal identifier is the member
+  // read `o.name`, a bound method included. Anything else falls through to
+  // the builtin's body, which refuses it at compile time.
+  if (f && pos_args.n == 2 && !kw_keys.n && f->name && !strcmp(f->name, "getattr")) {
+    PycSymbol *getattr_sym = make_PycSymbol(ctx, "getattr", PYC_USE);
+    cchar *member = literal_identifier(pos_args[1]);
+    if (getattr_sym && f == getattr_sym->sym && member) {
+      PycAST *obj_ast = getAST(pos_args[0], ctx);
+      ast->rval = new_sym(ast);
+      Code *send = if1_send(if1, &ast->code, 4, 1, sym_operator, obj_ast->rval, sym_period, make_symbol(member),
+                            ast->rval);
+      send->ast = ast;
+      send->partial = Partial_OK;
+      return 1;
+    }
+  }
   // issues/219: `type(x)`, for the same reason: one typeof send per site,
   // so each keeps its own argument's type instead of a shared wrapper's union.
   if (f && pos_args.n == 1 && f->name && !strcmp(f->name, "type")) {

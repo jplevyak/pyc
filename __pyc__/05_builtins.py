@@ -225,6 +225,13 @@ def isinstance(obj, ci):
 def type(obj):
   return __pyc_primitive__(__pyc_symbol__("typeof"), obj)
 
+# issues/219: `getattr(o, "name")` with a literal name is lowered at its call
+# site to the member read `o.name` (python_ifa_build_if1.cc). Every other
+# form reaches this body, which reads a member no class has, so the analysis
+# refuses it at compile time with this name in the message.
+def getattr(o, name):
+  return o.__pyc_getattr_needs_a_literal_name_and_no_default__
+
 def issubclass(c1, c2):
   return __pyc_primitive__(__pyc_symbol__("issubclass"), c1, c2)
 

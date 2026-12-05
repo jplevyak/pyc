@@ -1154,7 +1154,7 @@ PycSymbol *find_PycSymbol(PycCompiler &ctx, cchar *name, int *level, int *type) 
 static bool is_unimplemented_builtin(cchar *name) {
   static cchar *kNames[] = {
       "divmod", "property", "EOFError", "staticmethod", "classmethod", "eval", "exec", "compile",
-      "globals", "locals", "vars", "dir", "hasattr", "getattr", "setattr", "delattr", "callable",
+      "globals", "locals", "vars", "dir", "hasattr", "setattr", "delattr", "callable",
       "memoryview", "frozenset", "bytearray", "complex", "format", "hash", "id", "iter", "next",
       "object", "repr", "reversed", "slice", "super", "OverflowError", "RecursionError",
       "NotImplementedError", "UnicodeDecodeError", "FileNotFoundError", "PermissionError", nullptr};

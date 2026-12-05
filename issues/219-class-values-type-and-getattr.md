@@ -76,13 +76,79 @@ slower by a similar fraction; timed alone against HEAD, interleaved, the
 difference is noise (medians: doom 11.84 -> 11.59 s, msp_ss 18.60 ->
 18.66 s, rubik 22.70 -> 22.78 s), so it was machine load.
 
-## Part B — `getattr` / `hasattr` (next)
+## Part B — `getattr` / `hasattr`
+
+**Done 2026-12-04: a literal name with no default.** `getattr(o, "name")`
+is lowered at its call site to the member read `o.name` (a bound method
+included, over a union of classes too). Any other form reaches the
+builtin's body in `__pyc__/05_builtins.py`, which reads a member no class
+has, so it is a compile error whose message names what is missing.
+`tests/getattr_literal_name.py`.
+
+**Decided 2026-12-04 (author): track unset fields at run time.** `hasattr`
+and `getattr(o, "f", default)` on a DATA field depend on whether the field
+has been assigned, and pyc has no such notion: every instance holds every
+field its class ever writes. That is a silent wrong answer on its own,
+under `--strict` too:
+
+```python
+class A:
+    def __init__(self): self.n = 1
+    def fill(self): self.cache = [self.n]
+a = A()            # fill() never runs
+print(a.cache)     # CPython: AttributeError.  pyc: [1]
+```
+
+So a field that may be read before it is assigned gets a run-time "set"
+state; a read of it while unset raises `AttributeError`, and `hasattr` /
+`getattr`-with-default test it. Methods and class attributes need none of
+this.
+
+### Stage 1 measurement: which fields need tracking
+
+A field needs no state when, on every path through the `__init__` that
+runs, it is assigned before any read of it and before `self` escapes (a
+method call on `self` whose callee may read it, `self` passed or stored, a
+base `__init__` that lets it escape). Measured on the corpus with CPython's
+`ast` ([219-measure-unset-fields.py](219-measure-unset-fields.py); method
+calls on `self` are followed into the class's own method, the call graph's
+answer approximated):
+
+| rule | tracked fields | programs |
+| --- | --- | --- |
+| leading `self.f = …` statements only | 273 of 935 (29 %) | 37 of 84 |
+| flow over `__init__` (`if`, loops, `raise`, base `__init__`) | 121 (13 %) | 23 |
+| plus calls on `self` followed into the method | **96 (10 %)** | **20** |
+
+What remains is mostly two-phase initialisation, where a separate method
+sets the fields after construction: go's `Square.set_neighbours()`, mao's
+`Isect.reset()`, loop's `Union_find_node.init()`, astar, and kanoodle's
+dancing-links `Column` pointers. Statically those can be read unset, so
+their reads carry a check, and some are hot (kanoodle's links, go's
+neighbours).
+
+**Stop condition hit** (written before measuring: report if tracked fields
+are common in hot classes). The plan to measure next, before building it
+everywhere:
+
+- a pointer field whose type excludes `None` uses NULL as "unset": no
+  space, one compare per read, the shape of 218's list bounds check;
+- a scalar or `None`-able field gets a bit in a per-object word;
+- the read's out-of-range arm goes straight to the handler, as 218's does.
+
+Cost to measure on kanoodle, go and loop; refuse to land if any is more
+than a few percent slower without a written reason.
+
+### Then `hasattr` and a default
 
 What shedskin uses: constant names (`hasattr(node, "lineno")`,
 `getattr(node, "level", None)`, on AST node unions where some classes have
 the field and some do not) and one computed name, the visitor above.
 
-- A constant name with no default is a member read.
+What shedskin uses: constant names (`hasattr(node, "lineno")`,
+`getattr(node, "level", None)`, on AST node unions where some classes have
+the field and some do not) and one computed name, the visitor above.
+
 - A constant name over a union, with a default or as `hasattr`, is a
   per-class answer: a primitive the analysis resolves per CreationSet (the
   field's type, or the default's), and codegen as a static answer when the
