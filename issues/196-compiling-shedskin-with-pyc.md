@@ -120,6 +120,8 @@ pyc must refuse. Nothing can be measured here until items 1 to 3 are done.
 
 ## Order
 
-Items 1 and 2 decide whether this is worth doing. If both are, the order is
-2 (smallest and general), the cheap parts of 3 (`logging`, `pathlib`,
-`argparse`, `textwrap`), 4, then 1.
+Items 1 and 2 decide whether this is worth doing. The cheap parts of 3
+(`logging`, `pathlib`, `argparse`, `textwrap`) are done. The order from
+here, merged with 217's, is the "Next steps" table in
+[the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict):
+2, then 4, then the rest of 3, then 1.

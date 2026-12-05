@@ -63,6 +63,30 @@ Ordered by value against effort. Items in one row are independent.
 | 7 | [177](177-int64-overflow-at-run-time-is-silent.md): measure the checked path | the one deviation `--strict` cannot see | othello2 under `--strict` says why it differs |
 | 8 | [048](048-none-int-field-pair-runtime-abort.md), [169](169-local-class-method-reading-enclosing-local-crashes.md): wait for a program that needs them | refusals, documented, no corpus witness | |
 
+## Next steps: compiling shedskin, and the library set under `--strict`
+
+The goal (author, 2026-12-04): compile shedskin's own compiler, and fill
+out `pyc_lib` as far as each library can be compiled statically under
+`--strict`. [196](196-compiling-shedskin-with-pyc.md) tracks the first and
+[217](217-which-library-gaps-are-necessarily-dynamic.md) the second. Ordered
+so that work serving both goals comes first.
+
+| order | do | why | unblocks |
+| --- | --- | --- | --- |
+| 1 | `getattr`/`hasattr` with a computed name, `type(x)`, `x.__class__`, `__name__` ([196](196-compiling-shedskin-with-pyc.md) item 2, [190](190-class-name-attribute.md)): a table of each known class's attributes, the result typed as the union of the matches; a constant name is a member read | shedskin's next feasibility gate, and the smallest. It is CPython's own by-name lookup over the class hierarchy pyc already has, not analysis by name | shedskin's visitor dispatch (`ast_utils.py:160`); constant-name uses across `pyc_lib` |
+| 2 | a tuple CreationSet that carries its class: `typing.NamedTuple`, `collections.namedtuple` with constant fields ([196](196-compiling-shedskin-with-pyc.md) item 4, [217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2) | both goals need it | shedskin `python.py:560`; NamedTuple, namedtuple |
+| 3 | subclasses of `int`, `str` and `dict` that carry attributes ([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3) | the same representation work as 2, cheaper done next | `IntEnum`, `StrEnum`, `Counter`, `OrderedDict` |
+| 4 | shedskin's remaining imports: `subprocess`, `platform`, `importlib`, then `shutil`, `glob` ([196](196-compiling-shedskin-with-pyc.md) item 3) | porting | shedskin's `__init__`, `config`, `makefile` |
+| 5 | the `ast` module: CPython's node classes and a parser producing them ([196](196-compiling-shedskin-with-pyc.md) item 1) | the largest item, and the one that decides whether shedskin compiles at all; 1 to 4 pay off either way | shedskin's parse, then its analysis (196 item 5) |
+
+Done for this goal on 2026-12-04: exceptions from a subscript propagate
+([175](175-an-exception-raised-in-an-operator-method-does-not-propagate.md),
+[179](closed/179-sequence-index-out-of-range-does-not-raise.md)), so
+`os.environ[missing]` raises `KeyError` under `--strict`, as in CPython
+(217 fix 1). Big integers ([177](177-int64-overflow-at-run-time-is-silent.md))
+and character-indexed `str` ([203](203-str-counts-utf8-bytes.md)) cut across
+many libraries but are representation decisions, taken separately.
+
 ## Open issues
 
 ### Silent wrong answers (worst first)

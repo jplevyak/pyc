@@ -77,13 +77,18 @@ not cover a value that is read.
 
 ## The general fixes, by how many libraries they unblock
 
-1. Exceptions that propagate from a subscript or operator (175): `os.environ`,
-   `Color[name]`, every library `KeyError`.
+1. ~~Exceptions that propagate from a subscript or operator (175): `os.environ`,
+   `Color[name]`, every library `KeyError`.~~ Done 2026-12-04:
+   `os.environ[missing]` raises `KeyError` under `--strict`, as in CPython.
 2. A class-carrying tuple (NamedTuple, namedtuple).
 3. Subclasses of `int`, `str` and `dict` that carry attributes (IntEnum,
    StrEnum, Counter, OrderedDict).
 4. Big integers (177): `math`, every int-returning library.
 5. Character-indexed str (203): `textwrap`, `re`, `string`.
+
+The order these are taken in, merged with [196](196-compiling-shedskin-with-pyc.md)'s,
+is the "Next steps" table in
+[the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict).
 
 ## Verification
 
