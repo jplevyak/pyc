@@ -1132,9 +1132,11 @@ static void emit_tuple_arity_methods(FILE *f, std::vector<int> &arities, bool ca
     specs.push_back(spec_for(none, op.nparams));
   }
 
-  // __str__: CPython's repr, `(1,)` for one element.
+  // __repr__, `(1,)` for one element. CPython's tuple defines only
+  // __repr__ (str() reaches it through __str__, in 04_sequence.py), so a
+  // subclass that overrides __repr__ prints through it (issues/220).
   for (int k : arities) {
-    fputs("  def __str__(self):\n", f);
+    fputs("  def __repr__(self):\n", f);
     if (!k) {
       fputs("    return \"()\"\n", f);
     } else {
@@ -1148,7 +1150,7 @@ static void emit_tuple_arity_methods(FILE *f, std::vector<int> &arities, bool ca
     }
     specs.push_back(spec_for(self_k(k), 1));
   }
-  fputs("  def __str__(self):\n", f);
+  fputs("  def __repr__(self):\n", f);
   fputs("    n = len(self)\n", f);
   fputs("    x = \"(\"\n", f);
   fputs("    for i in range(n):\n", f);

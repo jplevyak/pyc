@@ -714,6 +714,121 @@ Vec<PyDAST *> class_bases(PyDAST *cdef) {
   return bases;
 }
 
+// ------------------------------------------------------------ NamedTuple
+//
+// issues/220. A module-level `class X(NamedTuple)` with annotated fields
+// becomes the class typing.NamedTuple builds: a subclass of tuple whose
+// instances ARE tuples (a tuple CreationSet whose sym is X), so indexing,
+// unpacking, len, iteration, `==`/`hash` against a plain tuple and
+// isinstance(x, tuple) are the tuple's own. Generated, in the class body:
+//
+//     _fields = ('a', 'b')
+//     @__pyc_metamethod__                  # the call of the class, which a
+//     def __call__(cls, a, b=<default>):   # subclass inherits with its cls
+//         return __pyc_primitive__(__pyc_symbol__("make"), cls, a, b)
+//     @property
+//     def a(self):                         # CPython's _tuplegetter(0)
+//         return self[0]
+//     def __repr__(self):                  # unless the class defines one
+//         return self.__class__.__name__ + "(a=%r, b=%r)" % self
+//
+// A default is the user's expression in the signature: evaluated once, in
+// the class body, as CPython evaluates it. User methods and class
+// attributes stay. _make, _asdict, _replace and _field_defaults are not
+// generated, so a use is a compile error rather than a deviation.
+
+void lower_namedtuple(Env &env, PyDAST *cdef) {
+  std::string name = cdef->children[0]->str_val;
+  // The NamedTuple base is replaced by `tuple`; it must be the only base.
+  Vec<PyDAST *> bases = class_bases(cdef);
+  if (bases.n != 1) err(cdef, "NamedTuple %s: a NamedTuple class has no other base (issues/220)", name.c_str());
+  PyDAST *tb = new_node(PY_name, bases[0]);
+  tb->str_val = strdup("tuple");
+  for (int i = 1; i < cdef->children.n - 1; i++) {
+    cdef->children.v[i] = tb;
+    tb->parent = cdef;
+    break;
+  }
+  PyDAST *&body = class_body(cdef);
+  std::vector<std::string> fields;
+  std::vector<PyDAST *> defaults;  // per field, null when it has none
+  std::set<std::string> defines;
+  Vec<PyDAST *> nbody;
+  for (PyDAST *st : body->children) {
+    PyDAST *def = st->kind == PY_decorated ? st->children.last() : st;
+    if (def->kind == PY_funcdef && def->children.n && def->children[0]->str_val) defines.insert(def->children[0]->str_val);
+    if (st->kind == PY_assign && st->children.n && st->children[0]->kind == PY_name && st->children[0]->str_val)
+      defines.insert(st->children[0]->str_val);
+    if (st->kind != PY_annassign || st->children[0]->kind != PY_name) {
+      nbody.add(st);
+      continue;
+    }
+    std::string f = st->children[0]->str_val;
+    if (f[0] == '_') err(st, "NamedTuple %s: field names cannot start with an underscore: '%s'", name.c_str(), f.c_str());
+    PyDAST *dflt = st->children.n == 3 ? st->children[2] : nullptr;
+    if (!dflt && !defaults.empty() && defaults.back())
+      err(st, "NamedTuple %s: non-default namedtuple field %s cannot follow default field %s", name.c_str(), f.c_str(),
+          fields.back().c_str());
+    for (std::string &g : fields)
+      if (g == f) err(st, "NamedTuple %s: duplicate field name '%s'", name.c_str(), f.c_str());
+    fields.push_back(f);
+    defaults.push_back(dflt);
+  }
+  for (cchar *reserved : {"__new__", "__init__", "_fields", "_field_defaults", "_make", "_asdict", "_replace"})
+    if (defines.count(reserved)) err(cdef, "NamedTuple %s: cannot overwrite NamedTuple attribute %s", name.c_str(), reserved);
+  for (std::string &f : fields)
+    if (defines.count(f)) err(cdef, "NamedTuple %s: cannot overwrite NamedTuple attribute %s", name.c_str(), f.c_str());
+  std::vector<PyDAST *> ph;
+  std::string gen = "    _fields = (";
+  for (std::string &f : fields) gen += "\"" + f + "\", ";
+  gen += ")\n    @__pyc_metamethod__\n    def __call__(cls";
+  for (size_t i = 0; i < fields.size(); i++) gen += ", " + fields[i] + (defaults[i] ? "=" + ph_name(ph, defaults[i]) : "");
+  gen += "):\n        return __pyc_primitive__(__pyc_symbol__(\"make\"), cls";
+  for (std::string &f : fields) gen += ", " + f;
+  gen += ")\n";
+  for (size_t i = 0; i < fields.size(); i++)
+    gen += fmt("    @property\n    def %s(self):\n        return self[%d]\n", fields[i].c_str(), (int)i);
+  if (!defines.count("__repr__")) {
+    std::string r;
+    for (std::string &f : fields) r += (r.empty() ? "" : ", ") + f + "=%r";
+    gen += fields.empty() ? "    def __repr__(self):\n        return self.__class__.__name__ + \"()\"\n"
+                          : fmt("    def __repr__(self):\n        return self.__class__.__name__ + \"(%s)\" %% self\n", r.c_str());
+  }
+  for (PyDAST *c : *parse_body(gen, cdef, ph)) nbody.add(c);
+  body->children.clear();
+  for (PyDAST *c : nbody) body->add(c);
+}
+
+// Every module-level class whose base is typing's NamedTuple (as the
+// module's imports name it). One elsewhere keeps NamedTuple as its base,
+// which pyc_lib/typing.py binds to a value that is not a class: refused.
+void lower_namedtuples(Env &env, PyDAST *mod) {
+  // The functional form, `NamedTuple("P", [("x", int)])`: a call of
+  // typing's NamedTuple, anywhere.
+  std::function<void(PyDAST *)> functional = [&](PyDAST *n) {
+    if (n->kind == PY_power && n->children.n >= 2 && n->children.last()->kind == PY_call) {
+      PyDAST head = *n;
+      head.children.clear();
+      for (int i = 0; i < n->children.n - 1; i++) head.children.add(n->children[i]);
+      if (member_of(env.typing, head.children.n == 1 ? head.children[0] : &head) == "NamedTuple")
+        err(n, "the functional form NamedTuple(name, fields) is not supported; write a class whose base is NamedTuple "
+               "(issues/220)");
+    }
+    for (PyDAST *c : n->children)
+      if (c) functional(c);
+  };
+  functional(mod);
+  for (PyDAST *st : mod->children) {
+    PyDAST *cdef = st->kind == PY_decorated ? st->children.last() : st;
+    if (cdef->kind != PY_classdef) continue;
+    for (PyDAST *b : class_bases(cdef))
+      if (member_of(env.typing, b) == "NamedTuple") {
+        lower_namedtuple(env, cdef);
+        break;
+      }
+  }
+}
+
 // Is this classdef an enum class? Its enum base in this module, if any.
 bool is_enum_class(Env &env, PyDAST *cdef, std::map<std::string, EnumClass *> &by_name, EnumClass *&base,
                    std::string &root) {
@@ -1356,7 +1471,10 @@ void lower_module(PyDAST *mod, cchar *filename) {
         cchar *m = trimmed(st->children[0]->str_val) == "typing" ? "typing" : "dataclasses";
         err(st, "`from %s import *` is not supported; import the names (issues/195)", m);
       }
-  if (env.typing.mods.size() || env.typing.names.size()) lower_typing(env, mod);
+  if (env.typing.mods.size() || env.typing.names.size()) {
+    lower_typing(env, mod);
+    lower_namedtuples(env, mod);
+  }
   if (env.en.mods.size() || env.en.names.size()) {
     if (env.en.star) err(mod, "`from enum import *` is not supported; import the names (issues/208)");
     check_enum_unsupported(env, mod, true);

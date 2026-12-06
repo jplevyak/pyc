@@ -1,0 +1,1 @@
+fail: error namedtuple_field_order_refused.py:8: NamedTuple P: non-default namedtuple field y cannot follow default field x

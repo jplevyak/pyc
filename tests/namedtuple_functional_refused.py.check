@@ -1,0 +1,1 @@
+fail: error namedtuple_functional_refused.py:5: the functional form NamedTuple(name, fields) is not supported; write a class whose base is NamedTuple (issues/220)

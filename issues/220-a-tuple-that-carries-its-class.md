@@ -1,6 +1,8 @@
 # 220 — a tuple that carries its class: `typing.NamedTuple`, `collections.namedtuple`
 
-**Status:** open. Filed 2026-12-05 as step 2 of the "Next steps" table in
+**Status:** open. Steps 1, 2, 3 and 5 landed 2026-12-05/06 (`typing.NamedTuple`
+compiles and matches CPython; shedskin's `VarLookup` with it). Step 4,
+`collections.namedtuple`, remains. Filed 2026-12-05 as step 2 of the "Next steps" table in
 [the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
 ([196](196-compiling-shedskin-with-pyc.md) item 4,
 [217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2).
@@ -178,6 +180,99 @@ value-dependent variable. A `P` and a plain tuple passed to one function
 from different call sites are separated by the EntrySet split, as before.
 (`list(c)`, `c[0:1]` and iteration fail on any heterogeneous tuple such as
 `(int, str)`, a `P` or not, which is a separate limit.)
+
+## 2026-12-06: steps 3 and 5, `typing.NamedTuple`
+
+**Lowering** (`python_ifa_dataclass.cc`, `lower_namedtuple`, beside
+`@dataclass` and the enum lowering). A module-level class whose base is
+typing's `NamedTuple`, as the module's imports name it, becomes:
+
+```python
+class X(tuple):
+    _fields = ('a', 'b')
+    @__pyc_metamethod__
+    def __call__(cls, a, b=<the user's default>):
+        return __pyc_primitive__(__pyc_symbol__("make"), cls, a, b)
+    @property
+    def a(self):
+        return self[0]
+    ...
+    def __repr__(self):              # unless the class defines one
+        return self.__class__.__name__ + "(a=%r, b=%r)" % self
+```
+
+The constructor is the class's meta `__call__` (the hook the enum shim
+uses), so `X(1, b=2)` binds as CPython's `__new__` does. A subclass
+inherits it with its own `cls`, so it builds a subclass instance and prints
+its own name. A default is evaluated once, in the class body. The lowering
+reports CPython's own errors as compile errors:
+- a field without a default after one with a default;
+- an underscore field name;
+- a duplicate field;
+- a body that redefines a field, `__new__`, `__init__` or a NamedTuple
+  method.
+
+It also refuses another base and the functional form
+`NamedTuple("P", ...)`. Not generated, so a use is a compile error:
+`_replace` (every keyword is optional, so a per-field "keep" default would
+put two types in one parameter), `_asdict`, `_make`, `_field_defaults`.
+
+What the lowering needed underneath:
+
+- **`make` with a class value as its kind.** `make`'s kind was the sym at
+  the call site, statically. In a constructor it is `cls`, a formal.
+  When the operand is not a type, FA makes one instance per class that
+  flows into it. That is exact since step 2, and the EntrySet splits per
+  class. The transfer re-runs as the value grows (`add_prim_send_constraints`).
+  Codegen reads the kind from the operand's type (`cg_make_kind`), or
+  from the meta sym constant propagation leaves there.
+- **A class attribute read through an instance** (`p._fields`) reads the
+  class's prototype in codegen too, as FA does since step 1: a tuple
+  instance holds only its elements (`cg_tuple_instance_proto_var`, both
+  backends, beside the class-value path of issues/184).
+- **`tuple.__repr__`.** The unrolled method `inject_tuple_methods`
+  generates was `__str__`. CPython's tuple defines only `__repr__`, and
+  `str()` reaches it through `object.__str__`, so `print(p)` of a subclass
+  that overrides `__repr__` (every NamedTuple) printed the plain tuple. The
+  generated method is now `__repr__`, and `tuple.__str__` calls it.
+- **C backend, a `{None, NamedTuple}` receiver.** `if var:` on a tuple does
+  not fold, so `None` stays in the union inside it, and `var.is_global`
+  dispatches to `None`'s generated property getter, which only raises. Its
+  pointer result was cast straight to the bool destination, which C
+  rejects. It now goes through `intptr_t` when that getter's return is not
+  scalar. LLVM was already right. An ordinary class escapes this because
+  its truth test folds to True.
+
+**Step 5.** `tests/namedtuple_varlookup` is shedskin's `VarLookup`,
+`smart_lookup_var` and both callers (`python.py:554`, `cpp.py:4436`) as
+written there. It matches CPython on C, LLVM and `--strict`.
+`python.py` itself cannot be compiled alone yet:
+[196](196-compiling-shedskin-with-pyc.md) item 1 (`ast`) is still ahead of
+it.
+
+**Tests:**
+- `tests/namedtuple`: construction (positional, keyword, defaults), field
+  and index reads, unpacking, `len`, `==`/`hash` against the plain tuple, a
+  dict key, `isinstance`, `type`, `_fields` on the class and an instance,
+  `repr`/`str`/`%s`, `sorted`/`max`/`<`, a function taking a NamedTuple and
+  a plain tuple, user methods and a class attribute, a subclass with its own
+  `__repr__`, and on a homogeneous NamedTuple iteration, `list`, slicing,
+  `+` (a plain tuple, as in CPython);
+- `tests/namedtuple_edges`;
+- `tests/namedtuple_varlookup`;
+- two refusals: `namedtuple_field_order_refused`, `namedtuple_functional_refused`.
+
+Corpus, `check__default__884d1ad5+9b4afeed`: compile_fail 0, run_fail 0
+(tonyjpegdecoder's load timeout re-run alone: rc 0), stdout_differs only
+othello2, 22 programs with warnings, CreationSets 3069/882 (one fewer).
+
+**General tuple limits found on the way.** None is specific to NamedTuple;
+each fails the same way on a plain tuple and is a refusal, not a deviation:
+- iteration, `list()`, slicing under `--strict`, and `+` of a
+  heterogeneous tuple such as `(int, bool)` ("illegal primitive argument
+  type 'key'", "mixed basic types");
+- `tuple * int` ("unresolved call `__mul__`");
+- `tuple.__repr__(self)` called explicitly.
 
 ## Verification
 

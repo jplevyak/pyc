@@ -486,8 +486,10 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   an `except` clause is refused when the program raises `StopIteration` with more than one value
   type ([issues/172](issues/172-stopiteration-value-reads-the-global-exception-slot.md)).
 - **The standard library** is limited to the partial modules in `pyc_lib/`.
-- **`typing` and `dataclasses`**: `NamedTuple`, `TypedDict`, `Generic` and `Protocol` are not
-  provided. `@dataclass` must be on a class at module level, a subclass of a dataclass must be
+- **`typing` and `dataclasses`**: `TypedDict`, `Generic` and `Protocol` are not provided.
+  `NamedTuple` is supported as a module-level class (its instances are tuples); `_replace`,
+  `_asdict`, `_make` and the functional form are refused
+  ([issues/220](issues/220-a-tuple-that-carries-its-class.md)). `@dataclass` must be on a class at module level, a subclass of a dataclass must be
   one itself, and `order`, `kw_only`, `slots`, `InitVar`, `fields()`, `asdict()` and `replace()`
   are refused ([issues/195](issues/195-typing-and-dataclasses.md)).
 - **`logging`** covers loggers, levels, `basicConfig`, `%`-style `Formatter`s, `Filter`s and the

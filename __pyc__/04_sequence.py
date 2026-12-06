@@ -652,12 +652,15 @@ class tuple:
     if len(self) > n:
       raise TypeError("not all arguments converted during string formatting")
     return self
-  # __str__ and __hash__ are NOT here: both dispatch a method on an
+  # __repr__ and __hash__ are NOT here: both dispatch a method on an
   # ELEMENT, so a loop index (whose type is the union of every field)
   # leaves the dispatch unresolvable for a heterogeneous tuple
   # (issues/119). They are generated UNROLLED at the program's max
   # arity by inject_tuple_methods (python_ifa_main.cc), like
-  # __eq__/__lt__ before them.
+  # __eq__/__lt__ before them. __str__ is CPython's object.__str__, so a
+  # subclass's own __repr__ is what str() and print show (issues/220).
+  def __str__(self):
+    return self.__repr__()
   def __pyc_getslice__(self, i, j, s):
     # ifa/issues/109: a tuple slice has a RUNTIME arity, which a
     # fixed-arity record cannot express -- but a tuple does not have to

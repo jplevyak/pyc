@@ -9,8 +9,13 @@
 # program does with one. (`X: TypeAlias = ...` is dropped by the frontend
 # before it gets here; see python_ifa_dataclass.cc.)
 #
+# NamedTuple is bound so that it can be imported. A module-level `class
+# X(NamedTuple)` is lowered by the frontend to a subclass of tuple
+# (python_ifa_dataclass.cc, issues/220). Anywhere else, NamedTuple is not a
+# class and is refused as a base, as is the functional form.
+#
 # Not here, so that a program needing them is refused at its import rather
-# than mis-typed: NamedTuple, TypedDict, Generic and Protocol as bases.
+# than mis-typed: TypedDict, Generic and Protocol as bases.
 
 TYPE_CHECKING = False
 
@@ -46,6 +51,7 @@ IO = _SpecialForm()
 TextIO = _SpecialForm()
 BinaryIO = _SpecialForm()
 NoReturn = _SpecialForm()
+NamedTuple = _SpecialForm()
 
 
 def TypeVar(name):

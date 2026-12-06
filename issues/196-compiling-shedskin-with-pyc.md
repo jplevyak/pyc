@@ -95,6 +95,13 @@ edit to shedskin, and `logging` and `pathlib` would still be needed.
 
 ## 4. `typing.NamedTuple`
 
+**Done 2026-12-06** ([220](220-a-tuple-that-carries-its-class.md)): a
+NamedTuple is a real tuple whose type is its class, so the tuple uses below
+are CPython's rather than refused. `tests/namedtuple_varlookup` is
+`VarLookup`, `smart_lookup_var` and both callers as shedskin writes them,
+and it matches CPython on both backends and under `--strict`. The rest of
+this section is the analysis as it stood before.
+
 One use: `VarLookup(var, is_global)`, `python.py:560`. Its five
 constructions are in `smart_lookup_var`, and its two callers
 (`python.py:554`, `cpp.py:4436`) only test it for truth and read `.var` and
