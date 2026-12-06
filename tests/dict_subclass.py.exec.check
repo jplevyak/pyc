@@ -1,0 +1,6 @@
+2 0 False {'a': 2} True {'a': 2} 1
+{'x': 1, 'y': 2} t 2 [('x', 1), ('y', 2)] True Logged
+{'k': 1, 'x': 1, 'y': 2} ['x', 'y'] 1 {'y': 2}
+Shown(1) Shown(1) Shown(1) [Shown(1)]
+KeyError 'missing'
+True False False

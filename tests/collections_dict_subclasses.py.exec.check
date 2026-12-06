@@ -1,0 +1,10 @@
+Counter({'a': 5, 'b': 2, 'r': 2, 'c': 1, 'd': 1}) True 5 0 5 ['a', 'b', 'c', 'd', 'r'] [('a', 5), ('b', 2)]
+14 2 3 False [('a', 5), ('b', 2)] True
+Counter({'a': 8, 'b': 3, 'r': 2, 'c': 1, 'd': 1}) Counter({'a': 2, 'r': 2, 'b': 1, 'c': 1, 'd': 1}) Counter({'a': 5, 'b': 2, 'r': 2, 'c': 1, 'd': 1}) Counter({'a': 3, 'b': 1}) Counter({'x': 2}) Counter({'y': 1})
+Counter({'b': 5, 'a': 3}) True True ['a', 'a', 'a', 'b', 'b', 'b', 'b', 'b']
+{'a': 5, 'b': 2, 'r': 2, 'c': 1, 'd': 1} True Counter
+OrderedDict({'z': 3, 'w': 0}) True ['y', 'z', 'w', 'x'] ('x', 1) ('y', 2) OrderedDict({'z': 3, 'w': 0})
+OrderedDict({'w': 0, 'z': 3}) ['z', 'w'] False False OrderedDict({'w': 0, 'z': 3}) 2
+OrderedDict() Counter() {'w': 0, 'z': 3} -1 ['w', 'z'] [0, 3]
+True {'a': [1, 2], 'b': [3]} True 2 ['a', 'b'] True
+{'the': 3, 'cat': 1, 'hat': 1} 0 True {'the': 3, 'cat': 1, 'hat': 1, 'zzz': 0}

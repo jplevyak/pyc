@@ -105,7 +105,7 @@ Builtins:
 | `collections.namedtuple` | a tuple subclass, as `typing.NamedTuple` | [196](196-compiling-shedskin-with-pyc.md) item 4 |
 | `operator.attrgetter`, `methodcaller` | an attribute read by a run-time name | 196 item 2 |
 | `defaultdict` repr | it prints the factory's repr (`<class 'list'>`), which pyc cannot produce; refused with NotImplementedError | |
-| `isinstance(Counter(), dict)`, `isinstance(OrderedDict(), dict)` | False here: they wrap a dict, as pyc cannot subclass one | |
+| `isinstance(Counter(), dict)`, `isinstance(OrderedDict(), dict)` | ~~False here: they wrap a dict~~ True since 2026-12-06: they and `defaultdict` subclass dict ([221](221-subclasses-of-int-str-and-dict.md)) | |
 | results past 64 bits (`factorial(21)`, `comb(70, 35)`) | wrap, as all pyc int arithmetic does | [177](177-int64-overflow-at-run-time-is-silent.md) |
 
 ## Gaps found, not fixed

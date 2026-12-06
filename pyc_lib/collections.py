@@ -193,84 +193,31 @@ class deque:
         # bytes from any iterable of ints; the list path does the checking.
         return self.d[self.head:].__pyc_tobytes__()
 
-class defaultdict:
+# defaultdict, as CPython's: a subclass of dict whose __missing__ inserts
+# default_factory() (issues/207). isinstance(d, dict) is True, and == is
+# dict's, so it equals a plain dict with the same items (life's
+# `board in history`).
+class defaultdict(dict):
     def __init__(self, factory=None, initial=None):
-        self.factory = factory
-        self.d = {}
+        super().__init__()
+        self.default_factory = factory
         if initial:
             for k in initial:
-                self.d[k] = initial[k]
+                self[k] = initial[k]
 
-    def __getitem__(self, key):
-        if key not in self.d:
-            # No factory: a missing key is a KeyError, as for a plain
-            # dict. It used to insert None, silently.
-            if not self.factory:
-                raise KeyError(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
-            self.d[key] = self.factory()
-        return self.d[key]
-
-    def get(self, key, default=None):
-        return self.d.get(key, default)
-
-    def __delitem__(self, key):
-        del self.d[key]
-
-    # Equal to another defaultdict or a plain dict with the same items, as
-    # in CPython (life's `board in history`). It compared by identity, so
-    # equal boards never matched and life's process() never returned.
-    def __eq__(self, other):
-        if isinstance(other, defaultdict):
-            return self.d == other.d
-        return self.d == other
-
-    def __ne__(self, other):
-        return not self.__eq__(other)
-        
-    def __setitem__(self, key, value):
-        self.d[key] = value
-
-    def __contains__(self, key):
-        return key in self.d
-
-    def __len__(self):
-        return len(self.d)
-
-    def __iter__(self):
-        return iter(self.d)
-
-    def keys(self):
-        return self.d.keys()
-
-    def values(self):
-        return self.d.values()
-
-    def items(self):
-        return self.d.items()
-
-    @property
-    def default_factory(self):
-        return self.factory
-
-    def setdefault(self, key, default):
-        if key not in self.d:
-            self.d[key] = default
-        return self.d[key]
-
-    def pop(self, key):
-        return self.d.pop(key)
-
-    def update(self, other):
-        for k in other:
-            self.d[k] = other[k]
-
-    def clear(self):
-        self.d.clear()
+    # No factory: a missing key is a KeyError, as for a plain dict (it once
+    # inserted None, silently).
+    def __missing__(self, key):
+        if not self.default_factory:
+            raise KeyError(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
+        v = self.default_factory()
+        self[key] = v
+        return v
 
     def copy(self):
-        c = defaultdict(self.factory)
-        for k in self.d:
-            c.d[k] = self.d[k]
+        c = defaultdict(self.default_factory)
+        for k in self:
+            c[k] = self[k]
         return c
 
     # CPython prints the factory's repr, `defaultdict(<class 'list'>, {...})`,
@@ -280,93 +227,54 @@ class defaultdict:
         raise NotImplementedError("pyc: repr() of a defaultdict needs its factory's repr (issues/207); print dict(d)")
 
 
-# Counter, as CPython's: a dict of counts whose missing keys count 0 (issues/207).
-# It wraps a dict rather than subclassing one (pyc cannot subclass dict),
-# so isinstance(c, dict) is False here; everything else is CPython's.
-class Counter:
+# Counter, as CPython's: a dict of counts whose missing keys count 0
+# (issues/207). A subclass of dict, so isinstance(c, dict) is True and
+# every dict method is dict's; a missing key reads 0 through __missing__.
+class Counter(dict):
     def __init__(self, iterable=None, **kwds):
-        self.d = {}
+        super().__init__()
         if iterable is not None:
             self.update(iterable)
         if kwds:
             self.update(kwds)
 
-    def update(self, iterable):
-        if isinstance(iterable, Counter) or isinstance(iterable, dict):
-            for k in iterable:
-                self.d[k] = self.d.get(k, 0) + iterable[k]
-        else:
-            for k in iterable:
-                self.d[k] = self.d.get(k, 0) + 1
-
-    def subtract(self, iterable):
-        if isinstance(iterable, Counter) or isinstance(iterable, dict):
-            for k in iterable:
-                self.d[k] = self.d.get(k, 0) - iterable[k]
-        else:
-            for k in iterable:
-                self.d[k] = self.d.get(k, 0) - 1
-
-    def __getitem__(self, key):
-        if key in self.d:
-            return self.d[key]
+    def __missing__(self, key):
         return 0
 
-    def __setitem__(self, key, value):
-        self.d[key] = value
+    def update(self, iterable):
+        if isinstance(iterable, dict):
+            for k in iterable:
+                self[k] = self[k] + iterable[k]
+        else:
+            for k in iterable:
+                self[k] = self[k] + 1
 
+    def subtract(self, iterable):
+        if isinstance(iterable, dict):
+            for k in iterable:
+                self[k] = self[k] - iterable[k]
+        else:
+            for k in iterable:
+                self[k] = self[k] - 1
+
+    # A missing key is ignored, as CPython's.
     def __delitem__(self, key):
-        if key in self.d:
-            del self.d[key]
-
-    def __contains__(self, key):
-        return key in self.d
-
-    def __len__(self):
-        return len(self.d)
-
-    def __iter__(self):
-        return iter(self.d)
-
-    def keys(self):
-        return self.d.keys()
-
-    def values(self):
-        return self.d.values()
-
-    def items(self):
-        return self.d.items()
-
-    def get(self, key, default=None):
-        return self.d.get(key, default)
-
-    def pop(self, key):
-        return self.d.pop(key)
-
-    def setdefault(self, key, default):
-        if key not in self.d:
-            self.d[key] = default
-        return self.d[key]
-
-    def clear(self):
-        self.d.clear()
+        if key in self:
+            super().__delitem__(key)
 
     def copy(self):
-        c = Counter()
-        for k in self.d:
-            c.d[k] = self.d[k]
-        return c
+        return Counter(self)
 
     def total(self):
         t = 0
-        for k in self.d:
-            t += self.d[k]
+        for k in self:
+            t += self[k]
         return t
 
     # Highest count first; equal counts in insertion order (CPython's
     # sorted(..., reverse=True) and nlargest are both stable).
     def most_common(self, n=None):
-        items = [(k, self.d[k]) for k in self.d]
+        items = [(k, self[k]) for k in self]
         items.sort(key=_count_of, reverse=True)
         if n is None:
             return items
@@ -376,16 +284,16 @@ class Counter:
 
     def elements(self):
         out = []
-        for k in self.d:
-            for i in range(self.d[k]):
+        for k in self:
+            for i in range(self[k]):
                 out.append(k)
         return iter(out)
 
     # Equal when every count is equal, a missing key counting as zero
     # (CPython 3.10+).
     def __eq__(self, other):
-        for k in self.d:
-            if self.d[k] != other[k]:
+        for k in self:
+            if self[k] != other[k]:
                 return False
         for k in other:
             if self[k] != other[k]:
@@ -397,54 +305,54 @@ class Counter:
 
     def _keep_positive(self):
         out = Counter()
-        for k in self.d:
-            if self.d[k] > 0:
-                out.d[k] = self.d[k]
+        for k in self:
+            if self[k] > 0:
+                out[k] = self[k]
         return out
 
     def __add__(self, other):
         out = Counter()
-        for k in self.d:
-            v = self.d[k] + other[k]
+        for k in self:
+            v = self[k] + other[k]
             if v > 0:
-                out.d[k] = v
-        for k in other.d:
-            if k not in self.d and other.d[k] > 0:
-                out.d[k] = other.d[k]
+                out[k] = v
+        for k in other:
+            if k not in self and other[k] > 0:
+                out[k] = other[k]
         return out
 
     def __sub__(self, other):
         out = Counter()
-        for k in self.d:
-            v = self.d[k] - other[k]
+        for k in self:
+            v = self[k] - other[k]
             if v > 0:
-                out.d[k] = v
-        for k in other.d:
-            if k not in self.d and other.d[k] < 0:
-                out.d[k] = 0 - other.d[k]
+                out[k] = v
+        for k in other:
+            if k not in self and other[k] < 0:
+                out[k] = 0 - other[k]
         return out
 
     def __or__(self, other):
         out = Counter()
-        for k in self.d:
-            v = self.d[k]
+        for k in self:
+            v = self[k]
             o = other[k]
             m = o if v < o else v
             if m > 0:
-                out.d[k] = m
-        for k in other.d:
-            if k not in self.d and other.d[k] > 0:
-                out.d[k] = other.d[k]
+                out[k] = m
+        for k in other:
+            if k not in self and other[k] > 0:
+                out[k] = other[k]
         return out
 
     def __and__(self, other):
         out = Counter()
-        for k in self.d:
-            v = self.d[k]
+        for k in self:
+            v = self[k]
             o = other[k]
             m = v if v < o else o
             if m > 0:
-                out.d[k] = m
+                out[k] = m
         return out
 
     def __pos__(self):
@@ -452,14 +360,16 @@ class Counter:
 
     def __neg__(self):
         out = Counter()
-        for k in self.d:
-            if self.d[k] < 0:
-                out.d[k] = 0 - self.d[k]
+        for k in self:
+            if self[k] < 0:
+                out[k] = 0 - self[k]
         return out
 
     # In place, as CPython's: an alias sees the change.
     def _replace(self, other):
-        self.d = other.d
+        self.clear()
+        for k in other:
+            self[k] = other[k]
         return self
 
     def __iadd__(self, other):
@@ -475,7 +385,7 @@ class Counter:
         return self._replace(self & other)
 
     def __repr__(self):
-        if not self.d:
+        if not self:
             return "Counter()"
         parts = []
         for kv in self.most_common():
@@ -489,111 +399,64 @@ def _count_of(kv):
 
 # OrderedDict, as CPython's: a dict that remembers insertion order (which
 # pyc's dict does too) plus move_to_end, popitem(last=) and an order-aware
-# == between two OrderedDicts (issues/207). It wraps a dict, so
-# isinstance(od, dict) is False here.
-class OrderedDict:
+# == between two OrderedDicts (issues/207). A subclass of dict, so
+# isinstance(od, dict) is True and every other method is dict's.
+class OrderedDict(dict):
     def __init__(self, items=None):
-        self.d = {}
+        super().__init__()
         if items is not None:
             self.update(items)
 
     def update(self, items):
-        if isinstance(items, OrderedDict) or isinstance(items, dict):
+        if isinstance(items, dict):
             for k in items:
-                self.d[k] = items[k]
+                self[k] = items[k]
         else:
             for kv in items:
-                self.d[kv[0]] = kv[1]
-
-    def __getitem__(self, key):
-        if key not in self.d:
-            raise KeyError(repr(key))
-        return self.d[key]
-
-    def __setitem__(self, key, value):
-        self.d[key] = value
-
-    def __delitem__(self, key):
-        del self.d[key]
-
-    def __contains__(self, key):
-        return key in self.d
-
-    def __len__(self):
-        return len(self.d)
-
-    def __iter__(self):
-        return iter(self.d)
+                self[kv[0]] = kv[1]
 
     def __reversed__(self):
-        ks = list(self.d)
+        ks = list(self)
         ks.reverse()
         return iter(ks)
 
-    def keys(self):
-        return self.d.keys()
-
-    def values(self):
-        return self.d.values()
-
-    def items(self):
-        return self.d.items()
-
-    def get(self, key, default=None):
-        return self.d.get(key, default)
-
-    def pop(self, key):
-        return self.d.pop(key)
-
-    def setdefault(self, key, default):
-        if key not in self.d:
-            self.d[key] = default
-        return self.d[key]
-
-    def clear(self):
-        self.d.clear()
-
     def copy(self):
-        c = OrderedDict()
-        for k in self.d:
-            c.d[k] = self.d[k]
-        return c
+        return OrderedDict(self)
 
     def popitem(self, last=True):
-        if not self.d:
+        if not self:
             raise KeyError("dictionary is empty")
-        ks = list(self.d)
+        ks = list(self)
         k = ks[-1] if last else ks[0]
-        v = self.d[k]
-        del self.d[k]
+        v = self[k]
+        del self[k]
         return (k, v)
 
     def move_to_end(self, key, last=True):
-        if key not in self.d:
-            raise KeyError(repr(key))
-        v = self.d[key]
+        v = self[key]
         if last:
-            del self.d[key]
-            self.d[key] = v
+            del self[key]
+            self[key] = v
         else:
-            nd = {}
-            nd[key] = v
-            for k in self.d:
-                if not (k == key):
-                    nd[k] = self.d[k]
-            self.d = nd
+            ks = list(self)
+            vs = [self[k] for k in ks]
+            self.clear()
+            self[key] = v
+            for i in range(len(ks)):
+                if not (ks[i] == key):
+                    self[ks[i]] = vs[i]
 
     # Order matters between two OrderedDicts; against a plain dict it does
     # not, as in CPython.
     def __eq__(self, other):
         if isinstance(other, OrderedDict):
-            return list(self.d.items()) == list(other.d.items())
-        return self.d == other
+            return list(self.items()) == list(other.items())
+        return super().__eq__(other)
 
     def __ne__(self, other):
         return not self.__eq__(other)
 
     def __repr__(self):
-        if not self.d:
+        if not self:
             return "OrderedDict()"
-        return "OrderedDict(" + repr(self.d) + ")"
+        return "OrderedDict(" + super().__repr__() + ")"

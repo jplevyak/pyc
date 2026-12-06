@@ -201,8 +201,14 @@ class dict:
           return self._vals[p - 1]
         s = (s + 1) & m
         p = self._index[s]
-    # A missing key raises, as CPython's (issues/175). This returned
-    # self._vals[0], the first value or garbage, silently.
+    # A missing key goes to __missing__, as CPython's dict.__getitem__
+    # does for a subclass that defines one; dict's own raises KeyError
+    # (issues/175: this returned self._vals[0], garbage, silently).
+    return self.__missing__(key)
+  # CPython's dict has no __missing__ and raises in __getitem__ when the
+  # receiver's class defines none. Dispatch on the receiver gives the same
+  # answer statically: a subclass's __missing__ overrides this one.
+  def __missing__(self, key):
     raise KeyError(repr(key))
   def __setitem__(self, key, value):
     if (self._len + 1) * 2 > self._mask:
@@ -403,7 +409,11 @@ class dict:
     return not self.__eq__(d)
   def __pyc_to_bool__(self):
     return self._len != 0
+  # str() of a dict is its repr, through the receiver's class, as CPython's
+  # object.__str__: a subclass's __repr__ (Counter's) is what print shows.
   def __str__(self):
+    return self.__repr__()
+  def __repr__(self):
     x = "{"
     i = 0
     while i < self._len:
@@ -415,8 +425,6 @@ class dict:
       i += 1
     x += "}"
     return x
-  def __repr__(self):
-    return self.__str__()
 
 # issue 025 "has no type" bucket: dict(iterable_of_pairs) -- same
 # shape as set(iterable) in __pyc__/08_set.py: `dict` has no
