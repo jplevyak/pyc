@@ -133,6 +133,52 @@ each exits 0 (75 s, 71 s, 103 s against 88 s, 87 s, 104 s in
 A regression test waits for step 3: until the lowering exists the only
 way to build a `P` is the primitive, which CPython cannot run.
 
+## 2026-12-06: step 2 measured; a class value is exact
+
+**Found first, and pre-existing (219):** `type(o)` and a variable holding a
+class answered the BASE class over a union with a subclass, silently,
+under `--strict`:
+
+```python
+o = D() if n > 1 else B()      # class D(B)
+print(type(o) is D)            # False for a D
+k = D if n > 1 else B
+print(k.__name__)              # "B" for D
+```
+
+The class value was the metaclass sym's abstract CreationSet, which the
+lattice reads as "this class or any subclass" (`cs_is_concrete`: no defs,
+and it is the sym's `abstract_type`). So `type_union` of the values `B` and
+`D` absorbed `D` into `B`. A filter needs exactly that reading (an
+inherited classmethod's `cls` admits `D`), so the abstract CS stays as it
+is. A class VALUE is now a second CreationSet of the meta sym
+(`make_class_value_type`), concrete by `cs_is_concrete`'s own rule, one
+per class. A Var naming a class and `typeof` produce it. Filters still
+admit it by subsumption. `tests/type_of_subclass_union`. Corpus,
+`check__default__f5386706+514be868`: compile_fail 0, run_fail 0,
+CreationSets 3070/882 and 22 programs with warnings, both as before,
+stdout_differs only othello2.
+
+The same absorption had made `type(c) is P` over `{tuple, P}` print False
+for a `P`. It is now refused ("a builtin type has no class object yet").
+
+**Does a record tuple need a class tag?** Measured with `c = P(...) if n >
+1 else (n, "y")`, where no split can separate the two (`n` is an int in
+both calls). Everything a plain tuple does works on `c` without one:
+indexing, `len`, unpacking, `==`, `hash`, a dict key, `P`'s class data.
+What needs the class at run time is refused, not miscompiled:
+
+- `type(c)` and `isinstance(c, P)` over `{tuple, P}`;
+- a method `P` overrides, dispatched over `{tuple, P}`: `repr(c)` with `P`
+  defining `__repr__`, which every NamedTuple does ("no dispatch plan can
+  tell the candidates apart", ifa/102).
+
+So a tag is needed only where a plain tuple and a NamedTuple meet in one
+value-dependent variable. A `P` and a plain tuple passed to one function
+from different call sites are separated by the EntrySet split, as before.
+(`list(c)`, `c[0:1]` and iteration fail on any heterogeneous tuple such as
+`(int, str)`, a `P` or not, which is a separate limit.)
+
 ## Verification
 
 Tests for each form, against CPython, on both backends and under
