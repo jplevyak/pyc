@@ -73,7 +73,7 @@ so that work serving both goals comes first.
 
 | order | do | why | unblocks |
 | --- | --- | --- | --- |
-| 1 | [219](219-class-values-type-and-getattr.md): `getattr`/`hasattr` with a computed name, `type(x)`, `x.__class__`, `__name__` ([196](196-compiling-shedskin-with-pyc.md) item 2); part A (class values, `type`, `__class__`, `__name__`) landed 2026-12-04, closing [190](closed/190-class-name-attribute.md): a table of each known class's attributes, the result typed as the union of the matches; a constant name is a member read | shedskin's next feasibility gate, and the smallest. It is CPython's own by-name lookup over the class hierarchy pyc already has, not analysis by name | shedskin's visitor dispatch (`ast_utils.py:160`); constant-name uses across `pyc_lib` |
+| 1 | ~~[219](closed/219-class-values-type-and-getattr.md): `getattr`/`hasattr` with a computed name, `type(x)`, `x.__class__`, `__name__`~~ (closed 2026-12-05) | shedskin's next feasibility gate, and the smallest | shedskin's visitor dispatch (`ast_utils.py:160`); constant-name uses across `pyc_lib` |
 | 2 | a tuple CreationSet that carries its class: `typing.NamedTuple`, `collections.namedtuple` with constant fields ([196](196-compiling-shedskin-with-pyc.md) item 4, [217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2) | both goals need it | shedskin `python.py:560`; NamedTuple, namedtuple |
 | 3 | subclasses of `int`, `str` and `dict` that carry attributes ([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3) | the same representation work as 2, cheaper done next | `IntEnum`, `StrEnum`, `Counter`, `OrderedDict` |
 | 4 | shedskin's remaining imports: `subprocess`, `platform`, `importlib`, then `shutil`, `glob` ([196](196-compiling-shedskin-with-pyc.md) item 3) | porting | shedskin's `__init__`, `config`, `makefile` |
@@ -161,6 +161,12 @@ many libraries but are representation decisions, taken separately.
 | [193](closed/193-zero-argument-super.md) | zero-argument `super()` works; it asserted in every method | |
 | [198](closed/198-base-method-call-through-a-wrapper-reaches-the-override.md) | `Base.m(self)` and `super().m()` needing a wrapper (a default, reordered keywords, `*args`, `f(*t)`) call the base method, not the receiver's override | |
 | [199](closed/199-percent-r-in-a-computed-format.md) | `%r` and `%a` in a computed format give the repr | `%a` of non-ASCII is refused (no `ascii()`) |
+
+### Closed on 2026-12-05
+
+| closed | why | residual now in |
+| --- | --- | --- |
+| [219](closed/219-class-values-type-and-getattr.md) | class values at run time (`type`, `__class__`, `__name__`, `is`), and `getattr`/`hasattr` with a literal or computed name, with a default, and `AttributeError` for an unset field; every use in shedskin's source compiles | the file's three gaps, each a refusal: a computed `getattr` with no default on a maybe-unset member, a name grown in a loop, keyword arguments |
 
 Every archived file starts with a dated closure note. The archive is
 [`closed/`](closed/).

@@ -1,7 +1,7 @@
 # 190 — a class has no `__name__`
 
 **Status:** closed 2026-12-04, by
-[219](../219-class-values-type-and-getattr.md) part A. Split from
+[219](219-class-values-type-and-getattr.md) part A. Split from
 [184](184-classmethod-attribute-through-cls.md) on 2026-11-18, when the rest
 of 184 was fixed. A refusal, not a wrong answer.
 

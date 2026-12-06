@@ -1,13 +1,26 @@
 # 219 — class values at run time: `type()`, `__class__`, `__name__`, then `getattr`/`hasattr`
 
-**Status:** open. Filed 2026-12-04 as step 1 of the "Next steps" table in
-[the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
-([196](196-compiling-shedskin-with-pyc.md) item 2). Part A landed the same
-day. Part B: `getattr` with a literal name landed 2026-12-04, and unset
-fields raise `AttributeError` since 2026-12-05; `hasattr` and
-`getattr` with a default, both with a literal name, since the same day;
-and a computed name (shedskin's visitor) since the same day too. What is
-left is listed under "Gaps" in the sections below.
+**Status:** closed 2026-12-05. Filed 2026-12-04 as step 1 of the "Next
+steps" table in
+[the issue index](../README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
+([196](../196-compiling-shedskin-with-pyc.md) item 2). Part A (class values,
+`type`, `__class__`, `__name__`) landed 2026-12-04. Part B landed in four
+steps: `getattr` with a literal name (2026-12-04), unset fields raise
+`AttributeError`, `hasattr` and `getattr` with a default, and a computed
+name, the visitor (all 2026-12-05).
+
+Every `getattr`/`hasattr` in shedskin's own source compiles: literal names,
+the visitor (`ast_utils.py:160`), and `makefile.py:451/871`, where the name
+is a parameter each caller passes a different literal (the analysis splits
+the helper by the string it receives; checked against CPython on C, LLVM
+and `--strict`). The three gaps below block nothing that shedskin or the
+corpus uses, and none is a silent deviation, so none keeps this open:
+
+- a computed `getattr` with no default, naming a member that may be
+  unset, is a compile error where CPython raises `AttributeError` (a
+  refusal, not a wrong answer; shedskin's one use checks `hasattr` first);
+- a name grown in a loop is never a constant and is refused, by design;
+- `getattr`/`hasattr` with keyword arguments reach the refusing body.
 
 ## Symptom
 
@@ -59,7 +72,7 @@ same class value, and `type(x)` of a tagged instance is one load.
 - `c.__name__` lowers to a new IF1 primitive, `class_name` (62, appended
   so no index moves). The analysis types it `str`, and a non-class argument
   is a violation (CPython's `AttributeError`, at compile time).
-  This closes [190](closed/190-class-name-attribute.md).
+  This closes [190](190-class-name-attribute.md).
 
 Not yet: a builtin class or `None` as a value (`type(3)`, `type(None)`),
 which codegen refuses by name of the reason; a class value's `==`, hash
@@ -114,7 +127,7 @@ A field needs no state when, on every path through the `__init__` that
 runs, it is assigned before any read of it and before `self` escapes (a
 method call on `self` whose callee may read it, `self` passed or stored, a
 base `__init__` that lets it escape). Measured on the corpus with CPython's
-`ast` ([219-measure-unset-fields.py](219-measure-unset-fields.py); method
+`ast` ([219-measure-unset-fields.py](../219-measure-unset-fields.py); method
 calls on `self` are followed into the class's own method, the call graph's
 answer approximated):
 
