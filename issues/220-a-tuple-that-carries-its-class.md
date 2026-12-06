@@ -75,6 +75,64 @@ Steps, each landed and measured on its own:
 5. **shedskin's `VarLookup`** compiles, and its two callers
    (`python.py:554`, `cpp.py:4436`) match CPython.
 
+## Built 2026-12-05: step 1, a tuple CreationSet whose sym is the class
+
+Tried first through `__pyc_primitive__(__pyc_symbol__("make"), P, 1, "a")`
+with `class P(tuple)`, before any lowering exists. Every inherited tuple
+method worked unchanged (indexing, `len`, unpacking, printing, `==`,
+`hash`), because they dispatch on `sym_tuple->specializers`, which `P`
+joins. The stop condition did not trip: the instance's layout is the plain
+tuple's in every case. What had to change, each a place that read the
+CLASS where a tuple instance needs the TUPLE:
+
+- **`creation_point`** seeded a new CreationSet with one slot per
+  `Sym::has`. For `P` that is the class's members, so element 0 was named
+  `first` and `p.first` read `1`. A tuple instance's slots come from
+  `make` only (`is_tuple_instance_cs`: a tuple sym, and not the class's
+  prototype, recognised as `creation_point` already does, by its creating
+  Var being the class's `self`).
+- **Member reads**: an instance holds no class attributes, so `p.k` reads
+  the prototype (DATA only; a method keeps going through the selector
+  dispatch, which binds it).
+- **`define_concrete_types`** gave a sliced (list-layout) `P` the class sym
+  itself as its type, i.e. the prototype's record, and cloned the record
+  layout from `P`. Both now come from `sym_tuple`; the class remains the
+  type's identity through its creators, which is what `cg_tag_family`
+  reads, so `type(p) is P` names `P`.
+- **`merge`** (slice, `+`, `*`) built a `P`; CPython builds a plain tuple.
+  `structural_assignment` also walked `P`'s `has` as if they were fields.
+- **Codegen**: `cg_class_value_of` refused every tuple specializer, so `P`
+  had no class object; `cg_is_tuple_type` missed `P`, so the fixed-arity
+  bit was not set; and unread-slot elision (ifa/123), which decides per
+  class, applied the prototype's unread `__deepcopy__` slot 0 to the
+  instance's element 0 and dropped its store. A tuple instance's layout is
+  one the runtime indexes, the reason `list` is excluded too.
+- `== sym_tuple` tests that decide identity or demand (start-merged
+  identity, constant-index reads, the arity and homogeneity demands) ask
+  `is_tuple_instance_cs`; the debug-only ones are unchanged.
+- The frontend gives a class deriving from `tuple` the tuple's element
+  channel, so slicing and iteration have one.
+
+Checked against CPython on C, LLVM and `--strict`: methods and data
+attributes of `P`, indexing, slicing, unpacking, iteration, `f(*p)`,
+`"%d-%d" % p`, `P` as a dict key equal to the plain tuple, `sorted`/`max`,
+`==`, `<`, `+`, `in`, `count`, `index`, `type(p) is P`, `isinstance`, two
+`P`s with different position types, and a function taking both a `P` and a
+plain tuple. `type(c)` where `c` may be either is refused ("a builtin class
+has no class object yet"), not answered: step 2.
+
+Corpus, `check__default__49812041+51ea72c3`: compile_fail 0, CreationSets
+3070/882 shapes as before (unchanged from `fb2877c4`), stdout_differs only
+othello2 (177). Its three run failures, chaos, rubik2 and tonyjpegdecoder,
+are all rc=124 under a load average near 20, the same three
+`check__default__de6d444a+b13038f7` recorded under load. Re-taken alone,
+each exits 0 (75 s, 71 s, 103 s against 88 s, 87 s, 104 s in
+`fb2877c4`), and prints what `fb2877c4`'s compiler printed, except the
+`TIME` line each program prints.
+
+A regression test waits for step 3: until the lowering exists the only
+way to build a `P` is the primitive, which CPython cannot run.
+
 ## Verification
 
 Tests for each form, against CPython, on both backends and under

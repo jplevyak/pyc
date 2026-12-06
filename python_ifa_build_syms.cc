@@ -1789,6 +1789,12 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
       // subclass in the base list, which C3 linearization rejects --
       // exactly as CPython rejects `class C(object, Iterator)`.
       if (!any_base && !ctx.is_builtin() && !add_iter_bridge) cdef_ast->sym->inherits_add(sym_object);
+      // issues/220: an instance of a tuple subclass IS a tuple, so it holds
+      // its elements in the tuple's element channel (slicing, iteration
+      // and a non-constant index read it).
+      if (!ctx.is_builtin() && sym_tuple->element && !cdef_ast->sym->element)
+        for (Sym *b : cdef_ast->sym->specializes)
+          if (b && (b == sym_tuple || b->element == sym_tuple->element)) cdef_ast->sym->element = sym_tuple->element;
       // issues/116: added LAST on purpose. gen_class_pyda copies each
       // include's members into this class's prototype in include order,
       // so the bridge's `__pyc_more__` setter runs after `object`'s
