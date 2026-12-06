@@ -1,0 +1,8 @@
+Point(x=1, y=2) 1 2 1 2 True True True
+Point(x=4, y=5) ('x', 'y') ('x', 'y') Point
+Color(r=10, g=0, b=255) Color(r=1, g=2, b=3) Color(r=6, g=7, b=255) ('r', 'g', 'b')
+Rec(name='f', size=12) f 12 f=12
+Odd(a=1, _1=2, _2=3, _3=4) ('a', '_1', '_2', '_3') 2 3 4
+Empty() 0 Mod(u=1, v=2)
+Vec(dx=3, dy=4) 25 Vec(dx=4, dy=5) True Vec ('dx', 'dy')
+3 4 [Point(x=1, y=9), Point(x=3, y=1)] pt

@@ -1,0 +1,1 @@
+fail: error collections_namedtuple_computed_refused.py:6: namedtuple(): the field names must be constants (a string, or a list or tuple of strings) in pyc, which lays out a tuple at compile time (issues/220)

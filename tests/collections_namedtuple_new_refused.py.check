@@ -1,0 +1,1 @@
+fail: error collections_namedtuple_new_refused.py:6: class V: defining __new__ in a subclass of a namedtuple() is not supported (issues/220)

@@ -1,0 +1,1 @@
+fail: error collections_namedtuple_local_refused.py:7: collections.namedtuple is supported at module level as `X = namedtuple("X", fields)` or as a class's only base, with constant arguments (issues/220)

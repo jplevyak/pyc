@@ -13,7 +13,7 @@ name, the visitor (all 2026-12-05).
 (`{B, D}`), and a variable holding either class, answered `B` for a `D`
 silently. The class value was the meta sym's abstract CreationSet, which
 reads as "or any subclass". Fixed in
-[220](../220-a-tuple-that-carries-its-class.md#2026-12-06-step-2-measured-a-class-value-is-exact).
+[220](220-a-tuple-that-carries-its-class.md#2026-12-06-step-2-measured-a-class-value-is-exact).
 
 Every `getattr`/`hasattr` in shedskin's own source compiles: literal names,
 the visitor (`ast_utils.py:160`), and `makefile.py:451/871`, where the name

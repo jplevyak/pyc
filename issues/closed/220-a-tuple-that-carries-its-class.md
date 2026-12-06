@@ -1,11 +1,14 @@
 # 220 — a tuple that carries its class: `typing.NamedTuple`, `collections.namedtuple`
 
-**Status:** open. Steps 1, 2, 3 and 5 landed 2026-12-05/06 (`typing.NamedTuple`
-compiles and matches CPython; shedskin's `VarLookup` with it). Step 4,
-`collections.namedtuple`, remains. Filed 2026-12-05 as step 2 of the "Next steps" table in
-[the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
-([196](196-compiling-shedskin-with-pyc.md) item 4,
-[217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2).
+**Status:** closed 2026-12-06. Every step landed (2026-12-05/06):
+`typing.NamedTuple` and `collections.namedtuple` compile and match CPython,
+and so does shedskin's `VarLookup`. What stays refused, and why, is in the
+step sections: the run-time class tag for a value-dependent `{tuple,
+NamedTuple}` merge (step 2), and `_replace`, `_asdict`, `_make`, computed
+field lists and the subclass idiom's `__new__` (steps 3 and 4). Filed 2026-12-05 as step 2 of the "Next steps" table in
+[the issue index](../README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
+([196](../196-compiling-shedskin-with-pyc.md) item 4,
+[217](../217-which-library-gaps-are-necessarily-dynamic.md) fix 2).
 
 ## Symptom
 
@@ -23,8 +26,8 @@ purpose.
 
 ## Why not a class with fields
 
-[196](196-compiling-shedskin-with-pyc.md) item 4 notes that the
-frozen-dataclass lowering of [195](195-typing-and-dataclasses.md)
+[196](../196-compiling-shedskin-with-pyc.md) item 4 notes that the
+frozen-dataclass lowering of [195](../195-typing-and-dataclasses.md)
 serves shedskin's one use exactly. It is not CPython's object, though: a
 NamedTuple IS a tuple. Indexing, unpacking, `len`, iteration, `*p`, `"%d %d"
 % p`, `==` and `hash` agreeing with the plain tuple, ordering, and
@@ -247,7 +250,7 @@ What the lowering needed underneath:
 `smart_lookup_var` and both callers (`python.py:554`, `cpp.py:4436`) as
 written there. It matches CPython on C, LLVM and `--strict`.
 `python.py` itself cannot be compiled alone yet:
-[196](196-compiling-shedskin-with-pyc.md) item 1 (`ast`) is still ahead of
+[196](../196-compiling-shedskin-with-pyc.md) item 1 (`ast`) is still ahead of
 it.
 
 **Tests:**
@@ -273,6 +276,44 @@ each fails the same way on a plain tuple and is a refusal, not a deviation:
   type 'key'", "mixed basic types");
 - `tuple * int` ("unresolved call `__mul__`");
 - `tuple.__repr__(self)` called explicitly.
+
+## 2026-12-06: step 4, `collections.namedtuple`
+
+The same generator as the class form (`emit_namedtuple`), reached three
+ways at module level:
+
+- `X = namedtuple("X", fields, ...)` becomes `class X(tuple)`;
+- `class X(namedtuple("X", fields)): body`, the subclass idiom, becomes
+  ONE class with the fields and the body. In CPython the generated base
+  sits between X and tuple, so `X.__bases__` differs; `repr`,
+  `isinstance`, `_fields` and the methods agree. A body that defines
+  `__new__`, `__init__` or a field is refused ("not supported"), since
+  there is no separate base for `super()` to reach;
+- `typing.NamedTuple`, as before.
+
+The arguments follow CPython's rules at compile time: the field names as
+a string (`"x y"`, `"x, y"`) or a list or tuple of strings; `rename=True`
+replacing invalid, keyword, underscore and duplicate names with `_i`;
+`defaults=` a list or tuple display applied to the rightmost fields;
+`module=` accepted. CPython's own `ValueError`/`TypeError` messages become
+compile errors. Refused:
+- a computed field list or defaults;
+- a binding name other than the typename (`_P = namedtuple("P", ...)`),
+  because pyc names the class by its binding;
+- a call anywhere else, such as inside a function.
+
+`pyc_lib/collections.py` binds `namedtuple` so it can be imported.
+
+Tests:
+- `tests/collections_namedtuple`: every argument form, the subclass idiom
+  with its own methods and `__add__`, `_fields`, defaults by keyword,
+  `%` formatting, sorting, a dict key;
+- three refusals: computed field names, a call in a function, and
+  `__new__` in the idiom.
+
+Corpus, `check__default__b14a36f1+123b1ab0`: compile_fail 0, run_fail 0
+(tonyjpegdecoder's load timeout re-run alone: rc 0), stdout_differs only
+othello2, CreationSets 3069/882, the same as step 3's sweep.
 
 ## Verification
 

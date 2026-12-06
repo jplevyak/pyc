@@ -74,7 +74,7 @@ so that work serving both goals comes first.
 | order | do | why | unblocks |
 | --- | --- | --- | --- |
 | 1 | ~~[219](closed/219-class-values-type-and-getattr.md): `getattr`/`hasattr` with a computed name, `type(x)`, `x.__class__`, `__name__`~~ (closed 2026-12-05) | shedskin's next feasibility gate, and the smallest | shedskin's visitor dispatch (`ast_utils.py:160`); constant-name uses across `pyc_lib` |
-| 2 | [220](220-a-tuple-that-carries-its-class.md): a tuple CreationSet that carries its class: `typing.NamedTuple` (done 2026-12-06), `collections.namedtuple` with constant fields ([196](196-compiling-shedskin-with-pyc.md) item 4, [217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2) | both goals need it | shedskin `python.py:560`; NamedTuple, namedtuple |
+| 2 | ~~[220](closed/220-a-tuple-that-carries-its-class.md): a tuple CreationSet that carries its class: `typing.NamedTuple`, `collections.namedtuple` with constant fields ([196](196-compiling-shedskin-with-pyc.md) item 4, [217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2)~~ (closed 2026-12-06) | both goals need it | shedskin `python.py:560`; NamedTuple, namedtuple |
 | 3 | subclasses of `int`, `str` and `dict` that carry attributes ([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3) | the same representation work as 2, cheaper done next | `IntEnum`, `StrEnum`, `Counter`, `OrderedDict` |
 | 4 | shedskin's remaining imports: `subprocess`, `platform`, `importlib`, then `shutil`, `glob` ([196](196-compiling-shedskin-with-pyc.md) item 3) | porting | shedskin's `__init__`, `config`, `makefile` |
 | 5 | the `ast` module: CPython's node classes and a parser producing them ([196](196-compiling-shedskin-with-pyc.md) item 1) | the largest item, and the one that decides whether shedskin compiles at all; 1 to 4 pay off either way | shedskin's parse, then its analysis (196 item 5) |
@@ -161,6 +161,12 @@ many libraries but are representation decisions, taken separately.
 | [193](closed/193-zero-argument-super.md) | zero-argument `super()` works; it asserted in every method | |
 | [198](closed/198-base-method-call-through-a-wrapper-reaches-the-override.md) | `Base.m(self)` and `super().m()` needing a wrapper (a default, reordered keywords, `*args`, `f(*t)`) call the base method, not the receiver's override | |
 | [199](closed/199-percent-r-in-a-computed-format.md) | `%r` and `%a` in a computed format give the repr | `%a` of non-ASCII is refused (no `ascii()`) |
+
+### Closed on 2026-12-06
+
+| closed | why | residual now in |
+| --- | --- | --- |
+| [220](closed/220-a-tuple-that-carries-its-class.md) | `typing.NamedTuple` and `collections.namedtuple` are tuples whose type is their class, matching CPython; a class value is exact (`type(o)` over a class and its subclass); shedskin's `VarLookup` compiles | the file's refusals: a run-time class tag for a value-dependent `{tuple, NamedTuple}` merge, `_replace`/`_asdict`/`_make`, computed field lists; and the general heterogeneous-tuple limits it lists |
 
 ### Closed on 2026-12-05
 

@@ -1,3 +1,11 @@
+def namedtuple(typename, field_names, rename=False, defaults=None, module=None):
+    # Bound so that it can be imported. The frontend lowers a module-level
+    # `X = namedtuple("X", fields)`, and a class whose only base is such a
+    # call, to a subclass of tuple (python_ifa_dataclass.cc, issues/220), and
+    # refuses every other use, so this body is never compiled.
+    pass
+
+
 class deque:
     # A list plus a head index: popleft advances `head` and the consumed
     # prefix is dropped once it is more than half the list, so both ends
