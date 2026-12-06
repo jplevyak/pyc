@@ -3,7 +3,9 @@
 **Status:** open. Filed 2026-12-04 as step 1 of the "Next steps" table in
 [the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
 ([196](196-compiling-shedskin-with-pyc.md) item 2). Part A landed the same
-day; part B (`getattr`/`hasattr`) is next.
+day. Part B: `getattr` with a literal name landed 2026-12-04, and unset
+fields raise `AttributeError` since 2026-12-05; `hasattr` and a default
+are next.
 
 ## Symptom
 
@@ -139,11 +141,156 @@ everywhere:
 Cost to measure on kanoodle, go and loop; refuse to land if any is more
 than a few percent slower without a written reason.
 
-### Then `hasattr` and a default
+**Measured 2026-12-05 (C backend, throwaway prototype).** Each field the
+stage 1 script names got the check on its single-class reads: a NULL test
+for a pointer field whose type excludes `None`, else a bit set by the
+store. The unlikely arm traps, which issues/218 measured as costing the
+same as a handler arm. Output identical to the unchecked build (no false
+trap). Medians of 7, interleaved:
 
-What shedskin uses: constant names (`hasattr(node, "lineno")`,
-`getattr(node, "level", None)`, on AST node unions where some classes have
-the field and some do not) and one computed name, the visitor above.
+| program | checked reads | no check | checked | cost |
+| --- | --- | --- | --- | --- |
+| kanoodle | 62 | 1.271 s | 1.382 s | **+8.7 %** |
+| go | 94 | 7.751 s | 7.966 s | +2.8 % |
+| loop | 17 | 21.35 s | 22.12 s | +3.6 % |
+
+kanoodle is over the limit. Its `Column` is two kinds of node built by one
+class: `Column()` and `Column(name)` set different fields in `__init__`,
+the rest are linked in afterwards, and `left`/`right`/`up`/`down` hold
+`None` in one branch, so they take the bit, an extra load per read, in the
+dancing-links inner loop. Not landed.
+
+**Second prototype, 2026-12-05.** Two refinements, each an arm, medians of
+7 interleaved (fresh baseline):
+
+- *sentinel*: a `None`-able pointer field starts as a unique "unset"
+  pointer stamped into the class prototype, which every instance copies;
+  the read compares the loaded value with it, so no extra load and no
+  store-side work;
+- *dominated*: no check where a check or store of the same field on the
+  same object Var dominates the read (a set field never becomes unset).
+
+| program | no check | bit | + sentinel | + dominated |
+| --- | --- | --- | --- | --- |
+| kanoodle | 1.251 s | +7.3 % | **+3.4 %** | +4.8 % |
+| go | 7.597 s | +1.9 % | +2.8 % | +2.5 % |
+| loop | 21.25 s | +1.7 % | +0.9 % | +1.6 % |
+
+Checks emitted (sentinel / bit): kanoodle 20/7 with the sentinel, 18/7
+with dominance; go 0/47 then 0/45, its tracked fields being `int`s
+(`Square.color`, `ledges`); loop 5/6. Output identical to the unchecked
+build in every arm.
+
+So the sentinel is worth having (kanoodle halves), and dominance within a
+function removes almost nothing: the hot reads are of different objects
+(`c.right.left`), each read once per function. The differences between
+the last two columns are within run-to-run noise (about 2 %). What is left
+is about 3 % on the three programs with two-phase initialisation, and
+nothing on the 64 programs with none.
+
+### Built 2026-12-05: unset fields raise `AttributeError`
+
+A read of a field the class may leave unset raises CPython's
+`AttributeError` (`'Node' object has no attribute 'next'`), catchable, on
+both backends and under `--strict`.
+
+- **Which fields** (frontend, `python_ifa_unset.cc`): definite assignment
+  over the `__init__` that runs (C3 MRO, base `__init__` calls, `super()`,
+  methods called on `self`), stopping where `self` escapes. The class's
+  prototype records the fields set at construction
+  (`Sym::construction_set_fields`). A read of any other self-stored name,
+  or of a name stored through a non-`self` receiver, lowers to the checked
+  read `prim_period_checked`: `.`'s variant carrying a message and the
+  raiser `__pyc_attribute_error__` (`__pyc__/08_exception.py`), followed by
+  an exception check. `PYC_UNSET=0` turns it off; `PYC_DBG_UNSET=1` prints
+  each class's answer.
+- **Analysis** (`fa_prims.cc`): the raiser edge is applied only when some
+  receiver CreationSet's class may lack the field
+  (`cs_field_may_be_unset`). Otherwise the read is a plain one and costs
+  nothing. `dead.cc` keeps a checked read that can raise, and a store to
+  such a field even when its value is never read, because the store is
+  what marks it set.
+- **Representation** (`codegen_common`, `cg_unset_repr`), chosen per
+  class FAMILY and field. Clones may share a class tag, and then nothing
+  at run time tells them apart. kanoodle's two `Column` clones raised a
+  false error until this was per family:
+  - a pointer whose type excludes `None`: NULL until stored;
+  - a `None`-able pointer, including a union of pointers (`_CG_any`) or
+    `None` alone: a sentinel, the address of `_CG_unset_sentinel`,
+    stamped where the object is made (`P_prim_new`, and `P_prim_clone`,
+    whose copy covers only the prototype's own layout). Used only when
+    every read of the field is checked;
+  - anything else: a bit in `__pyc_set` words, set by every store.
+- **The check**: one compare before the load. A receiver of several types
+  tests by class tag; a `None` member needs no tag test, because the
+  receiver's None check precedes the read. The raising arm goes straight
+  to the exception check that follows, as 218's subscript check does.
+
+Two existing bugs surfaced and are fixed:
+
+- **A function whose only raise was a checked read** never had its call
+  sites armed (`compute_can_raise` ran before the analysis that chose the
+  checked names), so the caller dereferenced NULL. It now runs after, and
+  `collect_can_raise` counts a checked read as raising.
+- **A raise inside a generator body reached the caller of `next(g)` as
+  `StopIteration`.** This was true of any `raise`, not only a checked
+  read. `compute_fun_can_raise` did not know that resuming a generator
+  can raise, which `compute_es_can_raise` already did, so `next()`'s test
+  for the body's pending exception was folded away. Fixed by the same
+  rule (`resumes_generator`).
+  `tests/generator_raise_through_next.py`.
+
+Tests:
+
+- `tests/unset_field_attribute_error.py`: a union receiver, augmented
+  assignment, `getattr`, and a generator;
+- `tests/unset_field_representations.py`: one field of each
+  representation.
+
+Each is checked against CPython on both backends and under `--strict`.
+
+Verification: `make test` 631/0 on both backends, all 18 IR phases, no
+golden changed. Corpus `check`, same binary, with and without
+`PYC_UNSET=0` (`check__default__f4f91139+0d39eac9` against
+`check__PYC_UNSET_0__f4f91139+0d39eac9`):
+
+- every compile, warning, run and stdout verdict is the same on all 78
+  programs;
+- kmeanspp timed out under the sweep's load with tracking on, and runs in
+  88 s on against 91 s off alone, with the same output;
+- `othello2` differs from CPython in both arms, as it did before this
+  work;
+- 43 programs gain up to 3 EntrySets and up to 35 CreationSets (the
+  raiser and the `AttributeError` it constructs), and `sudoku3` loses 3
+  EntrySets.
+
+Cost, medians of 7 interleaved runs, machine load 16 to 30 from other
+jobs:
+
+| program | C | LLVM | checks (sentinel / NULL / bit) |
+| --- | --- | --- | --- |
+| kanoodle | +7.0 % | +2.9 % | 53 / 2 / 7 |
+| go | +2.4 % | +3.7 % | 0 / 54 / 53 |
+| loop | −4.0 % | +2.1 % | 5 / 6 / 6 |
+
+Under this load the noise is several percent (loop reads faster with the
+checks on C), so these numbers bound the cost at a few percent rather than
+measure it. Before the per-family representation and the sentinel for
+pointer unions, kanoodle was +30 % or more, because its links had become
+bit fields with a load-OR-store on every write.
+
+Not covered yet:
+
+- `del o.attr` is a no-op;
+- the synthesized `__deepcopy__` and dataclass methods read fields
+  unchecked (a field they read takes the bit rather than the sentinel);
+- a contour where the field is never assigned at all is still refused at
+  compile time ("unresolved member"), not raised at run time;
+- `Cls.x = v` after instances exist is not seen by them;
+- `Color` (enum) lists `_name_` twice in its members. Codegen uses the
+  first; the duplicate is unexplained.
+
+### Then `hasattr` and a default
 
 What shedskin uses: constant names (`hasattr(node, "lineno")`,
 `getattr(node, "level", None)`, on AST node unions where some classes have

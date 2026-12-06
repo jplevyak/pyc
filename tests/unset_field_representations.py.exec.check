@@ -1,0 +1,10 @@
+AttributeError: 'Col' object has no attribute 'right'
+AttributeError: 'Col' object has no attribute 'up'
+AttributeError: 'Col' object has no attribute 'size'
+b
+True
+0
+a
+False
+0
+a a

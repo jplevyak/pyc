@@ -920,7 +920,9 @@ AType *PycCompiler::provably_constant_isinstance(AVar *operand_av, EntrySet *es,
   // test once the `send`'s edge arrived.)
   bool found_any = false;
   for (PNode *n : ast->pnodes) {
-    if (!n || !n->code || n->code->kind != Code_SEND || n->prim) continue;
+    // issues/219: a checked attribute read is a primitive that can raise
+    // (its raiser edge, apply_prim_raiser); any other primitive cannot.
+    if (!n || !n->code || n->code->kind != Code_SEND || (n->prim && !n->prim->raiser)) continue;
     found_any = true;
     Vec<AEdge *> *m = es->out_edge_map.get(n);
     if (m)

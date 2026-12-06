@@ -78,6 +78,13 @@ class AssertionError(Exception):
 class AttributeError(Exception):
   pass
 
+# issues/219: what a read of an unset field does. A checked attribute read
+# (period_checked) calls it, in place of the read, when the field has not
+# been assigned, with CPython's message naming the receiver's class and the
+# attribute.
+def __pyc_attribute_error__(msg):
+  raise AttributeError(msg)
+
 class LookupError(Exception):
   pass
 

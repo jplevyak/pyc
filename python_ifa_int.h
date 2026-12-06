@@ -414,6 +414,10 @@ void compute_can_raise(Vec<PycModule *> &mods, PycCompiler &ctx);
 // that function's comment (python_ifa_build_syms.cc) for the full
 // story.
 void collect_builtin_raise_names(PyDAST *builtin_pymod, PycCompiler &ctx);
+// issues/219 (python_ifa_unset.cc): the fields each user class sets at
+// construction, and whether a read of attribute `name` must be checked.
+void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx);
+bool pyc_unset_check_name(cchar *name);
 // issues/011/049: whole-program precise scan -- true if user code
 // (module top level or inside any def/lambda/method) directly raises,
 // or calls something whose target directly raises (a plain call

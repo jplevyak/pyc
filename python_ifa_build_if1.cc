@@ -27,6 +27,35 @@ static void emit_assign_to_target(PyDAST *tgt, Sym *val, Code **code, PycAST *as
 static void emit_exc_check(Code **code, PycAST *ast, PycCompiler &ctx, Sym *known_callee = nullptr);
 static Sym *resolve_plain_callee(Sym *cur_val, PycCompiler &ctx);
 
+// issues/219: an attribute read. A read of a name some user class may
+// leave unset (pyc_unset_check_name, python_ifa_unset.cc) carries the
+// raiser `__pyc_attribute_error__` as a trailing operand (prim_period_checked)
+// and is followed by an exception check: the analysis applies the raiser
+// only for a receiver whose class does not set the field at construction,
+// and otherwise the read is a plain one and the check folds away. Library
+// code is not checked: its classes are not analysed.
+static Code *emit_member_read(Code **code, PycAST *ast, PycCompiler &ctx, Sym *obj, Sym *member, Sym *result) {
+  if (!ctx.is_builtin() && member && member->name && pyc_unset_check_name(member->name)) {
+    static Sym *raiser = nullptr;
+    if (!raiser) {
+      PycSymbol *r = make_PycSymbol(ctx, "__pyc_attribute_error__", PYC_USE);
+      if (!r) fail("'__pyc_attribute_error__' not found (is __pyc__/08_exception.py loaded?)");
+      raiser = r->sym;
+    }
+    char msg[256];
+    snprintf(msg, sizeof(msg), "object has no attribute '%s'", member->name);
+    Code *send = if1_send(if1, code, 6, 1, sym_operator, obj, sym_period, member, make_string(msg), raiser, result);
+    send->ast = ast;
+    send->partial = Partial_OK;
+    emit_exc_check(code, ast, ctx);
+    return send;
+  }
+  Code *send = if1_send(if1, code, 4, 1, sym_operator, obj, sym_period, member, result);
+  send->ast = ast;
+  send->partial = Partial_OK;
+  return send;
+}
+
 static char *pyda_trim(const char *s) {
   if (!s) return nullptr;
   int len = strlen(s);
@@ -1232,10 +1261,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
     if (getattr_sym && f == getattr_sym->sym && member) {
       PycAST *obj_ast = getAST(pos_args[0], ctx);
       ast->rval = new_sym(ast);
-      Code *send = if1_send(if1, &ast->code, 4, 1, sym_operator, obj_ast->rval, sym_period, make_symbol(member),
-                            ast->rval);
-      send->ast = ast;
-      send->partial = Partial_OK;
+      emit_member_read(&ast->code, ast, ctx, obj_ast->rval, make_symbol(member), ast->rval);
       return 1;
     }
   }
@@ -4225,7 +4251,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           snprintf(acc, sizeof(acc), "__pyc_get_%s__", t->sym->name);
           call_method(&ast->code, ast, t->rval, make_symbol(acc), tmp2, 0);
         } else
-          if1_send(if1, &ast->code, 4, 1, sym_operator, t->rval, sym_period, t->sym, tmp2)->ast = ast;
+          emit_member_read(&ast->code, ast, ctx, t->rval, t->sym, tmp2);
         if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), tmp2, v->rval, tmp)->ast = ast;
         emit_exc_check(&ast->code, ast, ctx);  // issues/175
         emit_member_store(&ast->code, ast, tgt_node, t->rval, t->sym, tmp, (ast->rval = new_sym(ast)), ctx);
@@ -4955,9 +4981,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           if (pending_member) {
             Sym *t = new_sym(ast);
             Sym *obj = cur_val->self ? cur_val->self : cur_val;
-            Code *send = if1_send(if1, &ast->code, 4, 1, sym_operator, obj, sym_period, pending_sym, t);
-            send->ast = ast;
-            send->partial = Partial_OK;
+            emit_member_read(&ast->code, ast, ctx, obj, pending_sym, t);
             cur_val = t;
             pending_member = false;
             qual_cls = qual_fn = nullptr;
@@ -5214,9 +5238,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             // not, so a class attribute read through a subscript was
             // looked up on the class Sym and came back unresolved.
             Sym *obj = cur_val->self ? cur_val->self : cur_val;
-            Code *send = if1_send(if1, &ast->code, 4, 1, sym_operator, obj, sym_period, pending_sym, t);
-            send->ast = ast;
-            send->partial = Partial_OK;
+            emit_member_read(&ast->code, ast, ctx, obj, pending_sym, t);
             cur_val = t;
             pending_member = false;
             qual_cls = qual_fn = nullptr;
@@ -5328,9 +5350,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           if (pending_member) {
             Sym *obj = cur_val->self ? cur_val->self : cur_val;
             Sym *t = new_sym(ast);
-            Code *send = if1_send(if1, &ast->code, 4, 1, sym_operator, obj, sym_period, pending_sym, t);
-            send->ast = ast;
-            send->partial = Partial_OK;
+            emit_member_read(&ast->code, ast, ctx, obj, pending_sym, t);
             cur_val = t;
             pending_member = false;
             qual_cls = qual_fn = nullptr;
@@ -5352,9 +5372,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           ast->rval = obj;
         } else {
           Sym *t = new_sym(ast);
-          Code *send = if1_send(if1, &ast->code, 4, 1, sym_operator, obj, sym_period, pending_sym, t);
-          send->ast = ast;
-          send->partial = Partial_OK;
+          emit_member_read(&ast->code, ast, ctx, obj, pending_sym, t);
           ast->rval = t;
         }
       } else {

@@ -260,6 +260,12 @@ def next(it):
   # next()'s own body: builtin-module code does not propagate a callee's
   # (emit_exc_check), and this makes call sites check.
   if not it.__pyc_more__():
+    # A generator whose body RAISED also reports no more values; that
+    # exception is pending, and is not exhaustion (09_generator.py's
+    # __next__ makes the same test). Return without masking it: the call
+    # site's own check propagates it.
+    if __pyc_exc__ is not None:
+      return it.__next__()
     raise StopIteration()
   return it.__next__()
 

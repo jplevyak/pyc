@@ -1,0 +1,11 @@
+AttributeError: 'Node' object has no attribute 'next'
+b 1
+AttributeError: 'Node' object has no attribute 'count'
+Leaf 7
+AttributeError: 'Node' object has no attribute 'count'
+Node 1
+AttributeError: 'Node' object has no attribute 'next'
+b
+AttributeError: 'Node' object has no attribute 'next'
+1 a [7, 1, 1]
+b a

@@ -756,6 +756,16 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanR
       if (current_fn) g.raisers.add(current_fn);
       break;
     case PY_power:
+      // issues/219: a read of an attribute some class may leave unset can
+      // raise AttributeError (emit_member_read lowers it with a raiser).
+      if (current_fn)
+        for (int i = 1; i < n->children.n; i++) {
+          PyDAST *t = n->children[i];
+          if (t->kind != PY_attribute || !t->children.n || !t->children[0]->str_val) continue;
+          if (i + 1 < n->children.n && n->children[i + 1]->kind == PY_call) continue;  // a method call
+          if (i == n->children.n - 1 && n->ctx == PY_STORE) continue;                  // the store itself
+          if (pyc_unset_check_name(t->children[0]->str_val)) g.raisers.add(current_fn);
+        }
       if (n->children.n >= 2 && n->children[0]->kind == PY_name && n->children[0]->ctx != PY_STORE &&
           n->children[1]->kind == PY_call) {
         Sym *ref = getAST(n->children[0], ctx)->sym;

@@ -771,6 +771,7 @@ int ast_to_if1_extend(Vec<PycModule *> &all_mods, BaselineIF1State bl) {
   {
     Vec<PycModule *> user_mods;
     for (int i = 1; i < all_mods.n; i++) user_mods.add(all_mods[i]);
+    compute_construction_set_fields(user_mods, *ctx);  // issues/219: before can_raise, which reads it
     compute_can_raise(user_mods, *ctx);
     // issues/011/049: the 5 AST-shape-specific arms in build_syms_pyda
     // (raise/assert/yield family) miss an ordinary call into a
@@ -813,8 +814,20 @@ void compute_fun_can_raise() {
   bool changed = true;
   while (changed) {
     changed = false;
+    // A generator body's raise leaves through whatever resumes it, which
+    // has no call edge to the body (as compute_es_can_raise, fa.cc).
+    // Without this, `next(g)` folded its test for the body's pending
+    // exception away and raised StopIteration in its place.
+    bool gen_raises = false;
+    for (Fun *f : fa->funs)
+      if (f->can_raise && f->sym && f->sym->is_generator) gen_raises = true;
     for (Fun *f : fa->funs) {
       if (f->can_raise) continue;
+      if (gen_raises && if1->callback && if1->callback->resumes_generator(f)) {
+        f->can_raise = 1;
+        changed = true;
+        continue;
+      }
       Vec<Fun *> callees;
       f->calls_funs(callees);
       for (Fun *callee : callees.values())
