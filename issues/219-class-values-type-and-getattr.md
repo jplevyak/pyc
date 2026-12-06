@@ -4,8 +4,9 @@
 [the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
 ([196](196-compiling-shedskin-with-pyc.md) item 2). Part A landed the same
 day. Part B: `getattr` with a literal name landed 2026-12-04, and unset
-fields raise `AttributeError` since 2026-12-05; `hasattr` and a default
-are next.
+fields raise `AttributeError` since 2026-12-05; `hasattr` and
+`getattr` with a default, both with a literal name, since the same day.
+The computed name (the visitor) is next.
 
 ## Symptom
 
@@ -306,6 +307,44 @@ the field and some do not) and one computed name, the visitor above.
   the method chosen depends on `node`'s class, so the analysis must keep
   that correlation (a `visit` contour per node class) rather than call every
   `visit_*` with every node type.
+
+### Built 2026-12-05: `hasattr` and a default, with a literal name
+
+- **The primitive `has_attr(obj, sel)`** (IF1 index 63, `prim_data.dat`)
+  answers per CreationSet (`cs_has_member`, `fa_prims.cc`): YES for a
+  member of the class (a field set at construction, a method, a class
+  attribute), NO for none, MAYBE for a field the class may leave unset.
+  A builtin receiver (`list`, `str`) has its methods as functions, not
+  members, so they are found by dispatch on the selector
+  (`type_has_method`). A class value answers from the class's own
+  attributes, which the frontend now records on the prototype
+  (`Sym::class_attrs`); instance fields are not among them.
+- **`getattr(o, "f", d)`** is lowered to `o.f if has_attr(o, "f") else d`,
+  with `d` evaluated first, as CPython does.
+- **Narrowing.** An IF on `has_attr` restricts the receiver in each branch
+  (`RP_MayHaveMember` / `RP_MayLackMember`), so in
+  `if hasattr(it, "value"): it.value` over a list of unrelated classes the
+  read meets only the classes that have the field. Before this it was an
+  "unresolved member" error.
+- **Codegen** (`cg_has_attr_plan`, both backends): a constant when every
+  type of the receiver answers alike; otherwise the receiver's class tag
+  chooses, and a MAYBE tests the field's set state with the same test a
+  checked read uses (`c_unset_cond`, `llvm_unset_cond`). None answers no
+  and is tested first. Fields that `has_attr` tests are tracked like
+  fields that checked reads test (`cg_plan_unset_fields`).
+- **Refused:** a name that is not a literal string reaches the library
+  body, whose read of `__pyc_hasattr_needs_a_literal_name__` /
+  `__pyc_getattr_needs_a_literal_name__` is an unresolved member at
+  compile time.
+
+Verification: `tests/hasattr_getattr_default.py` matches CPython on C,
+`-b` and `--strict`. `make test` green. The corpus `check` sweep
+(`check__default__de6d444a+b13038f7`) has the same verdicts as the
+previous commit's. No corpus program calls either function. CreationSets
+rise by one in 76 programs, the library function `hasattr`. pylife falls
+from 1555 to 1533; adding any unused function to `05_builtins.py` does
+the same, so this reflects the analysis's sensitivity to the order of
+definitions, not this change.
 
 Stop condition for B, written before building it: if the visitor's
 `getattr(self, "visit_" + …)` cannot be typed without calling a `visit_*`

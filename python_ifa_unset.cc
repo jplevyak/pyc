@@ -540,13 +540,15 @@ struct Analysis {
     observe(st);  // construction returns the object
     Sym *proto = ci->cls->self;
     proto->construction_set_fields.clear();
+    proto->class_attrs.clear();
     for (Sym *k : mro) {  // class attributes: the prototype holds them
       if (ClassInfo *ki = info.get(k)) {
-        for (cchar *x : ki->members) if (x) proto->construction_set_fields.set_add((char *)x);
+        for (cchar *x : ki->members) if (x) proto->class_attrs.set_add((char *)x);
       } else
         for (Sym *m : k->has)
-          if (m && m->name) proto->construction_set_fields.set_add((char *)canon(m->name));
+          if (m && m->name) proto->class_attrs.set_add((char *)canon(m->name));
     }
+    for (cchar *x : proto->class_attrs) if (x) proto->construction_set_fields.set_add((char *)x);
     if (any_observed)
       for (cchar *x : observed)
         if (x && !set_has(read_unset, x)) proto->construction_set_fields.set_add((char *)x);

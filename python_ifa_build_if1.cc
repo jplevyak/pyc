@@ -1265,6 +1265,34 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       return 1;
     }
   }
+  // issues/219: `hasattr(o, "name")` with a literal identifier is the
+  // has_attr primitive, which FA answers per receiver class and which
+  // narrows `o` on the branches of an `if` it decides. `getattr(o, "name",
+  // d)` is `o.name if has_attr(o, name) else d`: the read is analysed only
+  // for the receivers that may have the attribute. `d` is evaluated first,
+  // as CPython evaluates every argument.
+  if (f && f->name && !kw_keys.n &&
+      ((pos_args.n == 2 && !strcmp(f->name, "hasattr")) || (pos_args.n == 3 && !strcmp(f->name, "getattr")))) {
+    PycSymbol *fn_sym = make_PycSymbol(ctx, f->name, PYC_USE);
+    cchar *member = literal_identifier(pos_args[1]);
+    if (fn_sym && f == fn_sym->sym && member) {
+      PycAST *obj_ast = getAST(pos_args[0], ctx);
+      Sym *sel = make_symbol(member);
+      Sym *has = new_sym(ast);
+      if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("has_attr"), obj_ast->rval, sel, has)->ast = ast;
+      if (pos_args.n == 2) {
+        ast->rval = has;
+        return 1;
+      }
+      PycAST *dflt_ast = getAST(pos_args[2], ctx);
+      ast->rval = new_sym(ast);
+      Code *then_code = nullptr;
+      Sym *then_val = new_sym(ast);
+      emit_member_read(&then_code, ast, ctx, obj_ast->rval, sel, then_val);
+      if1_if(if1, &ast->code, nullptr, has, then_code, then_val, nullptr, dflt_ast->rval, ast->rval, ast);
+      return 1;
+    }
+  }
   // issues/219: `type(x)`, for the same reason: one typeof send per site,
   // so each keeps its own argument's type instead of a shared wrapper's union.
   if (f && pos_args.n == 1 && f->name && !strcmp(f->name, "type")) {

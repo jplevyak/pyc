@@ -225,12 +225,19 @@ def isinstance(obj, ci):
 def type(obj):
   return __pyc_primitive__(__pyc_symbol__("typeof"), obj)
 
-# issues/219: `getattr(o, "name")` with a literal name is lowered at its call
-# site to the member read `o.name` (python_ifa_build_if1.cc). Every other
-# form reaches this body, which reads a member no class has, so the analysis
-# refuses it at compile time with this name in the message.
-def getattr(o, name):
-  return o.__pyc_getattr_needs_a_literal_name_and_no_default__
+# issues/219: `getattr(o, "name")` and `getattr(o, "name", default)` with a
+# literal name are lowered at their call site (python_ifa_build_if1.cc), to
+# the member read `o.name`, and to `o.name if hasattr(o, "name") else
+# default`. Every other form reaches this body, which reads a member no
+# class has, so the analysis refuses it at compile time with this name in
+# the message.
+def getattr(o, name, default=None):
+  return o.__pyc_getattr_needs_a_literal_name__
+
+# issues/219: `hasattr(o, "name")` with a literal name is lowered at its call
+# site to the has_attr primitive; any other form is refused, as getattr's.
+def hasattr(o, name):
+  return o.__pyc_hasattr_needs_a_literal_name__
 
 def issubclass(c1, c2):
   return __pyc_primitive__(__pyc_symbol__("issubclass"), c1, c2)
