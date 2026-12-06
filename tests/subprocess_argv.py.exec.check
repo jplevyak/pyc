@@ -1,0 +1,22 @@
+child
+0 ['sh', '-c', 'echo child; exit 0'] True True
+CompletedProcess(args=['sh', '-c', 'echo child; exit 0'], returncode=0)
+3 CompletedProcess(args=['sh', '-c', 'exit 3'], returncode=3)
+check_returncode: Command '['sh', '-c', 'exit 3']' returned non-zero exit status 3.
+4 CompletedProcess(args=['exit 4'], returncode=4)
+CalledProcessError 1 ['false'] Command '['false']' returned non-zero exit status 1.
+-9 Command '['sh', '-c', 'kill -9 $$']' died with <Signals.SIGKILL: 9>.
+subprocess_argv_dir
+b'a\r\nb\n'
+'a\nb\nc\n'
+'/\n'
+188890 b'line0\nline1\n' b'\nline19999\n'
+Command '['sh', '-c', 'echo partial; exit 2']' returned non-zero exit status 2.
+5 Command '['sh', '-c', 'echo raw; exit 5']' returned non-zero exit status 5.
+inherited
+found
+None
+FileNotFoundError [Errno 2] No such file or directory: 'no_such_program_pyc_test'
+PermissionError [Errno 13] Permission denied: '/etc'
+FileNotFoundError [Errno 2] No such file or directory: '/no/such/dir'
+ValueError embedded null byte

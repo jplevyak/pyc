@@ -75,9 +75,10 @@ so that work serving both goals comes first.
 | --- | --- | --- | --- |
 | 1 | ~~[219](closed/219-class-values-type-and-getattr.md): `getattr`/`hasattr` with a computed name, `type(x)`, `x.__class__`, `__name__`~~ (closed 2026-12-05) | shedskin's next feasibility gate, and the smallest | shedskin's visitor dispatch (`ast_utils.py:160`); constant-name uses across `pyc_lib` |
 | 2 | ~~[220](closed/220-a-tuple-that-carries-its-class.md): a tuple CreationSet that carries its class: `typing.NamedTuple`, `collections.namedtuple` with constant fields ([196](196-compiling-shedskin-with-pyc.md) item 4, [217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2)~~ (closed 2026-12-06) | both goals need it | shedskin `python.py:560`; NamedTuple, namedtuple |
-| 3 | [221](221-subclasses-of-int-str-and-dict.md): subclasses of `int`, `str` and `dict` that carry attributes ([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3); the `dict` half done 2026-12-06 (`Counter`, `OrderedDict`, `defaultdict`) | the same representation work as 2, cheaper done next | `IntEnum`, `StrEnum`, `Counter`, `OrderedDict` |
-| 4 | shedskin's remaining imports: `subprocess`, `platform`, `importlib`, then `shutil`, `glob` ([196](196-compiling-shedskin-with-pyc.md) item 3) | porting | shedskin's `__init__`, `config`, `makefile` |
+| 3 | ~~[221](221-subclasses-of-int-str-and-dict.md), the `dict` half: `Counter`, `OrderedDict`, `defaultdict` as subclasses of `dict`~~ (done 2026-12-06) | shedskin uses `collections.defaultdict` (`infer.py:1741`) | `Counter`, `OrderedDict`, `defaultdict` |
+| 4 | shedskin's remaining imports: ~~`platform`, `importlib.util.decode_source`, `subprocess` (`run`, `check_output`)~~ (done 2026-12-06), then `shutil`, `glob` ([196](196-compiling-shedskin-with-pyc.md) item 3). One program mixing a list and a str command is refused: [222](222-one-exception-class-with-two-field-types.md) | porting | shedskin's `__init__`, `config`, `makefile` |
 | 5 | the `ast` module: CPython's node classes and a parser producing them ([196](196-compiling-shedskin-with-pyc.md) item 1) | the largest item, and the one that decides whether shedskin compiles at all; 1 to 4 pay off either way | shedskin's parse, then its analysis (196 item 5) |
+| 6 | [221](221-subclasses-of-int-str-and-dict.md), the `int` and `str` half ([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3) | library set only: shedskin's source has no `enum` import and no `int`/`str` subclass, and the corpus has none (checked 2026-12-06) | `IntEnum`, `StrEnum` |
 
 Done for this goal on 2026-12-04: exceptions from a subscript propagate
 ([175](175-an-exception-raised-in-an-operator-method-does-not-propagate.md),
@@ -106,6 +107,7 @@ many libraries but are representation decisions, taken separately.
 
 | issue | what |
 | --- | --- |
+| [222](222-one-exception-class-with-two-field-types.md) | `CalledProcessError` raised with a list `cmd` and with a str `cmd` in one program is refused. The two CreationSets meet in the exception slot (172), and `__str__`'s one contour receives both. **Blocks shedskin**, which does exactly this. |
 | [172](172-stopiteration-value-reads-the-global-exception-slot.md) | `except StopIteration as e: e.value` reads the one global exception slot, the union of every raise in the program. |
 | [213](213-functools-partial-and-total-ordering.md) | closed on landing 2026-11-24: `functools.partial` (positional arguments; keywords refused, 189 step 2) and `@total_ordering` (lowered on the AST with CPython's formulas). Records two measured dead ends for `partial`: fixed-arity tuple `+` overloads cost FA time where never called, and a linear variant hung itertools_more's pass 1. |
 | [214](214-struct-formats-and-array-float-typecodes.md) | closed on landing 2026-11-25: `struct` takes every format code, byte order and native alignment, with typed fields for a constant format (`pack` and the `struct.` member form now lowered too); `array` gains `f` and `d`. Found and fixed `isinstance(True, int)` being False (ifa: bool now implements int64) and a bool receiver having no `>> // % **` etc. |

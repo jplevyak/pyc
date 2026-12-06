@@ -1,0 +1,1 @@
+issues/222 -- CalledProcessError raised with a list cmd and with a str cmd: the two CreationSets meet in the global exception slot (issues/172), and __str__'s one EntrySet receives both, so str(self.cmd) is refused (candidates str.__str__, list.__str__). CPython prints both messages, which the check file records; flips to PASS when 222 lands.

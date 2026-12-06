@@ -1810,6 +1810,150 @@ _CG_int64 _CG_os_set_blocking(_CG_int64 fd, _CG_int64 blocking) {
 }
 
 /* ---------------------------------------------------------------------
+ * platform and subprocess (pyc_lib/platform.py, pyc_lib/subprocess.py).
+ * ------------------------------------------------------------------- */
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <signal.h>
+
+/* Field i of uname(2): sysname, nodename, release, version, machine. */
+char *_CG_os_uname_field(_CG_int64 i) {
+  struct utsname u;
+  if (uname(&u) != 0) return _CG_String("");
+  switch (i) {
+    case 0: return _CG_String(u.sysname);
+    case 1: return _CG_String(u.nodename);
+    case 2: return _CG_String(u.release);
+    case 3: return _CG_String(u.version);
+    case 4: return _CG_String(u.machine);
+  }
+  abort();
+}
+
+/* Which step of the last failed _CG_os_spawn failed: 1 chdir, 2 exec, 0
+ * the parent's own (pipe or fork). */
+static int _cg_spawn_stage;
+_CG_int64 _CG_os_spawn_stage(void) { return _cg_spawn_stage; }
+
+/* subprocess's fork + exec, as CPython's _posixsubprocess does it. `args`
+ * holds each argument followed by a NUL; the program is found on PATH
+ * (execvp) when it has no '/'. `cwd` is "" for the parent's. `out_fd`, if
+ * >= 0, becomes the child's stdout. Returns the pid, or -1 with the errno
+ * in _cg_os_err and the failing step in _cg_spawn_stage: a chdir or exec
+ * that fails in the child is reported back through a close-on-exec pipe,
+ * so the caller raises the OSError CPython raises rather than seeing an
+ * exit status. The child allocates nothing between fork and exec. */
+_CG_int64 _CG_os_spawn(char *args, char *cwd, _CG_int64 out_fd) {
+  size_t len = _CG_string_len(args), argc = 0;
+  for (size_t i = 0; i < len; i++)
+    if (!args[i]) argc++;
+  char **argv = (char **)malloc((argc + 1) * sizeof(char *));
+  char *p = args;
+  for (size_t k = 0; k < argc; k++) {
+    argv[k] = p;
+    p += strlen(p) + 1;
+  }
+  argv[argc] = NULL;
+  int ep[2];
+  _cg_spawn_stage = 0;
+#ifdef __linux__
+  int r = pipe2(ep, O_CLOEXEC);
+#else
+  int r = pipe(ep);
+  if (r == 0) {
+    _cg_set_cloexec(ep[0]);
+    _cg_set_cloexec(ep[1]);
+  }
+#endif
+  if (r < 0) {
+    _cg_os_err = errno;
+    free(argv);
+    return -1;
+  }
+  pid_t pid = fork();
+  if (pid == 0) {
+    int msg[2];
+    if (out_fd >= 0 && out_fd != 1 && dup2((int)out_fd, 1) < 0) {
+      msg[0] = 2;
+    } else if (cwd[0] && chdir(cwd) != 0) {
+      msg[0] = 1;
+    } else {
+      execvp(argv[0], argv);
+      msg[0] = 2;
+    }
+    msg[1] = errno;
+    ssize_t w = write(ep[1], msg, sizeof(msg));
+    (void)w;
+    _exit(255);
+  }
+  int fork_errno = errno;
+  free(argv);
+  close(ep[1]);
+  if (pid < 0) {
+    close(ep[0]);
+    _cg_os_err = fork_errno;
+    return -1;
+  }
+  int msg[2];
+  ssize_t n;
+  do n = read(ep[0], msg, sizeof(msg));
+  while (n < 0 && errno == EINTR);
+  close(ep[0]);
+  if (n == (ssize_t)sizeof(msg)) {
+    int st;
+    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    _cg_spawn_stage = msg[0];
+    _cg_os_err = msg[1];
+    return -1;
+  }
+  _cg_os_err = 0;
+  return pid;
+}
+
+/* Wait for `pid`; its returncode as CPython reports it: the exit status,
+ * or -N for death by signal N. */
+_CG_int64 _CG_os_wait_returncode(_CG_int64 pid) {
+  int st;
+  while (waitpid((pid_t)pid, &st, 0) < 0)
+    if (errno != EINTR) {
+      _cg_os_err = errno;
+      return -1;
+    }
+  _cg_os_err = 0;
+  if (WIFSIGNALED(st)) return -(_CG_int64)WTERMSIG(st);
+  return WEXITSTATUS(st);
+}
+
+/* signal.Signals(n).name, or "" for a number that names no signal. */
+char *_CG_signal_name(_CG_int64 n) {
+  static const struct { int n; const char *name; } sigs[] = {
+    {SIGHUP, "SIGHUP"}, {SIGINT, "SIGINT"}, {SIGQUIT, "SIGQUIT"}, {SIGILL, "SIGILL"},
+    {SIGTRAP, "SIGTRAP"}, {SIGABRT, "SIGABRT"}, {SIGBUS, "SIGBUS"}, {SIGFPE, "SIGFPE"},
+    {SIGKILL, "SIGKILL"}, {SIGUSR1, "SIGUSR1"}, {SIGSEGV, "SIGSEGV"}, {SIGUSR2, "SIGUSR2"},
+    {SIGPIPE, "SIGPIPE"}, {SIGALRM, "SIGALRM"}, {SIGTERM, "SIGTERM"}, {SIGCHLD, "SIGCHLD"},
+    {SIGCONT, "SIGCONT"}, {SIGSTOP, "SIGSTOP"}, {SIGTSTP, "SIGTSTP"}, {SIGTTIN, "SIGTTIN"},
+    {SIGTTOU, "SIGTTOU"}, {SIGURG, "SIGURG"}, {SIGXCPU, "SIGXCPU"}, {SIGXFSZ, "SIGXFSZ"},
+    {SIGVTALRM, "SIGVTALRM"}, {SIGPROF, "SIGPROF"}, {SIGWINCH, "SIGWINCH"}, {SIGIO, "SIGIO"},
+    {SIGSYS, "SIGSYS"},
+#ifdef SIGSTKFLT
+    {SIGSTKFLT, "SIGSTKFLT"},
+#endif
+#ifdef SIGPWR
+    {SIGPWR, "SIGPWR"},
+#endif
+#ifdef SIGEMT
+    {SIGEMT, "SIGEMT"},
+#endif
+#ifdef SIGINFO
+    {SIGINFO, "SIGINFO"},
+#endif
+  };
+  for (size_t i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+    if (sigs[i].n == n) return _CG_String(sigs[i].name);
+  return _CG_String("");
+}
+
+/* ---------------------------------------------------------------------
  * termios and fcntl (pyc_lib/termios.py, pyc_lib/fcntl.py). Same error
  * convention as the descriptor calls above: -1 (or any value, returning
  * bytes) with the errno in _cg_os_err. A struct termios travels to Python

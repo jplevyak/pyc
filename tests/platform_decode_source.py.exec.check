@@ -1,0 +1,14 @@
+True
+True
+True
+True
+True
+True
+'x = 1\ny = 2\nz = 3\n'
+"print('bom')\n"
+"# -*- coding: utf-8 -*-\ns = 'é'\n"
+"#!/usr/bin/env python\n# vim: set fileencoding=latin-1 :\ns = 'é'\n"
+"# coding=iso-8859-1\ns = 'éÿ'\n"
+"x = 1\n# coding: latin-1\ns = 'é'\n"
+''
+SyntaxError encoding problem: utf-8

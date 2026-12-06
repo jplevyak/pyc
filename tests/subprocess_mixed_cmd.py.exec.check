@@ -1,0 +1,4 @@
+Command '['false']' returned non-zero exit status 1.
+Command 'exit 7' returned non-zero exit status 7.
+5 b'raw\n'
+6 'text\n' 'text\n'

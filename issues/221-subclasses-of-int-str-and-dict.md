@@ -2,8 +2,13 @@
 
 **Status:** open. The `dict` half landed 2026-12-06; `int` and `str` remain.
 
-Row 3 of [the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
-([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3). These
+Rows 3 (`dict`) and 6 (`int`, `str`) of [the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
+([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3). Only the
+`dict` half serves compiling shedskin ([196](196-compiling-shedskin-with-pyc.md)):
+shedskin's source (7aef6e02) has no `enum` import and no subclass of `int`
+or `str`, and its `re` flags are plain ints in `pyc_lib/re.py`. The `int`
+and `str` half serves the library set only, so it comes after shedskin's
+imports and `ast`. These
 library classes need a subclass of a builtin:
 
 - `Counter`, `OrderedDict` and `defaultdict` need `dict`;
@@ -111,11 +116,67 @@ Tests, all byte-identical with CPython on both backends:
 
 ## `int` and `str`: what remains
 
-`class P(int)` compiles `P(3)` to a plain `int`, and `P(3).f()` is
-unresolved. The approach is 220's: an instance is the builtin's layout
-(an `int64`, a string) whose static type is the class. Methods dispatch
-statically, and a run-time class tag is needed only for a value-dependent
-`{int, P}` merge. `IntEnum` and `StrEnum` are the consumers ([208](208-enum.md)).
+### Measured 2026-12-06
+
+- `class P(int)` with nothing else compiles. `P(3)` goes through int's
+  constructor (`build_syms`' `is_int_ctor` `__new__`) and returns a
+  plain `int64`. `P(3) + 1` and `isinstance(p, int)` then work by
+  accident, and `type(p).__name__` prints `P`, folded from the static
+  call. Any method of P is `unresolved member 'double' of class 'int64'`.
+- `class S(str)`: `S("hi")` has no type.
+- `bool` is not a model to copy. pyc refuses `True + 1` ("illegal primitive
+  argument type ... bool"). `bool` is in the is-instance relation of
+  `int64` (`implements`, ifa/081, issues/214), but not in the numeric
+  lattice that the primitives accept.
+
+### Design: a scalar subclass is a numeric (or string) type with its own identity
+
+Enum members must stay what they are. An `IntEnum` member has to be an
+`int` (`m + 1`, `m == 1`, a list index, `d[m]` meeting `d[1]`,
+`isinstance(m, int)`), and still keep `type(m)`, `repr(m)` and `m.name`.
+Lowering members to plain ints would lose the last three silently. A record
+that wraps the int fails differently: every int primitive rejects it, and
+`int.__add__(1, p)` cannot unwrap its `other`.
+
+So, as for a tuple in 220, an instance has the builtin's representation and
+the class's identity:
+
+1. **The class sym.** For a class whose MRO reaches `int` or `float`, the
+   frontend gives P the base's `num_kind` and `num_index`. It is a
+   `specializes` child of the base, so int's methods dispatch to it and
+   P's own methods override them. It is also in the base's `implements`,
+   so `isinstance(p, int)` holds, and it is a member of `anynum`, so the
+   primitives accept it. C type and size: the base's.
+2. **Results are the base's.** `coerce_num` and `type_num_fold` answer
+   from `sym->type`. A value of P has type P, so a fold on P must coerce
+   as its base: `P(3) + 1` is an `int` in CPython. The rule is that
+   coercion first maps a scalar subclass to the base it represents.
+3. **Construction.** `P(x)` is the base constructor followed by a
+   representation-preserving retag to P: a `coerce` to P, which emits as
+   a no-op cast because P's C type is the base's.
+4. **Identity.** `type(p) is P` and P's `repr` are static while the value
+   is only ever a P. A `{int, P}` merge, in a list of members mixed with
+   ints say, has one representation (`int64`) and loses the class. Like
+   220's merged tuple, it is refused, not tagged, until a program needs it.
+5. **No instance attributes.** CPython gives `P(3)` a `__dict__`. Here a
+   write `self.x = ...` in an int/str subclass is refused, as unboxed.
+   `IntEnum` does not need one: a member's `name` is a function of its
+   value within its class, which the enum lowering already builds.
+6. **`str` the same way**, with `sym_string`'s representation. Its methods
+   return plain `str`, as CPython's do.
+
+`bool` falls out of 1-2 if pyc's `bool` is made such a subclass of `int`.
+That is a separate decision with its own corpus risk, so it is not part of
+this change.
+
+Steps, each verified against CPython on both backends and `--strict`:
+
+1. P(int) and P(float): steps 1-3 for numbers, with tests for methods,
+   arithmetic to `int`, comparison, `isinstance`, and use as a list index
+   and as a dict key.
+2. P(str).
+3. `IntEnum` and `StrEnum` in `pyc_lib/enum.py` and the enum lowering
+   ([208](208-enum.md)).
 
 ## Verification
 

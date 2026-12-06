@@ -1,0 +1,11 @@
+shell
+two
+before
+0 echo shell; echo two CompletedProcess(args='echo shell; echo two', returncode=0)
+3 CompletedProcess(args='exit 3', returncode=3)
+7 echo before; exit 7 Command 'echo before; exit 7' returned non-zero exit status 7.
+0
+b'a|b|'
+'tmp\n'
+Command 'echo out; exit 1' returned non-zero exit status 1.
+FileNotFoundError [Errno 2] No such file or directory: 'no_such_program_pyc_test'

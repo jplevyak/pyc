@@ -112,6 +112,11 @@ class OSError(Exception):
 class RuntimeError(Exception):
   pass
 
+# importlib.util.decode_source raises it for a BOM with a non-UTF-8 coding
+# cookie, as tokenize does.
+class SyntaxError(Exception):
+  pass
+
 class TypeError(Exception):
   pass
 

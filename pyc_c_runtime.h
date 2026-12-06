@@ -105,6 +105,12 @@ long long _CG_os_pipe(void);
 long long _CG_os_openpty(void);
 long long _CG_os_get_blocking(long long fd);
 long long _CG_os_set_blocking(long long fd, long long blocking);
+// platform and subprocess (pyc_runtime.c).
+char *_CG_os_uname_field(long long i);
+long long _CG_os_spawn(char *args, char *cwd, long long out_fd);
+long long _CG_os_spawn_stage(void);
+long long _CG_os_wait_returncode(long long pid);
+char *_CG_signal_name(long long n);
 char *_CG_poll_new(long long n);
 long long _CG_poll_set(char *b, long long i, long long fd, long long kind);
 long long _CG_poll_wait(char *b, double timeout);
