@@ -5,8 +5,9 @@
 ([196](196-compiling-shedskin-with-pyc.md) item 2). Part A landed the same
 day. Part B: `getattr` with a literal name landed 2026-12-04, and unset
 fields raise `AttributeError` since 2026-12-05; `hasattr` and
-`getattr` with a default, both with a literal name, since the same day.
-The computed name (the visitor) is next.
+`getattr` with a default, both with a literal name, since the same day;
+and a computed name (shedskin's visitor) since the same day too. What is
+left is listed under "Gaps" in the sections below.
 
 ## Symptom
 
@@ -345,6 +346,63 @@ rise by one in 76 programs, the library function `hasattr`. pylife falls
 from 1555 to 1533; adding any unused function to `05_builtins.py` does
 the same, so this reflects the analysis's sensitivity to the order of
 definitions, not this change.
+
+### Built 2026-12-05: a computed name (the visitor)
+
+`getattr(self, "visit_" + node.__class__.__name__, None)` compiles, and
+`visit_Name` is analysed only with a `Name`: the stop condition below was
+not hit. Five pieces:
+
+- **The name is a value the analysis can know.** `class_name` gives one
+  constant string per class; `strcat` folds two strings that are each ONE
+  constant (as the numeric operators fold), so a union of constants is
+  `str`. Folding pairwise would never stop on a string grown in a loop.
+- **`to_symbol(name)`** (prim 64) maps a constant string to the member
+  symbol, so `.` and `has_attr` keep taking symbols and their method
+  dispatch is unchanged. A name the analysis does not know is a
+  violation: the DEMAND. Its message says the name is not known at
+  compile time.
+- **The demand backtracks to the formal that decides it**
+  (`collect_violation_imprecisions`, `[namebt]` under `IFA_DBG_NAMEBT`).
+  `class_name`, `strcat` and `typeof` connect operand to result through a
+  temporary that passes no values, as the numeric operators do. The walk
+  follows every flow back, into a callee only through a call result
+  (`"visit_" + n` runs in `str.__add__`), and out of it only to contours
+  already on its path, never to the callee's other callers. Each formal
+  holding a union is handed to the type splitter. `visit` splits by node
+  class; the demand alone decides whether, the walk only names where.
+- **After cloning** (`resolve_computed_selectors`, ifa.cc) each computed
+  selector is replaced by the one symbol its contours resolved, so every
+  later pass reads a literal selector. Contours that disagree are a
+  compile error.
+- **A call that passes a union of node classes** reaches several clones of
+  `visit` with one receiver: ifa/121's ambiguous arm, which called the
+  receiver's slot (wrong, and refused under `--strict`). A new dispatch
+  plan (`poly_dispatch_class_plan`, beside ifa/185's arity plan) applies
+  when the candidates are clones of ONE function, the receiver does not
+  separate them, and one argument's formals hold disjoint tagged classes
+  covering what the call passes: each case tests that argument's tag and
+  calls its clone directly. Two layouts of one class that different clones
+  take (two `BinOp` shapes) get their own tags, by the same demand rule as
+  ifa/206 (`cg_arg_dispatch_demand`).
+
+Verification: `tests/getattr_computed_visitor.py` (a recursive tree, a
+heterogeneous list, a name held in a variable, class names in a list)
+matches CPython on C, `-b` and `--strict`, with no warnings. `make test`
+green. Corpus `check` (`check__default__fb2877c4+08f1e325` against
+`de6d444a+b13038f7`): no verdict worse; three runs that timed out in the
+earlier sweep, taken under load, now pass. Contours moved in five
+programs, +10 EntrySets and +17 CreationSets in all; pylife is +13 of the
+CreationSets, and pylife moves by 22 when an unused function is added to
+the library.
+
+Gaps:
+
+- a computed `getattr` with no default reads without the unset-field
+  check, so a missing member is a compile error, not `AttributeError`;
+- a string grown in a loop is never a constant, so a name built that way
+  is refused;
+- `getattr` with keyword arguments still reaches the refusing body.
 
 Stop condition for B, written before building it: if the visitor's
 `getattr(self, "visit_" + …)` cannot be typed without calling a `visit_*`

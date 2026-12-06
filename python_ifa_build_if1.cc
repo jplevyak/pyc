@@ -1073,6 +1073,18 @@ static cchar *literal_identifier(PyDAST *n) {
   return cannonicalize_string(std::string(p, e - p).c_str());
 }
 
+// issues/219: the selector of `getattr(o, name)` / `hasattr(o, name)`: the
+// member symbol for a literal identifier, else `to_symbol(name)`, which the
+// analysis resolves per contour.
+static Sym *attr_selector(PyDAST *name_arg, PycAST *ast, PycCompiler &ctx) {
+  if (cchar *member = literal_identifier(name_arg)) return make_symbol(member);
+  PycAST *name_ast = getAST(name_arg, ctx);
+  Sym *sel = new_sym(ast);
+  if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("to_symbol"), name_ast->rval, sel)->ast = ast;
+  return sel;
+}
+
+
 static int lower_struct_call(Sym *f, Vec<PyDAST *> &pos_args, Vec<PyDAST *> &kw_keys, PycAST *ast,
                              PycCompiler &ctx) {
   if (!f || kw_keys.n || !pos_args.n) return 0;
@@ -1253,15 +1265,17 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
   // then gets its own genuinely monomorphic send with a compile-time-
   // constant class operand, nothing left to merge across call sites.
   // issues/219: `getattr(o, "name")` with a literal identifier is the member
-  // read `o.name`, a bound method included. Anything else falls through to
-  // the builtin's body, which refuses it at compile time.
+  // read `o.name`, a bound method included. With a computed name it is
+  // `o.<to_symbol(name)>`: the analysis resolves the name per contour,
+  // splitting until each knows it, and the selector is replaced by that
+  // symbol after cloning (resolve_computed_selectors, ifa.cc).
   if (f && pos_args.n == 2 && !kw_keys.n && f->name && !strcmp(f->name, "getattr")) {
     PycSymbol *getattr_sym = make_PycSymbol(ctx, "getattr", PYC_USE);
-    cchar *member = literal_identifier(pos_args[1]);
-    if (getattr_sym && f == getattr_sym->sym && member) {
+    if (getattr_sym && f == getattr_sym->sym) {
       PycAST *obj_ast = getAST(pos_args[0], ctx);
+      Sym *sel = attr_selector(pos_args[1], ast, ctx);
       ast->rval = new_sym(ast);
-      emit_member_read(&ast->code, ast, ctx, obj_ast->rval, make_symbol(member), ast->rval);
+      emit_member_read(&ast->code, ast, ctx, obj_ast->rval, sel, ast->rval);
       return 1;
     }
   }
@@ -1274,10 +1288,9 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
   if (f && f->name && !kw_keys.n &&
       ((pos_args.n == 2 && !strcmp(f->name, "hasattr")) || (pos_args.n == 3 && !strcmp(f->name, "getattr")))) {
     PycSymbol *fn_sym = make_PycSymbol(ctx, f->name, PYC_USE);
-    cchar *member = literal_identifier(pos_args[1]);
-    if (fn_sym && f == fn_sym->sym && member) {
+    if (fn_sym && f == fn_sym->sym) {
       PycAST *obj_ast = getAST(pos_args[0], ctx);
-      Sym *sel = make_symbol(member);
+      Sym *sel = attr_selector(pos_args[1], ast, ctx);
       Sym *has = new_sym(ast);
       if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("has_attr"), obj_ast->rval, sel, has)->ast = ast;
       if (pos_args.n == 2) {
