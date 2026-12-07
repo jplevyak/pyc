@@ -1,8 +1,8 @@
 # One program that passes subprocess both a list and a str, as shedskin
 # does (makefile.py:465 a str with shell=True, __init__.py:293 a list).
-# CalledProcessError.cmd is then a list in one raise and a str in the
-# other. Reading e.output after both run() and check_output() is the same
-# shape: it is None, bytes or str by the call that raised.
+# CalledProcessError.cmd is a list in one raise and a str in the other, so
+# CalledProcessError.__str__ is reached with two receiver CreationSets whose
+# `cmd` differ, and `str(self.cmd)` must dispatch per receiver (issues/222).
 import subprocess
 
 try:
@@ -13,11 +13,9 @@ try:
     subprocess.run("exit 7", shell=True, check=True)
 except subprocess.CalledProcessError as e:
     print(e)
-try:
-    subprocess.check_output(["sh", "-c", "echo raw; exit 5"])
-except subprocess.CalledProcessError as e:
-    print(e.returncode, repr(e.output))
-try:
-    subprocess.check_output("echo text; exit 6", shell=True, encoding="utf8")
-except subprocess.CalledProcessError as e:
-    print(e.returncode, repr(e.output), repr(e.stdout))
+r = subprocess.run(["true"])
+print(r)
+r = subprocess.run("true", shell=True)
+print(r)
+# shedskin's shape: uncaught, so the unhandled-exception printer formats it.
+subprocess.run("exit 9", shell=True, check=True)

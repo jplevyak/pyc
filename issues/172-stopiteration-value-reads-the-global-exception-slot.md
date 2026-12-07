@@ -18,6 +18,11 @@ every `StopIteration` raised anywhere in the program. With two value
 types it is refused: `tests/stopiteration_value_exception_slot.py`
 (`.known_issue`) holds `{None, int64, str}`. Refused, not silent.
 
+A second fixture, from [222](closed/222-one-exception-class-with-two-field-types.md):
+`tests/subprocess_mixed_output.py` (`.known_issue`). Its handler's
+`repr(e.output)` sees `{bytes, str}` because a `check_output` with an
+encoding and one without both raise into the slot.
+
 ## Mechanism
 
 The CreationSets are already separated by value type; the confluence is

@@ -77,7 +77,7 @@ used when the class has no such member.
 | `logging` | `__init__`, `log`, `error`, `infer`, `typestr`, `cmake`, `extmod` | **done 2026-11-19** ([197](197-logging.md)); `logging.Formatter` subclassed |
 | `pathlib` | 10 modules incl. `python`, `cpp`, `graph`, `state/*` | **done 2026-11-20** ([202](202-os-and-pathlib.md)), with a real `os.path` |
 | `argparse` | `__init__`, `config`, `cmake` | the command line; **refused** ([206](206-argparse.md), decided 2026-11-20): its Namespace is named and typed at run time, so a shedskin driver must replace `commandline()` |
-| `subprocess`, `platform` | `__init__`, `config`, `makefile`, `cmake` | **done 2026-12-06**: `platform.system()` and the rest of uname; `subprocess.run` and `check_output` in the four shapes shedskin uses (`tests/subprocess_argv.py`, `tests/subprocess_shell.py`). A program passing both a list and a str is refused ([222](222-one-exception-class-with-two-field-types.md)), and shedskin is one. `capture_output` (`cmake.py:691`, `:927`) is not done |
+| `subprocess`, `platform` | `__init__`, `config`, `makefile`, `cmake` | **done 2026-12-06**: `platform.system()` and the rest of uname; `subprocess.run` and `check_output` in the four shapes shedskin uses (`tests/subprocess_argv.py`, `tests/subprocess_shell.py`). A program passing both a list and a str, as shedskin does, compiles since [222](closed/222-one-exception-class-with-two-field-types.md) (`tests/subprocess_mixed_cmd.py`). `capture_output` (`cmake.py:691`, `:927`) is not done |
 | `shutil`, `glob`, `zipfile`, `sysconfig` | `makefile`, `cmake` | build-system generation only |
 | `sqlite3`, `tokenize` | `stats` | statistics only |
 | `textwrap` | `cpp` | **done 2026-11-20** ([205](205-textwrap.md)) |

@@ -1,0 +1,1 @@
+issues/172 -- CalledProcessError.output is bytes from check_output and str from check_output with an encoding; both raises reach the one global exception slot, so a handler's repr(e.output) sees {bytes, str} and is refused (two untagged candidates). CPython's output is the check file; flips to PASS when a handler reads only the raises that reach it (172's exception value flow).
