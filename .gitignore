@@ -226,3 +226,4 @@ shedskin_examples/*/log/
 # leaves this at top level.
 /pygmy.ppm
 ifa/common/explorer/*.inc
+shedskin_port/build/

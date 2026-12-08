@@ -154,56 +154,75 @@ dispatch on an argument every clone had folded, aborting at run time, and
 `isinstance` or field read on such a field refused instead of demanding a
 split.
 
-**Step 1: a port tree, checked with CPython first.** `shedskin_port/` copies
-`../shedskin` at the pinned commit and applies `pyc_port.patch`, each edit
-tabled under the same policy as `shedskin_examples/PYC_CHANGES.md` (a
-verified CPython no-op, its reason in a comment):
+**Step 1: a port tree, checked with CPython first.** Done 2026-12-08:
+[shedskin_port/](../shedskin_port/README.md). `export.sh` unpacks upstream
+`shedskin/` at the pinned `COMMIT` and applies `pyc_port.patch` plus
+`driver.py`. The README tables each edit:
 
-- `__init__.py` is replaced by `driver.py`: `getopt` over the `translate`
-  flags into a plain `Options` class with one typed field per `options.X`
-  read (about 35) and argparse's defaults, plus `__contains__` for
-  `"name" in options`. `cmake`, `makefile` and `stats` drop out, with
-  `glob`, `shutil`, `zipfile`, `sysconfig`, `sqlite3` and `tokenize`.
-  This is option 3 of [206](206-argparse.md) done by hand.
-- `config.py:8`'s `import argparse` (an annotation only) moves under
-  `TYPE_CHECKING`, which pyc already elides.
-- `ast_utils.generic_visit`: `iter_fields` plus an `isinstance` filter
-  becomes `iter_child_nodes`, the same for this caller. `iter_fields`
-  yields values of mixed types.
-- `infer.py:1965`'s `ast.unparse` inside `logger.debug`, evaluated
-  eagerly, is guarded with `isEnabledFor`.
+- `__init__.py` gives way to `driver.py`, `getopt` into a plain `Options`
+  class, `translate` only (option 3 of [206](206-argparse.md) done by hand).
+  `cmake`, `makefile` and `stats` drop out, with `glob`, `shutil`,
+  `zipfile`, `sysconfig`, `sqlite3` and `tokenize`.
+- `config.py`'s `import argparse` (an annotation only) moves under
+  `TYPE_CHECKING`.
+- `ast_utils.generic_visit` uses `iter_child_nodes`.
+- The planned `infer.py:1965` guard is not needed: upstream already wraps
+  it in `isEnabledFor`.
 
-The oracle is the patched tree run under CPython on the corpus, diffed
-against upstream shedskin's output. Every later step reuses it with the
-pyc-built binary swapped in.
+`oracle.sh` translates every corpus program with both trees under CPython.
+**Upstream is not deterministic, even with `PYTHONHASHSEED=0`**: `#include`
+order and lambda numbering follow object identity (two seeded upstream runs
+of `sieve`, or of `mastermind2`, differ). So the oracle reports SAME,
+PERMUTED (the same lines in another order) or UPSTREAM-VARIES (upstream
+differs from itself too), and DIFF only where upstream is stable. Result on
+the 77 programs (about 20 minutes at `nproc`): 18 SAME, 54 PERMUTED,
+1 UPSTREAM-VARIES (`mastermind2`), 0 DIFF. 4 fail in both arms: `msp_ss` and
+`rsync` with rc 1, and `amaze` and `othello3` timing out at 600 s. The port is
+a CPython no-op.
 
-**Step 2: the `ast` bridge.** Item 1 is solved by letting CPython parse:
+For Step 4 this means the target cannot be byte-identical output. The order
+depends on hashing and on object identity, and a pyc-built shedskin has
+neither CPython's str hash nor its addresses. PERMUTED is the bar, or
+shedskin's ordering made independent of both.
 
-- `ast_dump.py` (run by CPython) writes `ast.parse(file)` in prefix order,
-  one node per line: class name, positions, then fields in `_fields`
-  order. Scalars are tagged (`i f s b c N T F E`), lists carry a count,
-  strings are escaped, and the header carries the Python version.
-- `gen_ast_module.py` (run once by CPython) introspects the running `ast`
-  module and generates `pyc_lib/ast.py`: the classes with their real bases
-  and `_fields`, the deprecated `Index`/`ExtSlice`/`Param` as never-built
-  classes, the reader (one branch per class), `dump`, and
-  `iter_child_nodes`, `walk`, `get_docstring` and `NodeVisitor` adapted
-  from `Lib/ast.py`. Reader and classes come from one source, and the
-  reader refuses another Python version's dump.
-- `ast.parse(src)` writes a temp file and runs `python3 -I ast_dump.py`
-  through `subprocess.check_output` (pyc's has no `input=`). It must run
-  at run time: `parse_module` finds modules lazily, including shedskin's
-  own `lib/*.py`, and `graph.py:2538` parses code it builds.
-- `Constant.value` compiles as written: closed/224 (2026-12-08) made an
-  undecidable `isinstance` and an irrepresentable field read demands, and
-  fixed `isinstance` against a tuple of classes (`is_num`'s
-  `(int, float)`) and against a possibly-None operand.
-  `tests/constant_value_isinstance.py` is `ast_utils`' `is_str`/`is_num`/
-  `is_none` over mixed nodes. No accessor sub-out is needed.
-- Test, independent of shedskin: a pyc-built program parses every corpus
-  file and every `lib/*.py` through the bridge and prints `ast.dump`,
-  diffed against CPython. It exercises ~100 node classes under one
-  `ast.AST` base.
+**Step 2: the `ast` bridge.** Done 2026-12-08. CPython parses; pyc reads.
+
+- `scripts/gen_ast_module.py` (run once by CPython) introspects the running
+  `ast` module and generates `pyc_lib/ast.py`. The field kinds come from
+  each class's ASDL docstring, since 3.12 has no `_field_types`. It emits:
+  - the classes with their real bases; omitted fields are None (an `int`
+    field is 0) and positions default to 0;
+  - the deprecated `Index`/`ExtSlice`/`Param`/`Suite` as never-built
+    classes;
+  - one reader per class, with readers per ASDL type that never return
+    None except for a `T?` field, and for the two lists whose items may be
+    None (`Dict.keys`, `arguments.kw_defaults`);
+  - per-class `_dump` (CPython's `ast.dump` with its defaults) and
+    `_children`;
+  - `dump`, `iter_child_nodes`, `walk`, `get_docstring` and
+    `NodeVisitor`.
+
+  The dumper CPython runs is embedded in the module.
+- `ast.parse(src)` writes a temp file and runs `python3 -I -c DUMPER`
+  through `subprocess.check_output`. The dump is one token per line, prefix
+  order, and its header carries the Python version, which the reader checks.
+  A `SyntaxError` comes back with CPython's message.
+- Refused: ints past int64 (`othello2`, `othello3/ref.py` have one) and
+  complex constants, as `SyntaxError`. Not provided: `_fields`,
+  `iter_fields`, `unparse`, `literal_eval`, and the `Num`/`Str` aliases.
+- A `Constant` built per value type keeps each CreationSet to one type
+  (closed/224). `get_docstring` tests through a `_docstring` method so the
+  analysis answers it per Constant.
+- Measured: a pyc-built program parsing and `ast.dump`ing the 176 corpus and
+  shedskin source files matches CPython on all but the two refused ones.
+  `tests/ast_bridge.py` (`--strict`, both backends) covers construction,
+  dump, walk, docstrings, positions and SyntaxError. Its compile takes 45 to
+  70 s, so `test_pyc.py` gained a per-test `.timeout` sidecar.
+- **Not working: `NodeVisitor` on a real tree**
+  ([225](225-a-visitor-over-a-heterogeneous-tree.md)). The computed
+  `"visit_" + class name` over a formal holding ~60 node classes does not
+  converge. That is Step 4's first problem, since every shedskin pass is a
+  visitor.
 
 **Step 3: small pyc fixes.** `collections.abc`: done 2026-12-08.
 `pyc_lib/collections` is a package, and `abc` binds the ABC names as

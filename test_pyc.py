@@ -88,6 +88,14 @@ def _run_test(g, args, envs):
         with open(f"{g}.flags") as f:
             flags = f.read().strip()
 
+    # Per-test timeout in seconds, `<test>.py.timeout`, for a test whose
+    # compile alone is long: tests/ast_bridge.py compiles all of
+    # pyc_lib/ast.py's ~120 node classes and readers (issues/196).
+    timeout = args.timeout
+    if os.path.exists(f"{g}.timeout"):
+        with open(f"{g}.timeout") as f:
+            timeout = max(timeout, float(f.read().strip()))
+
     # Per-test environment, one KEY=VALUE per line in `<test>.py.env`, for
     # both the compile and the run of the binary. Needed for anything the
     # compiler or runtime exposes as an env var rather than a command-line
@@ -124,7 +132,7 @@ def _run_test(g, args, envs):
     print(f"CMD: {' '.join(cmd)}")
     try:
         with open(out_path, "w") as outf:
-            res = subprocess.run(cmd, cwd=build_dir, stdout=outf, stderr=subprocess.STDOUT, timeout=args.timeout,
+            res = subprocess.run(cmd, cwd=build_dir, stdout=outf, stderr=subprocess.STDOUT, timeout=timeout,
                                  env={**os.environ, **test_env} if test_env else None)
             rc = res.returncode
     except subprocess.TimeoutExpired:
@@ -204,7 +212,7 @@ def _run_test(g, args, envs):
             try:
                 with open(out_path, "w") as outf:
                     res2 = subprocess.run(cmd, cwd=build_dir, stdout=outf, stderr=subprocess.STDOUT,
-                                          timeout=args.timeout,
+                                          timeout=timeout,
                                           env={**os.environ, **test_env} if test_env else None)
             except subprocess.TimeoutExpired:
                 return {"name": name, "status": "FAIL", "stage": "DET-RECOMPILE-TIMEOUT", "msg": f"log: {envs['BUILD']}/{name}.out"}
@@ -228,7 +236,7 @@ def _run_test(g, args, envs):
 
     try:
         with open(exec_out_path, "w") as outf:
-            res = subprocess.run(exec_cmd, cwd=build_dir, stdout=outf, stderr=subprocess.STDOUT, timeout=args.timeout,
+            res = subprocess.run(exec_cmd, cwd=build_dir, stdout=outf, stderr=subprocess.STDOUT, timeout=timeout,
                                  env={**os.environ, **test_env} if test_env else None)
             rc = res.returncode
     except subprocess.TimeoutExpired:
@@ -253,7 +261,7 @@ def _run_test(g, args, envs):
         py_env["PYTHONPATH"] = "."
         try:
             with open(python_out_path, "w") as outf:
-                subprocess.run([envs["PYTHON"], name], cwd=build_dir, env=py_env, stdout=outf, stderr=subprocess.STDOUT, timeout=args.timeout)
+                subprocess.run([envs["PYTHON"], name], cwd=build_dir, env=py_env, stdout=outf, stderr=subprocess.STDOUT, timeout=timeout)
         except subprocess.TimeoutExpired:
             return {"name": name, "status": "FAIL", "stage": f"CPYTHON-TIMEOUT", "msg": f"log: {envs['BUILD']}/{name}.python.out"}
 
