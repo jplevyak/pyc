@@ -214,6 +214,12 @@ class EntrySet : public gc {
   Vec<CreationSet *> creates;
   Vec<EntrySet *> display;
   Vec<AEdge *> out_edges;
+  // issues/175: this pass's walk of the contour (add_es_constraints). Once
+  // walked, a trigger resumes the walk at the node that asked -- an IF
+  // whose condition grew, a gated send released -- instead of walking the
+  // function again from its entry. Cleared with out_edges, every pass.
+  Vec<PNode *> walked;
+  Vec<PNode *> resume;
   Vec<AEdge *> backedges;
   Vec<AEdge *> es_cs_backedges;
   Vec<CreationSet *> cs_backedges;
@@ -336,6 +342,11 @@ enum AVarRestrictPred {
   RP_IsNotNilType,   // keep cs if cs->sym->type != sym_nil_type
   RP_IsInstanceOf,   // keep cs if restrict_pred_cls->meta_type->implementors.in(cs->sym->type)
   RP_NotInstanceOf,  // keep cs if !restrict_pred_cls->meta_type->implementors.in(cs->sym->type)
+  // issues/219: `has_attr(x, sel)`, restrict_pred_cls the selector symbol.
+  RP_MayHaveMember,  // keep cs if cs_has_member(cs, sel) != CS_MEMBER_NO
+  RP_MayLackMember,  // keep cs if cs_has_member(cs, sel) != CS_MEMBER_YES
+  RP_FrontendTest,     // keep cs if callback->narrowing_test_holds(restrict_pred_cls, cs)
+  RP_NotFrontendTest,  // keep cs if !callback->narrowing_test_holds(restrict_pred_cls, cs)
 };
 
 class AVar : public gc {
@@ -349,6 +360,10 @@ class AVar : public gc {
   AType *gen;
   AType *in;
   AType *out;
+  // The closures remove_unused_closures() took out of `out` (made, never
+  // applied): gone from the program, kept for a frontend's account of
+  // what the value was (langwb's analysis queries).
+  Vec<CreationSet *> *unused_closures = nullptr;
   AType *restrict;
   AVarRestrictPred restrict_pred;
   Sym *restrict_pred_cls;
@@ -927,6 +942,7 @@ int symbol_info(Var *v, Vec<Sym *> &symbols);
 AType *make_AType(CreationSet *cs);
 AType *make_AType(Vec<CreationSet *> &css);
 AType *make_abstract_type(Sym *s);
+AType *make_class_value_type(Sym *s);  // issues/220: a class value, exact (not "or a subclass")
 void fill_tvals(Fun *fn, PNode *p, int n);
 void update_gen(AVar *v, AType *t);
 void update_in(AVar *v, AType *t);
@@ -949,6 +965,7 @@ int fa_split_numeric_confluences();  // ifa/issues/156
 void flow_var_permit_pred(AVar *v, AVarRestrictPred pred, Sym *cls = nullptr);
 CreationSet *creation_point(AVar *v, Sym *s, int arity = -1);
 void prim_make_constraints(PNode *p, EntrySet *es);
+bool make_kind_is_value(PNode *p);  // issues/220: `make(cls, ...)` with cls a class value
 void type_violation(ATypeViolation_kind akind, AVar *av, AType *type, AVar *send, Vec<Fun *> *funs = nullptr);
 // Live count of unique (kind, av, send) violation triples currently
 // recorded. Use this — not `type_violations.n`, which is the
@@ -1023,6 +1040,30 @@ extern int analysis_pass;
 // at formal `p`, either by the frontend annotation or by demand?
 bool es_wants_constants(EntrySet *es, MPosition *p);
 bool es_wants_any_constants(EntrySet *es);
+// issues/219: may an instance of `cs` lack data field `name`: its class was
+// analysed (the frontend's construction_set_fields) and does not assign it
+// while it is constructed?
+bool cs_field_may_be_unset(CreationSet *cs, cchar *name);
+// issues/219: does an instance of `cs` have the attribute `name` (a field,
+// a method, a class attribute)? CS_MEMBER_NO, CS_MEMBER_YES, or
+// CS_MEMBER_MAYBE when it is a field the class may leave unset. A class
+// value answers for its class's attributes (its prototype's members).
+enum { CS_MEMBER_NO = 0, CS_MEMBER_YES = 1, CS_MEMBER_MAYBE = 2 };
+int cs_has_member(CreationSet *cs, cchar *name);
+// issues/219: is there a method `name` for receivers of type `t` -- a
+// function dispatched on that selector whose receiver formal `t` matches?
+// How a builtin type (list, str) has its methods: they are not members.
+bool type_has_method(Sym *t, cchar *name);
+// issues/220: a tuple, or a class whose instances are tuples (a NamedTuple).
+// Its CreationSets are positional: `vars` are the elements `make` gives it,
+// and the class's members (`Sym::has`, the prototype's slots) are not.
+bool is_tuple_sym(Sym *s);
+// ...and a CreationSet that is an INSTANCE of one: not the class's prototype,
+// which holds the class's attributes as named slots like any class's.
+bool is_tuple_instance_cs(CreationSet *cs);
+// issues/219: the member name selector value `sel` names (a symbol, or a
+// constant string), or null when the analysis does not know it.
+cchar *selector_cs_name(CreationSet *sel);
 void pp(AVar *);
 void pp(AType *);
 void pp(CreationSet *);

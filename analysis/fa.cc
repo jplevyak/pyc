@@ -266,6 +266,26 @@ AType *make_abstract_type(Sym *s) {
   return s->abstract_type = make_AType(cs);
 }
 
+// issues/220: a class VALUE (`k = D`, `type(o)`) is one object. The meta
+// sym's abstract CreationSet cannot stand for it: having no defs, it reads
+// as "this class or any subclass" (cs_is_concrete), so a union of the values
+// B and D(B) is absorbed into B, and a filter needs exactly that reading
+// (an inherited classmethod's `cls` admits D). The value is a second
+// CreationSet of the meta sym, concrete by cs_is_concrete's own rule, one
+// per class, with the same lifetime as `Sym::abstract_type`.
+static Map<Sym *, AType *> class_value_types;
+AType *make_class_value_type(Sym *s) {
+  s = unalias_type(s);
+  if (!s || !s->is_meta_type) return make_abstract_type(s);
+  if (AType *a = class_value_types.get(s)) return a;
+  make_abstract_type(s);  // the abstract CS is v[0]: the value is not it
+  CreationSet *cs = new CreationSet(s);
+  if (cur_split_stage >= 0 && cur_split_stage < FA::kNumFAPassStages) ++fa->dbg_stage_csmint[cur_split_stage];
+  AType *a = make_AType(cs);
+  class_value_types.put(s, a);
+  return a;
+}
+
 // Look the type up before allocating it: most calls name a type that is
 // already canonical, and the AType built to find that out was garbage. See
 // type_cannonical_find, which never allocates on the collected heap.
@@ -292,6 +312,14 @@ static inline bool restrict_pred_keeps(AVar *v, CreationSet *cs) {
     case RP_NotInstanceOf:
       return cs && cs->sym && v->restrict_pred_cls && v->restrict_pred_cls->meta_type &&
              !v->restrict_pred_cls->meta_type->implementors.in(cs->sym->type);
+    case RP_MayHaveMember:
+      return cs && v->restrict_pred_cls && cs_has_member(cs, v->restrict_pred_cls->name) != CS_MEMBER_NO;
+    case RP_MayLackMember:
+      return cs && v->restrict_pred_cls && cs_has_member(cs, v->restrict_pred_cls->name) != CS_MEMBER_YES;
+    case RP_FrontendTest:
+      return cs && if1->callback->narrowing_test_holds(v->restrict_pred_cls, cs);
+    case RP_NotFrontendTest:
+      return cs && !if1->callback->narrowing_test_holds(v->restrict_pred_cls, cs);
     default:
       return true;
   }
@@ -309,13 +337,11 @@ static AType *apply_restrict_pred(AVar *v, AType *t) {
 // A send that does not complete gates the walk past it (gate_send). The
 // gate is on the send's result AVar, in the send's own contour, and it is
 // lifted by re-walking that contour, which re-asks the question.
+static void resume_walk(EntrySet *es, PNode *p);
+static Vec<PNode *> *ifs_testing(Fun *f, Var *v);
 static void release_gate(AVar *v) {
   v->gates_flow = 0;
-  EntrySet *es = (EntrySet *)v->contour;
-  if (!es->in_es_worklist) {
-    es->in_es_worklist = 1;
-    fa->es_worklist.enqueue(es);
-  }
+  resume_walk((EntrySet *)v->contour, v->var ? v->var->def : nullptr);
 }
 
 // ifa/186: push v's current `out` to every AVar it flows to.
@@ -356,11 +382,12 @@ static void propagate_out_change(AVar *v) {
     // this deref is safe and the enqueue self-suppresses —
     // sound, since the global contour has no per-ES state
     // to re-analyze.
+    // issues/175: resume at the IFs testing it, not the whole contour.
     EntrySet *es = (EntrySet *)v->contour;
-    if (!es->in_es_worklist) {
-      es->in_es_worklist = 1;
-      fa->es_worklist.enqueue(es);
-    }
+    if (!es->walked.n || !es->fun || !v->var)
+      resume_walk(es, nullptr);
+    else if (Vec<PNode *> *ifs = ifs_testing(es->fun, v->var))
+      for (PNode *p : *ifs) resume_walk(es, p);
   }
   // Issue 035: forward is an open-hash set — cascading update_in
   // in bucket (heap-layout) order lets the constant-cap's
@@ -494,6 +521,15 @@ static bool is_clone_methods_per_cs(Sym *s) {
 
 static void feed_export_formals(CreationSet *cs);  // ifa/issues/212
 
+bool is_tuple_sym(Sym *s) {
+  return s && (s == sym_tuple || (sym_tuple && sym_tuple->specializers.set_in(s)));
+}
+
+bool is_tuple_instance_cs(CreationSet *cs) {
+  if (!cs || !is_tuple_sym(cs->sym)) return false;
+  return !(cs->sym->self && cs->creation_var && cs->creation_var->sym == cs->sym->self);
+}
+
 CreationSet *creation_point(AVar *v, Sym *s, int arity) {
   dbg_cs_route = nullptr;
   CreationSet *cs = v->cs_map ? v->cs_map->get(s) : 0;
@@ -594,7 +630,12 @@ CreationSet *creation_point(AVar *v, Sym *s, int arity) {
   // been silent and would have looked like "more merging" rather than like
   // a regression. Mode 1 is the only one that merges tuples, so the test
   // belongs on it.
-  if (csdcpa1_enabled() && !(csdcpa1_enabled() >= 2 && s == sym_tuple) && !is_clone_methods_per_cs(s)) {
+  // issues/220: an instance of a tuple subclass is a tuple here too (its
+  // prototype is not, and is handled as any class's below).
+  if (csdcpa1_enabled() &&
+      !(csdcpa1_enabled() >= 2 &&
+        (s == sym_tuple || (is_tuple_sym(s) && !(v->var && s->self && v->var->sym == s->self)))) &&
+      !is_clone_methods_per_cs(s)) {
     // ifa/135: a class's PROTOTYPE is not an instance of it, and must not
     // share its contour.
     //
@@ -931,6 +972,9 @@ Lunique:
   cs->creation_var = v->var;  // the mold route and the prototype test read this
   if (cur_split_stage >= 0 && cur_split_stage < FA::kNumFAPassStages) ++fa->dbg_stage_csmint[cur_split_stage];
   s->creators.add(cs);
+  // issues/220: a tuple subclass's `has` is its class's members, which an
+  // instance does not hold as positions; make_kind fills the elements.
+  if (!is_tuple_instance_cs(cs))
   for (Sym *h : s->has) {
     assert(h->var);
     AVar *iv = unique_AVar(h->var, cs);
@@ -1748,7 +1792,7 @@ void add_var_constraint(AVar *av, Sym *s) {
                          // type
       update_gen(av, make_abstract_type(s));
     if (s->is_symbol || s->is_fun) update_gen(av, make_abstract_type(s));
-    if (s->type_kind != Type_NONE) update_gen(av, make_abstract_type(s->meta_type));
+    if (s->type_kind != Type_NONE) update_gen(av, make_class_value_type(s->meta_type));
   }
 }
 
@@ -1878,13 +1922,34 @@ static void make_kind(PNode *p, EntrySet *es, Sym *kind, AVar *container, Vec<Va
 
 
 
+// issues/220: is `make`'s kind a class VALUE (a constructor's `cls`, which
+// a subclass inherits) rather than a type named in place? The value's
+// classes are known only as it flows, so its transfer is re-run with it
+// (add_prim_send_constraints), where a type kind is set up once here.
+bool make_kind_is_value(PNode *p) { return p->rvals.n > 2 && p->rvals[2]->sym->type_kind == Type_NONE; }
+
 void prim_make_constraints(PNode *p, EntrySet *es) {
   AVar *container = make_AVar(p->lvals[0], es);
   Sym *kind = p->rvals[2]->sym;
   int start = 3;
   int l = p->rvals.n - start;
   fill_tvals(es->fun, p, l);
-  make_kind(p, es, kind, container, &p->rvals, 0, start, 0, l);
+  if (!make_kind_is_value(p)) {
+    if (kind->is_meta_type && kind->meta_type) kind = kind->meta_type;  // a class value as a constant
+    make_kind(p, es, kind, container, &p->rvals, 0, start, 0, l);
+    return;
+  }
+  // One instance per class the value may be: a class value is exact (the
+  // meta sym's value CreationSet, make_class_value_type), so `cls` in
+  // X's inherited constructor called as Y(...) makes a Y, as in CPython.
+  AVar *k = make_AVar(p->rvals[2], es);
+  for (CreationSet *cs : k->out->sorted) {
+    Sym *cls = cs->sym->is_meta_type ? cs->sym->meta_type : nullptr;
+    if (cls && cls->type_kind != Type_NONE)
+      make_kind(p, es, cls, container, &p->rvals, 0, start, 0, l);
+    else
+      type_violation(ATypeViolation_kind::PRIMITIVE_ARGUMENT, k, make_AType(cs), container);
+  }
 }
 
 void vector_elems(int rank, PNode *p, AVar *ae, AVar *elem, AVar *container, int n) {
@@ -1911,7 +1976,7 @@ void vector_elems(int rank, PNode *p, AVar *ae, AVar *elem, AVar *container, int
   set_container(e, container);
   if (rank > 0) {
     for (CreationSet *cs : e->out->sorted) {
-      if (cs->sym != sym_tuple)
+      if (!is_tuple_instance_cs(cs))
         flow_vars(e, elem);
       else {
         e->arg_of_send.add(container);
@@ -2416,14 +2481,19 @@ Var **destruct(Var **lvals, int nlvals, AVar *r, Sym *t, AVar *result, int &tvar
   return lend;
 }
 
+// A negative constant counts from the end, as codegen's record read does
+// (cg.cc, `fidx += t->has.n`). Unnormalized, `u[-1]` on ("a", 2.5, 3) read
+// every field here and typed as {str, float, int}, which nothing can hold.
 bool get_obj_index(AVar *index, int *i, int n) {
   if (index->var->sym->type && index->var->sym->imm_int(i) == 0) {
     *i -= fa->tuple_index_base;
+    if (*i < 0) *i += n;
     if (*i >= 0 && *i < n) return true;
   }
   if (index->out->n == 1 && index->out->v[0]->sym->is_constant)
     if (index->out->v[0]->sym->imm_int(i) == 0) {
       *i -= fa->tuple_index_base;
+      if (*i < 0) *i += n;
       if (*i >= 0 && *i < n) return true;
     }
   return false;
@@ -2483,8 +2553,11 @@ void structural_assignment(CreationSet *new_cs, CreationSet *cs, PNode *p, Entry
       flow_vars(tval, get_element_avar(new_cs));
     }
   }
-  fill_tvals(es->fun, p, o + cs->sym->has.n);
-  for (int i = 0; i < cs->sym->has.n; i++) {
+  // issues/220: an instance of a tuple subclass has positional elements
+  // only; its class's `has` are the prototype's slots.
+  int nhas = is_tuple_instance_cs(cs) ? 0 : cs->sym->has.n;
+  fill_tvals(es->fun, p, o + nhas);
+  for (int i = 0; i < nhas; i++) {
     Sym *h = cs->sym->has[i];
     AVar *iv = unique_AVar(h->var, cs);
     AVar *tval = make_AVar(p->tvals[o + i], es);
@@ -2505,7 +2578,7 @@ void structural_assignment(CreationSet *new_cs, CreationSet *cs, PNode *p, Entry
       flow_vars(tval, niv);
     if (mix) flow_vars(tval, get_element_avar(new_cs));
   }
-  for (int i = cs->sym->has.n; i < cs->vars.n; i++) {
+  for (int i = nhas; i < cs->vars.n; i++) {
     fill_tvals(es->fun, p, o + cs->vars.n);
     AVar *tval = make_AVar(p->tvals[o + i], es);
     flow_vars(cs->vars[i], tval);
@@ -3122,8 +3195,18 @@ static void add_pnode_constraints(PNode *p, EntrySet *es, Vec<PNode *> &done) {
       Var *type_var = nullptr;
       bool is_none_check = false;   // narrowing target: nil_type
       bool is_not_none_check = false;
+      Sym *has_attr_sel = nullptr;  // issues/219: `has_attr(x, sel)`
       if (iso_def) {
-        if (iso_def->prim &&
+        if (iso_def->prim && iso_def->prim->index == P_prim_has_attr && iso_def->rvals.n >= 4) {
+          // The selector, when it names one member in this contour (a
+          // literal, or a computed name the analysis knows); else no
+          // narrowing, as isinstance with an unknown class.
+          AVar *sav = make_AVar(iso_def->rvals[3], es);
+          if (sav->out && sav->out->sorted.n == 1 && selector_cs_name(sav->out->sorted[0])) {
+            operand_var = iso_def->rvals[2];
+            has_attr_sel = sav->out->sorted[0]->sym;
+          }
+        } else if (iso_def->prim &&
             iso_def->prim->index == P_prim_isinstance) {
           int n = iso_def->rvals.n;
           if (n >= 2) {
@@ -3188,11 +3271,32 @@ static void add_pnode_constraints(PNode *p, EntrySet *es, Vec<PNode *> &done) {
           }
         }
       }
+      // A frontend's own test (IFACallbacks::narrowing_test).
+      Sym *frontend_arg = nullptr;
+      if (iso_def && !operand_var) {
+        if (Var *ov = if1->callback->narrowing_test(iso_def, &frontend_arg))
+          operand_var = ov;
+        else
+          frontend_arg = nullptr;
+      }
       if (operand_var) {
         AVar *operand_av = make_AVar(operand_var, es);
         AType *tt = fa->type_world.bottom_type;
         AType *ft = fa->type_world.bottom_type;
-        if (type_var) {
+        if (has_attr_sel) {
+          // issues/219: the true branch keeps the receivers that may have
+          // the attribute, the false branch those that may lack it (a
+          // field the class may leave unset is in both).
+          narrow_pred_cls = has_attr_sel;
+          narrow_true_pred = RP_MayHaveMember;
+          narrow_false_pred = RP_MayLackMember;
+          cchar *nm = has_attr_sel->name;
+          for (CreationSet *cs1 : operand_av->out->sorted) {
+            int m = cs_has_member(cs1, nm);
+            if (m != CS_MEMBER_NO) tt = type_union(tt, make_AType(cs1));
+            if (m != CS_MEMBER_YES) ft = type_union(ft, make_AType(cs1));
+          }
+        } else if (type_var) {
           // isinstance path: True if operand's type implements
           // type_var's instance-class.
           AVar *type_av = make_AVar(type_var, es);
@@ -3218,6 +3322,16 @@ static void add_pnode_constraints(PNode *p, EntrySet *es, Vec<PNode *> &done) {
             }
             if (matches) tt = type_union(tt, make_AType(cs1));
             else ft = type_union(ft, make_AType(cs1));
+          }
+        } else if (frontend_arg) {
+          narrow_pred_cls = frontend_arg;
+          narrow_true_pred = RP_FrontendTest;
+          narrow_false_pred = RP_NotFrontendTest;
+          for (CreationSet *cs1 : operand_av->out->sorted) {
+            if (if1->callback->narrowing_test_holds(frontend_arg, cs1))
+              tt = type_union(tt, make_AType(cs1));
+            else
+              ft = type_union(ft, make_AType(cs1));
           }
         } else if (is_none_check || is_not_none_check) {
           // `x is None` / `x is not None`: True for None CSes,
@@ -3295,10 +3409,58 @@ static void add_pnode_constraints(PNode *p, EntrySet *es, Vec<PNode *> &done) {
   for (PNode *n : p->cfg_succ) if (done.set_add(n)) add_pnode_constraints(n, es, done);
 }
 
+// issues/175: the walk resumes where it was asked to, once the contour has
+// been walked this pass. Walking the whole function again for every IF
+// condition that grew cost hq2x ~580 walks of a 7400-node function per
+// pass, and every operator's exception check made that function twice as
+// large.
 static void add_es_constraints(EntrySet *es) {
-  for (Var *v : es->fun->fa_Vars) add_var_constraint(make_AVar(v, es));
-  Vec<PNode *> done;
-  add_pnode_constraints(es->fun->entry, es, done);
+  if (!es->walked.n) {
+    es->resume.clear();
+    for (Var *v : es->fun->fa_Vars) add_var_constraint(make_AVar(v, es));
+    es->walked.set_add(es->fun->entry);
+    add_pnode_constraints(es->fun->entry, es, es->walked);
+    return;
+  }
+  Vec<PNode *> r;
+  r.move(es->resume);
+  for (PNode *p : r)
+    if (p) add_pnode_constraints(p, es, es->walked);
+}
+
+// issues/175: resume the walk of `es` at `p`, if the walk has passed it; a
+// node not reached yet will be walked with whatever the types are then.
+static void resume_walk(EntrySet *es, PNode *p) {
+  if (!es->walked.n) {  // not walked this pass: the first walk does it all
+    if (!es->in_es_worklist) {
+      es->in_es_worklist = 1;
+      fa->es_worklist.enqueue(es);
+    }
+    return;
+  }
+  if (!p || !es->walked.set_in(p)) return;
+  es->resume.set_add(p);
+  if (!es->in_es_worklist) {
+    es->in_es_worklist = 1;
+    fa->es_worklist.enqueue(es);
+  }
+}
+
+// The IF nodes of `f` that test `v`. Vars belong to one Fun and do not
+// change during analysis, so this is built once per Fun.
+static Vec<PNode *> *ifs_testing(Fun *f, Var *v) {
+  static Map<Fun *, Map<Var *, Vec<PNode *> *> *> by_fun;
+  Map<Var *, Vec<PNode *> *> *m = by_fun.get(f);
+  if (!m) {
+    by_fun.put(f, (m = new Map<Var *, Vec<PNode *> *>));
+    for (PNode *p : f->fa_if_PNodes) {
+      if (!p || !p->rvals.n || !p->rvals[0]) continue;
+      Vec<PNode *> *ps = m->get(p->rvals[0]);
+      if (!ps) m->put(p->rvals[0], (ps = new Vec<PNode *>));
+      ps->add(p);
+    }
+  }
+  return m->get(v);
 }
 
 static inline bool is_fa_Var(Var *v) {
@@ -3382,6 +3544,32 @@ static void positional_arg_positions_in_order(AEdge *e, Vec<MPosition *> &out) {
   if (out.n > 1) qsort(out.v, out.n, sizeof(out[0]), compar_mposition_path);
 }
 
+// issues/175: a call followed by its pending-exception check got an edge to
+// a contour that can raise. The frontend may have folded the check's test
+// (IFACallbacks::provably_constant_isinstance) to "no exception" while no
+// resolved callee could raise; re-run that test now, so its answer widens
+// and the check's exceptional arm is walked. The check follows the call
+// directly, every node of it carrying the call's AST (emit_exc_check).
+static void requeue_exc_check(PNode *call, EntrySet *es) {
+  IFAAST *ast = call->code ? call->code->ast : nullptr;
+  if (!ast) return;
+  PNode *n = call;
+  for (int i = 0; i < 16 && n && n->cfg_succ.n == 1; i++) {
+    n = n->cfg_succ[0];
+    if (!n->code || n->code->ast != ast) return;
+    if (n->code->kind != Code_IF) continue;
+    if (!n->code->exc_check || !n->rvals.n || !n->rvals[0]) return;
+    PNode *test = n->rvals[0]->def;
+    if (!test || !test->code || test->code->kind != Code_SEND || test->lvals.n != 1) return;
+    AVar *r = make_AVar(test->lvals[0], es);
+    if (!r->in_send_worklist) {
+      r->in_send_worklist = 1;
+      fa->send_worklist.enqueue(r);
+    }
+    return;
+  }
+}
+
 static void analyze_edge(AEdge *e_arg) {
   Vec<AEdge *> edges;
   make_entry_set(e_arg, edges);
@@ -3401,7 +3589,7 @@ static void analyze_edge(AEdge *e_arg) {
         filter = es_filter;
       if (filter && type_intersection(actual->out, filter) == fa->type_world.bottom_type) goto LskipEdge;
     }
-    if (ee->from) ee->from->out_edges.set_add(ee);
+    if (ee->from && ee->from->out_edges.set_add(ee) && ee->to && ee->to->can_raise) requeue_exc_check(ee->pnode, ee->from);
     for (MPosition *p : arg_positions) {
       AVar *actual = ee->args.get(p), *formal = make_AVar(ee->to->fun->args.get(p), ee->to),
            *filtered = get_filtered(ee, p, formal);
@@ -3836,13 +4024,18 @@ static bool extract_pnode_loc(PNode *p, cchar **out_filename, int *out_line, int
   return false;
 }
 
-static bool extract_contour_user_loc(EntrySet *es, cchar **out_filename, int *out_line, int *out_col, int depth = 0) {
-  if (!es || depth > 10) return false;
+// Depth-first up the callers. Each contour is visited once: without the
+// `seen` set a contour reached along several caller paths was re-walked
+// along each, (callers)^depth, and one diagnostic took minutes (a dict
+// subclass whose read only raises; issues/221).
+static bool extract_contour_user_loc_rec(EntrySet *es, cchar **out_filename, int *out_line, int *out_col, int depth,
+                                         Vec<EntrySet *> &seen) {
+  if (!es || depth > 10 || !seen.set_add(es)) return false;
 
   for (AEdge *e : es->edges) {
     if (!e) continue;
     if (e->pnode && extract_pnode_loc(e->pnode, out_filename, out_line, out_col, depth + 1)) return true;
-    if (e->from && extract_contour_user_loc(e->from, out_filename, out_line, out_col, depth + 1)) return true;
+    if (e->from && extract_contour_user_loc_rec(e->from, out_filename, out_line, out_col, depth + 1, seen)) return true;
   }
 
   if (es->fun) {
@@ -3851,6 +4044,11 @@ static bool extract_contour_user_loc(EntrySet *es, cchar **out_filename, int *ou
   }
 
   return false;
+}
+
+static bool extract_contour_user_loc(EntrySet *es, cchar **out_filename, int *out_line, int *out_col) {
+  Vec<EntrySet *> seen;
+  return extract_contour_user_loc_rec(es, out_filename, out_line, out_col, 0, seen);
 }
 
 // The AVar half of find_violation_user_loc, for a diagnostic that has no
@@ -4439,7 +4637,7 @@ static void collect_var_type_violations() {
           // Sequences only. The frontend also lowers other record accesses
           // (closures, instances) through index_object; those are not user
           // indexing and have their own layout rules.
-          if (cs->sym != sym_tuple && cs->sym != sym_list) continue;
+          if (!is_tuple_instance_cs(cs) && cs->sym != sym_list) continue;
           int i;
           if (get_obj_index(index, &i, cs->vars.n)) continue;
           // Only when the fields' UNION has no representation: a NUMERIC
@@ -5893,7 +6091,7 @@ static ESSplitDecision *decide_entry_set_split(AVar *av, int fsetters, int fmark
       std::map<void *, std::set<int>> arities_by_elem;  // element AType -> arities
       int nhomo = 0, nhet = 0;
       for (CreationSet *c : part->sorted) {
-        if (!c->sym || c->sym != sym_tuple) continue;
+        if (!c->sym || !is_tuple_instance_cs(c)) continue;
         AType *first = nullptr;
         bool homo = true;
         int n = 0;
@@ -5917,7 +6115,7 @@ static ESSplitDecision *decide_entry_set_split(AVar *av, int fsetters, int fmark
       int nlist = 0, ntuple = 0, nhomo = 0, nhet = 0;
       for (CreationSet *c : part->sorted) {
         if (!c->sym) continue;
-        if (c->sym == sym_tuple) {
+        if (is_tuple_instance_cs(c)) {
           ++ntuple;
           AType *first = nullptr;
           bool homo = true;
@@ -6489,6 +6687,8 @@ static void clear_es(EntrySet *es) {
   // full -- so it is cleared in full. Left alone it does not go stale,
   // it ACCUMULATES, because the traversal appends to it.
   es->out_edges.clear();
+  es->walked.clear();
+  es->resume.clear();
   es->backedges.clear();
   es->cs_backedges.clear();
   es->creates.clear();
@@ -9016,7 +9216,7 @@ static int split_owner_of_demanded(CreationSet *I, bool dbg, bool allow_defs1 = 
       for (int mi = 0; mi < es->out_edge_map.n; mi++) {
         PNode *pn = es->out_edge_map.v[mi].key;
         Vec<AEdge *> *edges = es->out_edge_map.v[mi].value;
-        if (!pn || !edges || edges->n < 2 || pn->rvals.n < 2) continue;
+        if (!pn || !edges || edges->n < 2 || pn->rvals.n < 1) continue;
         // Two edges to DIFFERENT contours of ONE function with different
         // return types.
         bool ambiguous = false;
@@ -9029,7 +9229,169 @@ static int split_owner_of_demanded(CreationSet *I, bool dbg, bool allow_defs1 = 
             AType *ta = ra->out ? ra->out->type : nullptr, *tb = rb->out ? rb->out->type : nullptr;
             if (ta && tb && ta != tb && ta->n && tb->n) ambiguous = true;
           }
-        if (!ambiguous) continue;
+        // pyc issues/222: two DIFFERENT functions whose receivers are
+        // untagged CreationSets (`str(self.cmd)` over {list, str}). Codegen
+        // discriminates tagged receivers by class tag and None by a null
+        // test, and takes at most ONE untagged candidate as the final arm
+        // (cg.cc's `directs`); a second, not an interchangeable clone of
+        // the first, is refused. So this is the same demand, over
+        // different syms.
+        Vec<CreationSet *> untagged_amb;
+        // The receivers: rvals[1] for a direct send; for a bound-method
+        // call (`x.m()` is `(x.m)()`, rvals[0] a closure) the closure's
+        // bound value.
+        Vec<AVar *> brecvs;
+        if (pn->rvals.n >= 2) brecvs.add(make_AVar(pn->rvals[1], es));
+        {
+          AVar *callee = make_AVar(pn->rvals[0], es);
+          if (callee->out)
+            for (CreationSet *c : callee->out->sorted)
+              if (c && c->sym == sym_closure)
+                for (AVar *bv : c->vars) if (bv) brecvs.set_add(bv);
+        }
+        Vec<CreationSet *> recv_css;
+        for (AVar *r : brecvs)
+          if (r && r->out)
+            for (CreationSet *c : r->out->sorted) if (c) recv_css.set_add(c);
+        if (!ambiguous) {
+          std::map<CreationSet *, std::set<Fun *>> reaches;
+          if (recv_css.n)
+            for (AEdge *e : *edges) {
+              if (!e || !e->fun || !e->to) continue;
+              Map<MPosition *, AVar *> &args = e->filtered_args.n ? e->filtered_args : e->args;
+              form_MPositionAVar(x, args) {
+                // The receiver only (call position 2: after the selector,
+                // or the bound value after the closure): an untagged
+                // ARGUMENT is not dispatched on.
+                if (!x->key || !x->value || !x->value->out || !x->key->is_positional() || x->key->pos.n != 1 ||
+                    Position2int(x->key->pos[0]) != 2)
+                  continue;
+                for (CreationSet *c : x->value->out->sorted)
+                  if (c && c->sym && c->sym->type_kind != Type_RECORD && c->sym != sym_closure &&
+                      c->sym != sym_nil_type && recv_css.set_in(c))
+                    reaches[c].insert(e->fun);
+              }
+            }
+          if (dbg_ut > 2) {
+            fprintf(stderr, "[untagged-reach] es=%d pn=%d:", es->id, pn->id);
+            for (auto &kv : reaches) {
+              fprintf(stderr, " cs%d(%s,a%d,t%d)->{", kv.first->id, kv.first->sym->name ? kv.first->sym->name : "?", kv.first->static_arity, (int)is_tuple_instance_cs(kv.first));
+              for (Fun *f : kv.second) fprintf(stderr, "%d ", f->sym->id);
+              fprintf(stderr, "}");
+            }
+            fprintf(stderr, "\n");
+            for (AEdge *e : *edges) if (e && e->to) {
+              fprintf(stderr, "    edge fun=%d keys:", e->fun ? e->fun->sym->id : -1);
+              form_MPositionAVar(x, e->args) if (x->key && x->key->is_positional() && x->key->pos.n)
+                fprintf(stderr, " %ld%s", (long)Position2int(x->key->pos[0]), e->to->args.get(x->key) ? "" : "(no formal)");
+              fprintf(stderr, "\n");
+            }
+          }
+          // Two untagged receivers that reach different functions and that
+          // no header test separates. Codegen tests a list or tuple header
+          // (codegen_common.cc's poly_dispatch_layout_plan and the arity
+          // plan): a tuple's fixed arity, a fixed-arity tuple against a
+          // dynamic one (static_arity -1), and a list against a tuple.
+          auto header_separates = [](CreationSet *a, CreationSet *b) {
+            bool ta = is_tuple_instance_cs(a), tb = is_tuple_instance_cs(b);
+            bool la = a->sym == sym_list, lb = b->sym == sym_list;
+            if ((ta && lb) || (la && tb)) return true;
+            return ta && tb && a->static_arity != b->static_arity;
+          };
+          bool differ = false;
+          for (auto &a : reaches)
+            for (auto &b : reaches)
+              if (a.first != b.first && a.second != b.second && !header_separates(a.first, b.first)) differ = true;
+          if (differ)
+            for (auto &kv : reaches) untagged_amb.set_add(kv.first);
+        }
+        if (untagged_amb.n) {
+          auto n_amb = [&](AVar *av) {
+            int k = 0;
+            if (av && av->out)
+              for (CreationSet *c : av->out->sorted) if (c && untagged_amb.set_in(c)) ++k;
+            return k;
+          };
+          // A CreationSet whose content holds two of them is the
+          // confluence, as for the one-sym case below.
+          int named = 0;
+          for (CreationSet *ocs : fa->css) {
+            if (!ocs || !ocs->sym || ocs->sym == sym_closure) continue;
+            bool hit = false;
+            for (AVar *mv : ocs->vars) if (n_amb(mv) >= 2) { hit = true; break; }
+            if (!hit && ocs->added_element_var && ocs->sym->element && ocs->sym->element->var)
+              hit = n_amb(unique_AVar(ocs->sym->element->var, ocs)) >= 2;
+            if (hit && dispatch_named.set_add(ocs)) ++named;
+          }
+          // Otherwise they meet in a function contour, read from the
+          // members of several receiver CreationSets of one class: the
+          // confluence is the formal holding those receivers. Walk the
+          // receiver back to the members that supply it, through calls into
+          // this contour (`repr(self.args)` meets in `repr`, but the
+          // receivers are its caller's `self`), and name the formal of the
+          // NEAREST contour on the walk two or more of whose CreationSets
+          // are those members' contours.
+          Vec<CreationSet *> feeders;
+          Vec<EntrySet *> walked_es, walked_es_set;
+          if (!named) {
+            Vec<AVar *> seen, work;
+            for (AVar *r : brecvs)
+              if (r && seen.set_add(r)) work.add(r);
+            if (walked_es_set.set_add(es)) walked_es.add(es);
+            for (int i = 0; i < work.n && i < 20000; i++) {
+              AVar *a = work.v[i];
+              if (a->contour_is_entry_set && a->contour && a->contour != GLOBAL_CONTOUR &&
+                  walked_es_set.set_add((EntrySet *)a->contour))
+                walked_es.add((EntrySet *)a->contour);
+              Vec<AVar *> preds;
+              for (AVar *b : a->backward) if (b) preds.add(b);
+              if (a->lvalue) preds.add(a->lvalue);
+              for (AVar *b : preds) {
+                if (!n_amb(b)) continue;
+                if (b->contour != GLOBAL_CONTOUR && !b->contour_is_entry_set && b->contour)
+                  feeders.set_add((CreationSet *)b->contour);
+                if (seen.set_add(b)) work.add(b);
+              }
+            }
+          }
+          for (int wi = 0; !named && wi < walked_es.n; wi++) {
+            EntrySet *wes = walked_es.v[wi];
+            if (!wes->fun) continue;
+            for (MPosition *mp : wes->fun->positional_arg_positions) {
+              AVar *fv = wes->args.get(mp);
+              if (!fv || !fv->out || !fv->out->type || fv->out->type->sorted.n < 2) continue;
+              Sym *cls = nullptr;
+              bool one_class = true;
+              int fed = 0;
+              for (CreationSet *c : fv->out->type->sorted) {
+                if (!c || !c->sym || c->sym->type_kind != Type_RECORD) { one_class = false; break; }
+                if (!cls) cls = c->sym;
+                else if (cls != c->sym) { one_class = false; break; }
+                if (feeders.set_in(c)) ++fed;
+              }
+              if (one_class && fed >= 2 && per_cs_formals.set_add(fv)) ++named;
+            }
+          }
+          if (dbg_ut && reported_ut.insert({es->id, pn->id}).second)
+          {
+            fprintf(stderr, "[untagged] %s: %d untagged receiver(s) to different functions -> names %d\n",
+                    (es->fun && es->fun->sym && es->fun->sym->name) ? es->fun->sym->name : "?", untagged_amb.set_count(), named);
+            if (dbg_ut > 1) {
+              fprintf(stderr, "[untagged]   at %s:%d recv:", pn->code ? pn->code->pathname() : "?", pn->code ? pn->code->line() : 0);
+              for (CreationSet *c : untagged_amb) if (c) fprintf(stderr, " cs%d(%s)", c->id, c->sym->name ? c->sym->name : "?");
+              fprintf(stderr, " funs:");
+              for (AEdge *e : *edges) if (e && e->fun) fprintf(stderr, " %s/%d", e->fun->sym->name ? e->fun->sym->name : "?", e->fun->sym->id);
+              fprintf(stderr, "\n");
+            }
+          }
+          if (dbg_ut > 1) {
+            fprintf(stderr, "[untagged]   feeders:");
+            for (CreationSet *c : feeders) if (c) fprintf(stderr, " cs%d(%s)", c->id, c->sym && c->sym->name ? c->sym->name : "?");
+            fprintf(stderr, "\n");
+          }
+          continue;
+        }
+        if (!ambiguous || pn->rvals.n < 2) continue;
         // The receiver: rvals[1] for a direct send; for a bound-method call
         // (`x.m(...)` is lowered as `(x.m)(...)`, rvals[0] a closure) it is
         // the closure's bound value.
@@ -9125,7 +9487,7 @@ static int split_owner_of_demanded(CreationSet *I, bool dbg, bool allow_defs1 = 
       Vec<CreationSet *> elem_css;
       int n_cont = 0;
       for (CreationSet *c : v->out->type->sorted) {
-        if (c && c->sym == sym_tuple && c->static_arity >= 0) {
+        if (c && is_tuple_instance_cs(c) && c->static_arity >= 0) {
           if (arity0 == -2) arity0 = c->static_arity;
           else if (arity0 != c->static_arity) return true;
         }
@@ -9324,6 +9686,63 @@ static int split_owner_of_demanded(CreationSet *I, bool dbg, bool allow_defs1 = 
               fprintf(stderr, "[csdefsplit] p=%d cs=%d sym=%s BACKTRACKED from cs=%d defs=%d\n", analysis_pass,
                       bcs->id, bcs->sym->name ? bcs->sym->name : "?", cs->id, cs_live_defs(bcs));
           }
+    }
+    // ifa/215: a type violation is a demand too, and its own types say
+    // what to look for. `chr(v)` refusing `str` names no CreationSet: the
+    // list that supplies the str is a CreationSet several creation points
+    // share (`bytes([])`'s `[]` and `parts = []` in list.__pyc_tobytes__,
+    // start-merged), and its element, {str}, is representable, so no
+    // other clause makes it a candidate. Walk back from the violating AVar
+    // and nominate the NEAREST CreationSet with two or more live creation
+    // points whose content supplies the offending type (`v->type`, what
+    // the operation refused): the violation decides whether to split, the
+    // walk only which CreationSet. The walk stops at a nominated
+    // CreationSet; one further upstream is the next pass's question.
+    //
+    // Gated on higher_stages_idle, as the violation reach above is: early
+    // passes carry thousands of transient violations.
+    if (higher_stages_idle) {
+      Vec<AVar *> vseen;
+      for (ATypeViolation *v : fa->type_violations) {
+        if (!v || !v->av || !v->type || !v->type->type) continue;
+        if (!vseen.set_add(v->av)) continue;
+        Vec<CreationSet *> want;
+        for (CreationSet *w : v->type->type->sorted)
+          if (w) want.set_add(w);
+        if (!want.n) continue;
+        Vec<AVar *> seen, work;
+        seen.set_add(v->av);
+        work.add(v->av);
+        for (int i = 0; i < work.n && i < 20000; i++) {
+          AVar *y = work.v[i];
+          if (!y->contour_is_entry_set && y->contour != GLOBAL_CONTOUR) {
+            CreationSet *bcs = (CreationSet *)y->contour;
+            if (bcs && bcs->sym && fa->css_set.set_in(bcs) && cs_live_defs(bcs) >= 2) {
+              Vec<AVar *> bcontent;
+              cs_content_avars_both(bcs, bcontent);
+              bool supplies = false;
+              for (AVar *bc : bcontent)
+                if (bc && bc->out && bc->out->type) {
+                  for (CreationSet *w : bc->out->type->sorted)
+                    if (w && want.set_in(w)) { supplies = true; break; }
+                  if (supplies) break;
+                }
+              if (supplies) {
+                bool fresh = !demanded.set_in(bcs);
+                css.set_add(bcs);
+                demanded.set_add(bcs);
+                if (fresh) ++bt_noms_this_pass;
+                if (dbg)
+                  fprintf(stderr, "[csdefsplit] p=%d cs=%d sym=%s VIOLATION-BACKTRACKED from av=%d defs=%d\n",
+                          analysis_pass, bcs->id, bcs->sym->name ? bcs->sym->name : "?", v->av->id, cs_live_defs(bcs));
+                continue;  // nearest: do not walk past it
+              }
+            }
+          }
+          for (AVar *b : y->backward)
+            if (b && seen.set_add(b)) work.add(b);
+        }
+      }
     }
   }
   if (dbg)
@@ -10238,6 +10657,25 @@ static void classify_rval_confluence(AVar *av) {
 
 
 
+// issues/179: the formal `av` is an SSU rename of, if it is one. SSU renames
+// a variable at a branch it is live across (a phy or phi), and the new Var
+// keeps the variable's Sym: it is the same program variable, under a new
+// name. A demand on the rename is a demand on the formal. `list.__getitem__`
+// is the case: its bounds check is an `if`, `self` is read after it, and
+// stage 5's imprecision landed on the renamed `self`, which split_ess_for_type
+// skipped as a non-formal rvalue, so nothing split. This is identity, not
+// the writer walk below (ifa/157 measured that one dead).
+static AVar *ssu_rename_of_formal(AVar *av) {
+  if (!av || !av->contour_is_entry_set || !av->var || av->var->is_formal || !av->var->sym) return nullptr;
+  EntrySet *es = (EntrySet *)av->contour;
+  if (!es || !es->fun) return nullptr;
+  for (MPosition *pp : es->fun->positional_arg_positions) {
+    AVar *f = es->args.get(pp);
+    if (f && f->var && f->var->is_formal && f->var->sym == av->var->sym && !f->is_lvalue) return f;
+  }
+  return nullptr;
+}
+
 static AVar *backtrack_to_own_formal(AVar *av) {
   EntrySet *es = av->contour_is_entry_set ? (EntrySet *)av->contour : nullptr;
   Vec<AVar *> seen, work, viacs;
@@ -10312,6 +10750,8 @@ static AVar *backtrack_to_own_formal(AVar *av) {
       if (!av->is_lvalue) {
         if (av->var->is_formal)
           target = av;
+        else if (AVar *f = ssu_rename_of_formal(av))
+          target = f;
         else {
           ++census.tc_skip_rval, log(LOG_SPLITTING, "[stage1] av %d ES/non-formal-rval skipped\n", av->id);
           if (getenv("IFA_DBG_RETCONF")) classify_rval_confluence(av);  // ifa/157
@@ -10572,6 +11012,61 @@ static void collect_violation_imprecisions(Vec<ATypeViolation *> &violations, Ve
     // no program and broke fysphun (sweeps
     // check__PYC_ESRECV_{1,2}__e254f017+dcb2b1b0); deleted.
 
+    // issues/219: A DEMAND FOR A CONSTANT NAME. `getattr(o, name)` needs
+    // `name` to be one string in each contour (to_symbol). It is a str the
+    // analysis does not know when it is derived from a value that is a
+    // union in this contour -- shedskin's visitor builds it from
+    // `node.__class__.__name__`, with `node` any AST class. The derivation
+    // (class_name, strcat, typeof) connects each operand to its result
+    // through a temporary that carries no values, so walk back along every
+    // flow in the contour and hand each FORMAL that holds a union to the
+    // type splitter: splitting by it makes every derivation one constant.
+    // The demand alone decides whether to split; the walk only names which
+    // formals.
+    if (v->send && v->send->var && v->send->var->def && v->send->var->def->prim &&
+        v->send->var->def->prim->index == P_prim_to_symbol && v->av->contour_is_entry_set) {
+      // The walk follows the derivation into a callee (`"visit_" + n` is
+      // computed in str.__add__'s contour) and back out only to the call
+      // site it came from: from a formal it steps only into contours already
+      // on its path, never to the callee's other callers. A formal holding a
+      // union is a confluence: collected, and not walked past.
+      const bool dbg = getenv("IFA_DBG_NAMEBT") != nullptr;
+      Vec<void *> path;
+      Vec<AVar *> seen, work;
+      path.set_add(v->av->contour);
+      seen.set_add(v->av);
+      work.add(v->av);
+      for (int i = 0; i < work.n && i < 4000; i++) {
+        AVar *a = work.v[i];
+        bool formal = a->var && a->var->is_formal;
+        if (formal && a->out && a->out->n > 1) {
+          imprecisions.set_add(a);
+          if (dbg)
+            fprintf(stderr, "[namebt] av=%d -> formal av=%d %s (%d types) in es=%d\n", v->av->id, a->id,
+                    a->var->sym->name ? a->var->sym->name : "?", a->out->n, ((EntrySet *)a->contour)->id);
+          continue;
+        }
+        if (dbg && getenv("IFA_DBG_NAMEBT")[0] == '2') {
+          fprintf(stderr, "   walk %d av=%d var=%s formal=%d n=%d es=%d fun=%s back:", v->av->id, a->id,
+                  a->var && a->var->sym && a->var->sym->name ? a->var->sym->name : "-", formal, a->out ? a->out->n : -1,
+                  a->contour_is_entry_set ? ((EntrySet *)a->contour)->id : -1,
+                  a->contour_is_entry_set && ((EntrySet *)a->contour)->fun ? ((EntrySet *)a->contour)->fun->sym->name : "-");
+          for (AVar *b : a->backward) if (b) fprintf(stderr, " %d%s", b->id, path.set_in(b->contour) ? "" : "x");
+          fprintf(stderr, "\n");
+        }
+        for (AVar *b : a->backward) {
+          if (!b || seen.set_in(b)) continue;
+          if (!path.set_in(b->contour)) {
+            // Only a CALL RESULT leads into a new contour (the callee's); any
+            // other flow out of the path is to another caller.
+            if (formal || !is_call_result(a) || !b->contour_is_entry_set || b->contour == GLOBAL_CONTOUR) continue;
+            path.set_add(b->contour);
+          }
+          seen.set_add(b);
+          work.add(b);
+        }
+      }
+    }
     if (is_call_result(v->av)) {
       Vec<AVar *> dispatched;
       PNode *p = v->av->var->def;
@@ -12601,6 +13096,18 @@ static void unwidened_kinds(AVar *x, Vec<cchar *> &kinds) {
   }
 }
 
+// Is `v` defined by an SSU merge -- a phi or phy at a join -- rather than by
+// an operation? ssu.cc points such a Var's def at the join's PNode.
+static bool ssu_merge_var(Var *v) {
+  PNode *d = v ? v->def : nullptr;
+  if (!d) return false;
+  for (Vec<PNode *> *ps : {&d->phi, &d->phy})
+    for (PNode *p : *ps)
+      for (Var *lv : p->lvals)
+        if (lv == v) return true;
+  return false;
+}
+
 void show_numeric_coercions(FA *fa, FILE *fp) {
   coerced_avars.clear();
   foreach_var(collect_coerced);
@@ -12726,10 +13233,40 @@ void show_numeric_coercions(FA *fa, FILE *fp) {
         }
     return find_avar_user_loc(x, f, ln, &col) && *f && *ln > 0;
   };
+  // A variable SSU does not rename (a module global) has one Var for every
+  // write, and Var::def names whichever write SSU visited last, so it moves
+  // whenever the control flow does (issues/175's operator checks moved
+  // `x = True; if c > 5: x = 7` from line 9 to 11). Report its first write.
+  Map<Var *, Vec<PNode *> *> writes;
+  bool writes_built = false;
+  auto first_write = [&](Var *v, cchar **f, int *ln) -> bool {
+    if (!writes_built) {
+      writes_built = true;
+      for (EntrySet *es : fa->ess)
+        if (es && es->fun)
+          for (PNode *pn : es->fun->fa_all_PNodes)
+            for (Var *lv : pn->lvals) {
+              if (!lv) continue;
+              auto *w = writes.get(lv);
+              if (!w) writes.put(lv, (w = new Vec<PNode *>));
+              w->set_add(pn);
+            }
+    }
+    auto *w = writes.get(v);
+    if (!w || w->set_count() < 2) return false;
+    bool found = false;
+    for (PNode *pn : *w) {
+      cchar *pf = nullptr;
+      int pl = 0, pc = 0;
+      if (!pn || !extract_pnode_loc(pn, &pf, &pl, &pc) || !pf || pl <= 0) continue;
+      if (!found || (!strcmp(pf, *f) && pl < *ln)) *f = pf, *ln = pl, found = true;
+    }
+    return found;
+  };
   auto entry_for = [&](AVar *av) -> Entry * {
     cchar *filename = nullptr;
     int line = 0, col = 0;
-    bool found = find_avar_user_loc(av, &filename, &line, &col);
+    bool found = (av->var && first_write(av->var, &filename, &line)) || find_avar_user_loc(av, &filename, &line, &col);
     // A field or element has no line of its own (find_avar_user_loc gives its
     // class's): report it at its first write.
     if (!av->contour_is_entry_set && av->contour != GLOBAL_CONTOUR) found = false, filename = nullptr, line = 0;
@@ -12880,7 +13417,13 @@ void show_numeric_coercions(FA *fa, FILE *fp) {
     // The expressions this origin widens, as they would have been reported.
     Vec<Entry *> rs, rshown;
     for (AVar *y : reach)
-      if (Entry *x = y ? entry_for(y) : nullptr)
+      // A value an SSU merge defines (a phi or phy at a join) is a variable
+      // carried across control flow, not another expression the origin
+      // widens; it counted once per join, so issues/175's operator checks,
+      // which add joins, changed the count.
+      if (y && y->var && ssu_merge_var(y->var))
+        continue;
+      else if (Entry *x = y ? entry_for(y) : nullptr)
         if (strcmp(x->loc, e->loc)) rs.add(x);
     qsort(rs.v, rs.n, sizeof(rs[0]), by_loc);
     kept(rs, rshown);
@@ -12941,7 +13484,11 @@ static void remove_unused_closures(Var *v) {
       for (CreationSet *cs : av->out->sorted) if (cs->sym == sym_closure && !cs->closure_used) {
         Vec<CreationSet *> css;
         for (CreationSet *cs : av->out->sorted) {
-          if (cs->sym == sym_closure && !cs->closure_used) continue;
+          if (cs->sym == sym_closure && !cs->closure_used) {
+            if (!av->unused_closures) av->unused_closures = new Vec<CreationSet *>;
+            av->unused_closures->add(cs);  // `sorted`: one each, in order
+            continue;
+          }
           css.add(cs);
         }
         av->out = make_AType(css);
@@ -13473,13 +14020,33 @@ static bool compute_es_can_raise() {
   bool any = false;
   for (EntrySet *es : fa->ess) {
     if (es->can_raise) continue;
-    if (es->fun && es->fun->sym && es->fun->sym->direct_raise) es->can_raise = 1, any = true;
+    // issues/175: seeded from what THIS contour's walk reached -- its
+    // exceptional exit (`raises`, ifa/049) -- not from the Sym's `raise`
+    // statements. int.__floordiv__ raises ZeroDivisionError on a zero
+    // divisor; seeded from the Sym, `x // 2` counted as raising, and so did
+    // every contour above it. A raise caught in its own function never
+    // reaches the exit and is not counted either. A generator or coroutine
+    // body does not leave by that exit -- its raise ends the body and
+    // surfaces at the resume (resumes_generator below) -- so it is seeded
+    // from its `raise` statements, as before.
+    Sym *fs = es->fun ? es->fun->sym : nullptr;
+    if (es->raises || (fs && (fs->is_generator || fs->is_async) && fs->direct_raise)) es->can_raise = 1, any = true;
   }
   bool changed = true;
   while (changed) {
     changed = false;
+    // issues/175: a generator body's exception leaves through whatever
+    // resumes it (IFACallbacks::resumes_generator), which has no edge to it.
+    bool gen_raises = false;
+    for (EntrySet *es : fa->ess)
+      if (es->can_raise && es->fun && es->fun->sym && es->fun->sym->is_generator) gen_raises = true;
     for (EntrySet *es : fa->ess) {
       if (es->can_raise) continue;
+      if (gen_raises && es->fun && if1->callback && if1->callback->resumes_generator(es->fun)) {
+        es->can_raise = 1;
+        changed = any = true;
+        continue;
+      }
       for (AEdge *e : es->out_edges) {
         if (e && e->to && e->to->can_raise) {
           es->can_raise = 1;
@@ -13683,6 +14250,7 @@ static void analyze_to_convergence() {
   bool first_pass = true;
   bool loop_again = false;  // ifa/issues/055
   bool arity_flipped = false;  // ifa/197
+  bool raise_flipped = false;  // issues/175
   do {
     // ifa/issues/111 M3: clear only the closure the last pass
     // invalidated, when that is armed and enabled. Falls back to the
@@ -13708,6 +14276,11 @@ static void analyze_to_convergence() {
     // so every send dispatches with the flag already set (the match cache
     // keys on the epoch, pattern.cc).
     if (arity_flipped) fa_selective_armed = false;
+    // issues/175: an EntrySet gained can_raise. An exception check after a
+    // call into it was folded to "no exception" in the contours a selective
+    // reset would keep; those values are only ever widened, never re-asked,
+    // so the pass after the bit grows starts from bottom everywhere.
+    if (raise_flipped) fa_selective_armed = false;
     if ((!first_pass || analysis_pass > 0) && !clear_results_selective()) clear_results();
     first_pass = false;
     int arity_epoch_at_start = dispatch_arity_epoch;
@@ -13764,6 +14337,7 @@ static void analyze_to_convergence() {
     complete_pass();
     arity_flipped = dispatch_arity_epoch != arity_epoch_at_start;
     bool raise_grew = compute_es_can_raise();  // on the converged graph; see its comment
+    raise_flipped = raise_grew;
     dbg_dump_contours(analysis_pass);  // ifa/issues/055
     // The pass cap bounds the WHOLE loop, including passes kept
     // alive only by reanalyze() (issue 033): with the splitter
