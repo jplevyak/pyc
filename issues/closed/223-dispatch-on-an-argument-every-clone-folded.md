@@ -58,4 +58,4 @@ backends. `make test` green.
 
 A related refusal is separate: `isinstance(n.value, str)` on its own, with
 no call that forces `f` to split, is refused at compile time
-([224](../224-an-undecidable-isinstance-is-not-a-demand.md)).
+([224](224-an-undecidable-isinstance-is-not-a-demand.md), closed the same day).

@@ -1321,7 +1321,42 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
     PycSymbol *isinstance_sym = make_PycSymbol(ctx, "isinstance", PYC_USE);
     if (isinstance_sym && f == isinstance_sym->sym) {
       PycAST *obj_ast = getAST(pos_args[0], ctx);
-      PycAST *cls_ast = getAST(pos_args[1], ctx);
+      // issues/224: `isinstance(x, (A, B))` is "x is an A or a B" (CPython
+      // flattens nested tuples too). With a literal tuple each class gets its
+      // own send, so each folds per contour like the one-class form. The
+      // primitive, given the tuple itself, tested the tuple's sym as a class
+      // and answered False for every x.
+      Vec<PyDAST *> classes;
+      auto flatten = [&](auto &self, PyDAST *c) -> void {
+        if (c && c->kind == PY_tuple)
+          for (PyDAST *e : c->children.values()) self(self, e);
+        else
+          classes.add(c);
+      };
+      flatten(flatten, pos_args[1]);
+      if (pos_args[1]->kind == PY_tuple && classes.n != 1) {
+        Vec<Sym *> tests;
+        for (PyDAST *c : classes) {
+          Sym *b = new_sym(ast);
+          if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("isinstance"), obj_ast->rval,
+                   getAST(c, ctx)->rval, b)->ast = ast;
+          tests.add(b);
+        }
+        if (!tests.n) {  // isinstance(x, ()) is False
+          ast->rval = new_sym(ast);
+          if1_move(if1, &ast->code, sym_false, ast->rval, ast);
+          return 1;
+        }
+        Sym *acc = tests.last();
+        for (int i = tests.n - 2; i >= 0; i--) {
+          Sym *r = new_sym(ast);
+          if1_if(if1, &ast->code, nullptr, tests[i], nullptr, tests[i], nullptr, acc, r, ast);
+          acc = r;
+        }
+        ast->rval = acc;
+        return 1;
+      }
+      PycAST *cls_ast = getAST(classes.n == 1 ? classes[0] : pos_args[1], ctx);
       ast->rval = new_sym(ast);
       if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("isinstance"), obj_ast->rval, cls_ast->rval,
                 ast->rval)->ast = ast;

@@ -147,11 +147,12 @@ Scope: `shedskin translate` only. Done means a pyc-built shedskin writes
 byte-identical `.cpp`/`.hpp` to CPython-run shedskin for all 77
 `shedskin_examples` programs.
 
-**Step 0: the silent failure in the `Constant.value` shape.** Done:
+**Step 0: the `Constant.value` shape.** Done:
 [closed/223](closed/223-dispatch-on-an-argument-every-clone-folded.md), a
-dispatch on an argument every clone had folded, aborting at run time. Its
-sibling, an `isinstance` on such a field that raises no demand and is
-refused, is [224](224-an-undecidable-isinstance-is-not-a-demand.md).
+dispatch on an argument every clone had folded, aborting at run time, and
+[closed/224](closed/224-an-undecidable-isinstance-is-not-a-demand.md), an
+`isinstance` or field read on such a field refused instead of demanding a
+split.
 
 **Step 1: a port tree, checked with CPython first.** `shedskin_port/` copies
 `../shedskin` at the pinned commit and applies `pyc_port.patch`, each edit
@@ -193,9 +194,12 @@ pyc-built binary swapped in.
   through `subprocess.check_output` (pyc's has no `input=`). It must run
   at run time: `parse_module` finds modules lazily, including shedskin's
   own `lib/*.py`, and `graph.py:2538` parses code it builds.
-- `Constant.value` compiles as written if 224 lands. Otherwise the sub-out
-  is typed accessors in `ast_utils` (`.value` under CPython, a tag and a
-  typed field under pyc) at about ten reads.
+- `Constant.value` compiles as written: closed/224 (2026-12-08) made an
+  undecidable `isinstance` and an irrepresentable field read demands, and
+  fixed `isinstance` against a tuple of classes (`is_num`'s
+  `(int, float)`) and against a possibly-None operand.
+  `tests/constant_value_isinstance.py` is `ast_utils`' `is_str`/`is_num`/
+  `is_none` over mixed nodes. No accessor sub-out is needed.
 - Test, independent of shedskin: a pyc-built program parses every corpus
   file and every `lib/*.py` through the bridge and prints `ast.dump`,
   diffed against CPython. It exercises ~100 node classes under one
