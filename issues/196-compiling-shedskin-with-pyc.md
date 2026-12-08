@@ -1,6 +1,6 @@
 # 196 — compiling shedskin with pyc
 
-**Status:** open, tracking. Filed 2026-11-19. This lists what stands between
+**Status:** open, tracking. Filed 2026-11-19; plan and measured frontier added 2026-12-08 (below, "Plan"). This lists what stands between
 pyc and compiling shedskin's own compiler source
 (`../shedskin/shedskin`, 7aef6e02, about 16.7k lines in its top-level
 modules and `state/`), measured with a driver that calls
@@ -129,10 +129,99 @@ classes share the `ast.AST` base, so a field holding many node kinds is
 polymorphism under one user-visible base (hoisted, not split), not a union
 pyc must refuse. Nothing can be measured here until items 1 to 3 are done.
 
-## Order
+## Where it stops (measured 2026-12-08)
 
-Items 1 and 2 decide whether this is worth doing. The cheap parts of 3
-(`logging`, `pathlib`, `argparse`, `textwrap`) are done. The order from
-here, merged with 217's, is the "Next steps" table in
-[the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict):
-2, then 4, then the rest of 3, then 1.
+`pyc drv.py`, with `drv.py` doing `from shedskin import infer, cpp, graph,
+config` against a copy of 7aef6e02, stops on imports only: `ast` (11
+modules), `argparse` (`__init__.py:10`, `config.py:8`, and a function-local
+`import argparse as ap` at `cmake.py:60`), `collections.abc`, and `glob`,
+`shutil`, `zipfile` (`cmake.py`). The package `__init__.py` imports
+`cmake`, `makefile` and `stats`. The modules that translate `.py` to `.cpp`
+do not (`ast_utils`, `config`, `state/*`, `error`, `extmod`, `graph`,
+`infer`, `python`, `typestr`, `virtual`, `utils`, `log`, `cpp`: about 12k
+lines).
+
+## Plan (2026-12-08)
+
+Scope: `shedskin translate` only. Done means a pyc-built shedskin writes
+byte-identical `.cpp`/`.hpp` to CPython-run shedskin for all 77
+`shedskin_examples` programs.
+
+**Step 0: the silent failure in the `Constant.value` shape.** Done:
+[closed/223](closed/223-dispatch-on-an-argument-every-clone-folded.md), a
+dispatch on an argument every clone had folded, aborting at run time. Its
+sibling, an `isinstance` on such a field that raises no demand and is
+refused, is [224](224-an-undecidable-isinstance-is-not-a-demand.md).
+
+**Step 1: a port tree, checked with CPython first.** `shedskin_port/` copies
+`../shedskin` at the pinned commit and applies `pyc_port.patch`, each edit
+tabled under the same policy as `shedskin_examples/PYC_CHANGES.md` (a
+verified CPython no-op, its reason in a comment):
+
+- `__init__.py` is replaced by `driver.py`: `getopt` over the `translate`
+  flags into a plain `Options` class with one typed field per `options.X`
+  read (about 35) and argparse's defaults, plus `__contains__` for
+  `"name" in options`. `cmake`, `makefile` and `stats` drop out, with
+  `glob`, `shutil`, `zipfile`, `sysconfig`, `sqlite3` and `tokenize`.
+  This is option 3 of [206](206-argparse.md) done by hand.
+- `config.py:8`'s `import argparse` (an annotation only) moves under
+  `TYPE_CHECKING`, which pyc already elides.
+- `ast_utils.generic_visit`: `iter_fields` plus an `isinstance` filter
+  becomes `iter_child_nodes`, the same for this caller. `iter_fields`
+  yields values of mixed types.
+- `infer.py:1965`'s `ast.unparse` inside `logger.debug`, evaluated
+  eagerly, is guarded with `isEnabledFor`.
+
+The oracle is the patched tree run under CPython on the corpus, diffed
+against upstream shedskin's output. Every later step reuses it with the
+pyc-built binary swapped in.
+
+**Step 2: the `ast` bridge.** Item 1 is solved by letting CPython parse:
+
+- `ast_dump.py` (run by CPython) writes `ast.parse(file)` in prefix order,
+  one node per line: class name, positions, then fields in `_fields`
+  order. Scalars are tagged (`i f s b c N T F E`), lists carry a count,
+  strings are escaped, and the header carries the Python version.
+- `gen_ast_module.py` (run once by CPython) introspects the running `ast`
+  module and generates `pyc_lib/ast.py`: the classes with their real bases
+  and `_fields`, the deprecated `Index`/`ExtSlice`/`Param` as never-built
+  classes, the reader (one branch per class), `dump`, and
+  `iter_child_nodes`, `walk`, `get_docstring` and `NodeVisitor` adapted
+  from `Lib/ast.py`. Reader and classes come from one source, and the
+  reader refuses another Python version's dump.
+- `ast.parse(src)` writes a temp file and runs `python3 -I ast_dump.py`
+  through `subprocess.check_output` (pyc's has no `input=`). It must run
+  at run time: `parse_module` finds modules lazily, including shedskin's
+  own `lib/*.py`, and `graph.py:2538` parses code it builds.
+- `Constant.value` compiles as written if 224 lands. Otherwise the sub-out
+  is typed accessors in `ast_utils` (`.value` under CPython, a tag and a
+  typed field under pyc) at about ten reads.
+- Test, independent of shedskin: a pyc-built program parses every corpus
+  file and every `lib/*.py` through the bridge and prints `ast.dump`,
+  diffed against CPython. It exercises ~100 node classes under one
+  `ast.AST` base.
+
+**Step 3: small pyc fixes.** `collections.abc`: done 2026-12-08.
+`pyc_lib/collections` is a package, and `abc` binds the ABC names as
+annotation placeholders, as `typing` does (shedskin uses only `Iterable`
+and `Iterator`, only in annotations; `tests/collections_abc_annotations.py`).
+`isinstance` against one is not supported. The `if TYPE_CHECKING:` elision
+this step first listed already exists (`python_ifa_dataclass.cc`,
+`lower_typing`).
+
+**Step 4: compile the translator in phases, each against the oracle.**
+(1) `graph.parse_module` only, printing per-module counts of functions,
+classes and variables; (2) plus `infer.analyze`, printing every
+variable's type set sorted; (3) plus `cpp.generate_code`, the full diff.
+Risk: compile time (othello3, far smaller, takes about 170 s). Measure
+`PYC_DBG_PHASES=1` at (1) first. **Stop condition:** if FA on (1) alone
+exceeds about 30 minutes or memory, analysis scale is the next issue, ahead
+of features.
+
+**Step 5 (optional): no CPython at run time.** pyc's own parser
+(`python.g`) emits the same serialization behind a primitive; the reader is
+unchanged.
+
+The "Next steps" table in
+[the issue index](README.md#next-steps-compiling-shedskin-and-the-library-set-under---strict)
+row 5 is this plan.
