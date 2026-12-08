@@ -98,8 +98,36 @@ static std::set<std::pair<CreationSet *, EntrySet *>> esblock_futile;
 // Reset all module-level analysis state. Called by ifa_reset() so test
 // runners can use a fresh IF1 without stale ATypes, worklists, or IDs
 // from a prior run leaking in.
+// Store-separation demand, named by a front end (ifa.h). See
+// split_css_by_stores.
+static Vec<Sym *> store_demanded_syms;
+void ifa_demand_store_separation(Sym *s) {
+  if (s) store_demanded_syms.set_add(s);
+}
+
+// Root-separation demand, named by a front end (ifa.h): objects of a
+// type that two named roots (a language's tasks) can reach must not share a
+// CreationSet. See split_css_by_roots.
+static Vec<Sym *> root_demanded_syms, demand_roots;
+void ifa_demand_root_separation(Sym *type, Sym *root) {
+  if (type) root_demanded_syms.set_add(type);
+  if (root) demand_roots.set_add(root);
+}
+
+// Site-separation demand, named by a front end (ifa.h): each creation point
+// (allocation site) of a demanded type has a CreationSet of its own. See
+// split_css_by_sites.
+static Vec<Sym *> site_demanded_syms;
+void ifa_demand_site_separation(Sym *type) {
+  if (type) site_demanded_syms.set_add(type);
+}
+
 void fa_reset() {
   analysis_pass = 0;
+  site_demanded_syms.clear();
+  store_demanded_syms.clear();
+  root_demanded_syms.clear();
+  demand_roots.clear();
   esblock_product.clear();
   esblock_futile.clear();
   settle_pass_pending = false;
@@ -5819,6 +5847,13 @@ static int csjoinsplit_enabled() {
   if (e < 0) { cchar *v = getenv("PYC_CSJOINSPLIT"); e = v ? atoi(v) : 1; }
   return e;
 }
+// A violation's backward reach as a JOINSPLIT demand (ifa/176's rule, for
+// constant-split contours: langwb's Calc units). PYC_JOINVIOL=0 turns it off.
+static int joinviol_enabled() {
+  static int e = -1;
+  if (e < 0) { cchar *v = getenv("PYC_JOINVIOL"); e = v ? atoi(v) : 1; }
+  return e;
+}
 static int recgate_enabled() {
   static int e = -1;
   if (e < 0) { cchar *v = getenv("PYC_RECGATE"); e = v ? atoi(v) : 1; }
@@ -9084,6 +9119,248 @@ static int split_owner_of_demanded(CreationSet *I, bool dbg, bool allow_defs1 = 
   return 0;
 }
 
+// A front end may demand that the objects of a type written after their
+// construction be kept apart from those that are not
+// (ifa_demand_store_separation), so a language can let the unwritten ones be
+// shared. A demand, not structure: nothing splits unless a front end named
+// the type and the program writes some of its objects and not others.
+//
+// For each CreationSet of a demanded sym with two or more creation points,
+// walk `backward` from the object of every store into it (a setter whose
+// object is not a fresh `new`, which is how a constructor fills its
+// fields): the creation points the walk reaches may be written; the others
+// move to one new CreationSet. The walk is call-context matched, so a
+// helper that passes both kinds through keeps them apart.
+static const int kStoreWalkStates = 200000;
+[[nodiscard]] static int split_css_by_stores() {
+  if (!store_demanded_syms.n) return 0;
+  const bool dbg = getenv("IFA_DBG_STORESPLIT") != nullptr;
+  auto fresh = [](Var *v) { return v && v->def && v->def->prim && v->def->prim->index == P_prim_new; };
+  // The object operands of the stores, by the CreationSets they may hold.
+  Map<CreationSet *, Vec<AVar *> *> stores;
+  for (EntrySet *es : fa->ess) {
+    if (!es || !es->fun) continue;
+    for (PNode *pn : es->fun->fa_all_PNodes) {
+      if (!pn || !pn->prim || pn->rvals.n < 2) continue;
+      if (pn->prim->index != P_prim_setter && pn->prim->index != P_prim_set_index_object) continue;
+      if (fresh(pn->rvals[1])) continue;
+      AVar *obj = make_AVar(pn->rvals[1], es);
+      if (!obj || !obj->out) continue;
+      for (CreationSet *c : obj->out->sorted) {
+        if (!c || !c->sym || !store_demanded_syms.set_in(c->sym)) continue;
+        Vec<AVar *> *v = stores.get(c);
+        if (!v) stores.put(c, (v = new Vec<AVar *>));
+        v->set_add(obj);
+      }
+    }
+  }
+  int acted = 0;
+  for (CreationSet *cs : fa->css) {
+    if (!cs || !cs->sym || !store_demanded_syms.set_in(cs->sym)) continue;
+    Vec<AVar *> *objs = stores.get(cs);
+    if (!objs) continue;  // nothing writes it: no demand
+    Vec<AVar *> defs;
+    for (AVar *d : cs->defs) if (d) defs.add(d);
+    if (defs.n < 2) continue;
+    // Call-context matched (callctx_step, as route 4's walk): a walk that
+    // entered a helper through one call's result leaves it only through
+    // that call, so a helper both kinds pass through doesn't merge them.
+    // Past the bound every creation point counts as written.
+    std::set<std::pair<AVar *, CallCtx *>> seen;
+    std::vector<std::pair<AVar *, CallCtx *>> work;
+    for (AVar *o : *objs)
+      if (o && seen.insert({o, nullptr}).second) work.push_back({o, nullptr});
+    bool overflow = false;
+    Vec<AVar *> reached;
+    for (size_t h = 0; h < work.size(); h++) {
+      if (work.size() > (size_t)kStoreWalkStates) { overflow = true; break; }
+      AVar *y = work[h].first;
+      CallCtx *c = work[h].second;
+      reached.set_add(y);
+      for (AVar *x : y->backward) {
+        if (!x) continue;
+        bool ok;
+        CallCtx *nc = callctx_step(y, x, c, ok, kCallMatchNumeric);
+        if (ok && seen.insert({x, nc}).second) work.push_back({x, nc});
+      }
+    }
+    Vec<AVar *> unwritten;
+    if (!overflow)
+      for (AVar *d : defs) if (!reached.set_in(d)) unwritten.add(d);
+    if (dbg)
+      fprintf(stderr, "[storesplit] p=%d cs=%d sym=%s defs=%d stores=%d walked=%zu%s unwritten=%d\n", analysis_pass,
+              cs->id, cs->sym->name ? cs->sym->name : "?", defs.n, objs->set_count(), work.size(),
+              overflow ? " (bound)" : "", unwritten.n);
+    if (!unwritten.n || unwritten.n == defs.n) continue;
+    CreationSet *ncs = new CreationSet(cs);
+    ncs->split = cs;
+    for (AVar *d : unwritten) d->cs_map->put(cs->sym, ncs);
+    Vec<AVar *> keep;
+    cs->defs.set_difference(unwritten, keep);
+    cs->defs.move(keep);
+    if (dbg)
+      fprintf(stderr, "[storesplit] p=%d cs=%d sym=%s -> cs=%d takes %d unwritten creation point(s)\n", analysis_pass,
+              cs->id, cs->sym->name ? cs->sym->name : "?", ncs->id, unwritten.n);
+    acted = 1;
+  }
+  return acted;
+}
+
+// A front end may demand that the objects of a type made at different
+// creation points (Vars: allocation sites) be kept apart
+// (ifa_demand_site_separation), when a language names an object by where it
+// is made (langwb Own's cells: "the cell made at 22:14"). A CreationSet of a
+// demanded sym whose creation points are at two or more sites splits into
+// one per site; contours of one site stay together.
+[[nodiscard]] static int split_css_by_sites() {
+  if (!site_demanded_syms.n) return 0;
+  int acted = 0;
+  for (CreationSet *cs : fa->css) {
+    if (!cs || !cs->sym || !site_demanded_syms.set_in(cs->sym)) continue;
+    Vec<Var *> sites;
+    for (AVar *d : cs->defs) if (d && d->var) sites.set_add(d->var);
+    sites.set_to_vec();
+    if (sites.n < 2) continue;
+    qsort_by_id(sites);
+    for (int i = 1; i < sites.n; i++) {
+      Vec<AVar *> moved;
+      for (AVar *d : cs->defs) if (d && d->var == sites.v[i]) moved.add(d);
+      if (!moved.n) continue;
+      CreationSet *ncs = new CreationSet(cs);
+      ncs->split = cs;
+      for (AVar *d : moved) d->cs_map->put(cs->sym, ncs);
+      Vec<AVar *> keep;
+      cs->defs.set_difference(moved, keep);
+      cs->defs.move(keep);
+      acted = 1;
+    }
+  }
+  return acted;
+}
+
+// The objects of a root-demanded type that
+// different roots (a language's tasks, named by their functions) reach must
+// be in different CreationSets, so a race check can tell one task's object
+// from another's. The key is the set of roots a contour is reached from (a
+// bitmask over demand_roots, through incoming call edges): callers with the
+// same roots stay together. Two actuators, as route 4 has:
+//  - creation points in contours with different root sets get a
+//    CreationSet per root set (like JOINSPLIT);
+//  - a creation point in a contour reached from two or more roots: climb
+//    to the nearest contour whose callers differ in roots, and split it by
+//    them (an ES split keyed by roots, not types).
+[[nodiscard]] static int split_css_by_roots() {
+  if (!root_demanded_syms.n || demand_roots.n < 2) return 0;
+  const bool dbg = getenv("IFA_DBG_ROOTSPLIT") != nullptr;
+  // An incoming edge is live when its caller still lists it (an ES's
+  // `edges` can keep edges from before a split of the caller).
+  auto live = [](AEdge *e) {
+    if (!e || !e->from || !e->pnode) return false;
+    for (int i = 0; i < e->from->out_edge_map.n; i++) {
+      Vec<AEdge *> *v = e->from->out_edge_map.v[i].value;
+      if (e->from->out_edge_map.v[i].key && v && v->in(e)) return true;
+    }
+    return false;
+  };
+  // Root masks, to a fixed point over live incoming edges.
+  Map<EntrySet *, uint64_t> mask;
+  auto m_of = [&](EntrySet *es) -> uint64_t { return es ? mask.get(es) : 0; };
+  for (EntrySet *es : fa->ess) {
+    if (!es || !es->fun || !es->fun->sym) continue;
+    for (int i = 0; i < demand_roots.n && i < 64; i++)
+      if (demand_roots.v[i] == es->fun->sym) mask.put(es, uint64_t{1} << i);
+  }
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (EntrySet *es : fa->ess) {
+      if (!es) continue;
+      uint64_t m = m_of(es);
+      for (AEdge *e : es->edges) if (live(e)) m |= m_of(e->from);
+      if (m != m_of(es)) { mask.put(es, m); grew = true; }
+    }
+  }
+  auto bits = [](uint64_t m) { return __builtin_popcountll(m); };
+  int acted = 0;
+  for (CreationSet *cs : fa->css) {
+    if (!cs || !cs->sym || !root_demanded_syms.set_in(cs->sym)) continue;
+    Vec<AVar *> defs;
+    for (AVar *d : cs->defs) if (d && d->contour_is_entry_set) defs.add(d);
+    if (!defs.n) continue;
+    uint64_t all = 0;
+    for (AVar *d : defs) all |= m_of((EntrySet *)d->contour);
+    if (bits(all) < 2) continue;  // one root (or none) reaches it: no demand
+    // 1) Creation points whose contours have different root sets.
+    Vec<uint64_t> keys;
+    for (AVar *d : defs) keys.set_add(m_of((EntrySet *)d->contour));
+    keys.set_to_vec();
+    if (keys.n >= 2) {
+      uint64_t k0 = m_of((EntrySet *)defs.v[0]->contour);
+      for (uint64_t k : keys) {
+        if (k == k0) continue;
+        Vec<AVar *> moved;
+        for (AVar *d : defs) if (m_of((EntrySet *)d->contour) == k) moved.add(d);
+        CreationSet *ncs = new CreationSet(cs);
+        ncs->split = cs;
+        for (AVar *d : moved) d->cs_map->put(cs->sym, ncs);
+        Vec<AVar *> keep;
+        cs->defs.set_difference(moved, keep);
+        cs->defs.move(keep);
+        if (dbg)
+          fprintf(stderr, "[rootsplit] p=%d cs=%d sym=%s roots=%llx -> cs=%d (%d creation point(s))\n", analysis_pass,
+                  cs->id, cs->sym->name ? cs->sym->name : "?", (unsigned long long)k, ncs->id, moved.n);
+        acted = 1;
+      }
+      continue;
+    }
+    // 2) One root set with two or more roots: climb (breadth first, over
+    // every live caller) to the nearest contour whose callers differ in
+    // roots, and split it by them. A creation point reached through two
+    // helpers with the same roots (`fresh` called from `work` and from
+    // `deeper`) climbs past both.
+    Vec<EntrySet *> climb, seen;
+    climb.add((EntrySet *)defs.v[0]->contour);
+    seen.set_add(climb.v[0]);
+    for (int at = 0; at < climb.n && at < 256; at++) {
+      EntrySet *es = climb.v[at];
+      Vec<AEdge *> in;
+      for (AEdge *e : es->edges) if (e && e->args.n && live(e)) in.add(e);
+      Vec<uint64_t> ks;
+      for (AEdge *e : in) ks.set_add(m_of(e->from));
+      ks.set_to_vec();
+      if (ks.n >= 2) {
+        if (es->split) break;
+        qsort_by_id(in);
+        ESSplitDecision *dec = new ESSplitDecision;
+        dec->av = defs.v[0];
+        dec->es = es;
+        dec->avpos = nullptr;
+        dec->fsetters = SPLIT_TYPE;
+        dec->fmark = SPLIT_VALUE;
+        dec->type_only = false;  // the groups differ by root, not by type
+        dec->all_edges.copy(in);
+        uint64_t k0 = m_of(in.v[0]->from);
+        for (uint64_t k : ks) {
+          if (k == k0) continue;
+          Vec<AEdge *> *g = new Vec<AEdge *>;
+          for (AEdge *e : in) if (m_of(e->from) == k) g->add(e);
+          dec->groups.add(g);
+        }
+        if (dbg)
+          fprintf(stderr, "[rootsplit] p=%d cs=%d sym=%s splits es=%d fun=%s (%d caller root set(s))\n", analysis_pass,
+                  cs->id, cs->sym->name ? cs->sym->name : "?", es->id,
+                  es->fun && es->fun->sym && es->fun->sym->name ? es->fun->sym->name : "?", ks.n);
+        cur_split_subkind = "ES_BY_ROOT";
+        if (apply_entry_set_split(dec)) acted = 1;
+        cur_split_subkind = nullptr;
+        break;
+      }
+      for (AEdge *e : in)
+        if (e->from && seen.set_add(e->from)) climb.add(e->from);
+    }
+  }
+  return acted;
+}
+
 [[nodiscard]] static int split_css_by_defs(int higher_stages_idle) {
   if (!csdefsplit_enabled()) return 0;
   const bool dbg = getenv("IFA_DBG_CSDEFSPLIT") != nullptr;
@@ -10203,7 +10480,20 @@ static int split_owner_of_demanded(CreationSet *I, bool dbg, bool allow_defs1 = 
         // rule waits for; the assign-set partition cannot see it when the
         // fusion makes every level write the same union (one key). The
         // demand decides WHETHER; the contour only names WHICH part.
-        if (csjoinsplit_enabled() && defs.n > 1 && cs_elem_irrepresentable(cs)) {
+        // A violation that reaches the CreationSet is a demand too, when
+        // every creation point is in a contour the constant demand split
+        // (`same_constant` on a record field: langwb's Calc units, which no
+        // longer need a CreationSet per contour). Not any violation: on pyc
+        // that undid joins its programs rely on (itertools_more,
+        // pathlib_glob).
+        auto const_split_defs = [&]() {
+          for (AVar *d : defs)
+            if (!d->contour_is_entry_set || !es_wants_any_constants((EntrySet *)d->contour)) return false;
+          return true;
+        };
+        if (csjoinsplit_enabled() && defs.n > 1 &&
+            (cs_elem_irrepresentable(cs) ||
+             (joinviol_enabled() && viol_reach.set_in(cs) && const_split_defs()))) {
           bool one_site = true;
           Vec<void *> ctrs;
           for (AVar *d : defs) {
@@ -12194,6 +12484,9 @@ static bool formal_types_moved(int aa) {
     census.stage_aes0 = fa->all_entry_sets.n, census.stage_acs0 = fa->all_creation_sets.n;
     cur_split_stage = (int)FAPassStage::CS_DEF_PARTITION;
     int cs_def_r = split_css_by_defs(!analyze_again);
+    if (!cs_def_r && !analyze_again) cs_def_r = split_css_by_sites();
+    if (!cs_def_r && !analyze_again) cs_def_r = split_css_by_stores();
+    if (!cs_def_r && !analyze_again) cs_def_r = split_css_by_roots();
     fa->stage_time[(int)FAPassStage::CS_DEF_PARTITION] += stage_timer.lap();
     if (cs_def_r) {
       record_fa_event(FAPassStage::CS_DEF_PARTITION, cs_def_r, ess0, css0, viol0);

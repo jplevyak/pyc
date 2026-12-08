@@ -18,13 +18,23 @@ After IFA + cloning, every `Var` has a concrete type and every call
 site knows its targets. `mark_live_code` then propagates a "live"
 bit backward through the IFA flow graph from observable
 side-effects, marking PNodes/Vars/Funs reachable from any side effect
-as live. `frequency_estimation` builds per-Fun and per-program loop
+as live. Whether a loop ends is such an effect: a test that can leave a
+natural loop is live, and so is a call to a function in a cycle of the
+call graph, so a loop or recursion that never ends still hangs even when
+nothing it computes is used. A front end whose language assumes loops end
+(C11 6.8.5p6, C++'s forward progress) sets `fassume_loops_terminate`
+(`ifa.h`): those loops may then be removed, and LLVM functions are marked
+`mustprogress`. `frequency_estimation` builds per-Fun and per-program loop
 trees and assigns execution-frequency weights (10× per loop level)
 that drive `simple_inlining`'s decisions. `simple_inlining` then
 finds single-PNode functions and inlines them at their call sites,
 plus collapses simple closure-create+closure-call pairs and identity
 functions. `mark_live_funs` finally prunes the call graph by
-transitive call reachability from `__main__`. The order is encoded in
+transitive call reachability from `__main__`; a function passed to a
+registered primitive that may call it (`RegisteredPrim::calls_functions`:
+a front end's external C function given a callback, langwb's thread
+spawn) is a root too, so it is emitted even when every call of it was
+inlined, and its value is its address. The order is encoded in
 `ifa_analyze` (after `clone()` → `build_cfg_dominators` →
 `mark_live_code` → `frequency_estimation`) and `ifa_optimize`
 (`mark_live_funs` → `simple_inlining` → `mark_live_types` →

@@ -200,6 +200,25 @@ helpers:
 - `mapByTypeKind(sym, unaliased)` (`llvm.cc:429`) — the per-`Type_*`
   dispatch.
 
+A function value emitted inside a function that IFA cloned is the clone
+that function itself calls, when it calls exactly one clone of it
+(`fun_clone_called_in`): clones share their Sym, and `Sym::fun` is only
+one of them, so a value passed to C and called there (langwb's thread
+runner) would otherwise run another contour's clone.
+
+Every allocation generated code makes (records, closures, partial
+applications, clones, globals, coroutine frames) calls one allocator,
+`GC_malloc(size)` unless the front end names its own with
+`ifa_cg_set_allocator(name, tagged)` (`ifa.h`): then `name(size)`, or
+`name(size, kind)` with an `IFAAllocKind` when tagged (a record made
+straight into a global, as a nullary variant's one instance is, is
+`IFA_ALLOC_GLOBAL`). It must return zeroed memory. langwb names `_CG_wb_alloc`, which uses the collector or
+`calloc` by the program's language.
+
+Functions are not `mustprogress` (LLVM keeps a loop it can't prove
+finite, as IFA's dead-code pass does), unless the front end sets
+`fassume_loops_terminate` (C's and C++'s rule; OPTIMIZE.md).
+
 `getLLVMType` itself is now ~50 LOC: null check, function-symbol
 recovery, cache lookup, `mapBuiltinOrNumeric` short-circuit,
 `mapByTypeKind` dispatch, cache store. Function symbols
