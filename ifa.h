@@ -242,6 +242,17 @@ void ifa_reset();
 // failed before, or before any run.
 extern int ifa_live_marked;
 int ifa_analyze(cchar *fn);
+// Demands a front end names before ifa_analyze (IFA.md §6, CS_DEF_PARTITION);
+// both are cleared by ifa_reset. Store separation: the objects of `type`
+// written after construction are kept in CreationSets apart from those that
+// are not, so a language can treat the unwritten ones as immutable.
+void ifa_demand_store_separation(Sym *type);
+// Site separation: the objects of `type` made at different creation points
+// (allocation sites) are kept in different CreationSets.
+void ifa_demand_site_separation(Sym *type);
+// Root separation: objects of `type` reached from different roots (functions:
+// a language's tasks) are kept in different CreationSets.
+void ifa_demand_root_separation(Sym *type, Sym *root);
 int ifa_optimize();
 void ifa_phase(cchar *tag);  // PYC_DBG_PHASES=1: wall seconds since the last call, per pipeline stage
 void ifa_dbg_bodies(cchar *tag);  // ifa/issues/112: per-Fun body-membership fingerprint
@@ -256,6 +267,25 @@ void ifa_code(cchar *fn);
 
 extern bool fgraph_pass_contours;
 extern bool fdce_if1;
+// FT-38 (optimize/dead.cc): a loop with no live effect is kept unless the
+// front end's language lets a loop be assumed to finish (C11 6.8.5p6,
+// C++'s forward progress). Off: a loop that never ends still hangs. On:
+// such a loop may be removed, and LLVM functions are marked `mustprogress`.
+extern bool fassume_loops_terminate;
+// The allocator generated code calls (codegen/cg_emit_llvm.cc). By default
+// `GC_malloc(size)`; a front end may name its own, which must return zeroed
+// memory, and with `tagged` it is called `alloc(size, kind)` with the kind
+// of object below, which the front end's allocator may count. Programs
+// whose language has no collector use it (langwb, Step 19).
+enum IFAAllocKind {
+  IFA_ALLOC_CLOSURE = 1,   // a closure (a function and its captures)
+  IFA_ALLOC_CLONE = 2,     // a copy of an object (P_prim_clone, P_prim_copy)
+  IFA_ALLOC_RECORD = 3,    // a new object (P_prim_new)
+  IFA_ALLOC_PARTIAL = 4,   // a partial application
+  IFA_ALLOC_GLOBAL = 5,    // a global's object, made once at the start
+  IFA_ALLOC_CORO = 6,      // a coroutine frame
+};
+void ifa_cg_set_allocator(cchar *name, bool tagged);
 extern bool fruntime_errors;
 // ifa/issues/124: refuse a program whose inference left a type untyped,
 // instead of emitting codegen's guess. shedskin's posture, made optional.
