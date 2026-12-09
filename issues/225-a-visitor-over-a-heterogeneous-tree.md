@@ -551,6 +551,43 @@ Results: with the hoist on, 13 of the 19 pass on both backends.
 `richards` 222 -> 218 and `path_tracing` 278 -> 276 EntrySets
 (`check__PYC_HOISTCONF_1__1683507a+1da0290e`).
 
+## The bound-method four (2026-12-09)
+
+`dict_subclass`'s partition, applied to closures too, made
+`array_float_typecodes`, `ctypes_struct`, `namedtuple` and `pathlib_pure`
+pass, but broke `enum_basic` and the `logging` tests. With the hoist on,
+three of the four fail in codegen, not in the analysis: a dispatch with no
+run-time arm. A dispatch that cannot resolve statically is a demand.
+
+**`namedtuple` (fixed).** `Point` and `Point3` (a `typing.NamedTuple` and
+its subclass) specialize `tuple`, so they carry no class tag
+(`cg_has_classtag`), and the hoist kept `__str__`'s `self = {Point,
+Point3}`: nothing at run time chooses between their `__repr__`s. A hoisted
+union is dispatched by tag, so `union_shares_user_ancestor` now requires
+every class to carry one. It calls codegen's own test (`repr.h`, already
+included by `fa.cc`) rather than restating it.
+
+**`array_float_typecodes` (diagnosed).** `list.__str__` es=145 receives
+float lists and an int list (`list#2123`) and refuses `self[k]` between two
+`list.__getitem__` contours. Upstream, the hoist keeps
+`{_floatarray, array}` merged (`_floatarray` subclasses `array`). The
+correlated-field exemption should stop that: an `array` holds an int list,
+a `_floatarray` a float list. It does not fire, because it compares field
+types AFTER the merge, and the hoisted methods give both classes' list
+field every list. The same self-sustaining shape as `enum_init_methods`:
+the merge hides the difference that should forbid it. Excluded by
+experiment: the exception unions the hoist keeps (`PYC_X_NONIL`), and the
+single-creation-point partition (does not fire here).
+
+**`pathlib_pure`** (`__new__` dispatch over `{PurePath, MyPath}` with no
+arm, and on LLVM a layout refusal) and **`ctypes_struct`** (an FA type
+error on an FFI pointer argument) are not yet examined.
+
+Results: with the hoist on, 14 of the 19 pass on both backends.
+`make test` 658/0/15. Corpus check sweeps identical to their baselines,
+hoist off (`check__default__a168e814+6d24f780`) and on
+(`check__PYC_HOISTCONF_1__a168e814+6d24f780`).
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
