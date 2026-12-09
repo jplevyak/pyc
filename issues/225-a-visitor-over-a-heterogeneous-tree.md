@@ -461,6 +461,59 @@ Still failing with the hoist on: `dict_subclass`,
 `collections_dict_subclasses`, `collections_more`, `ctypes_struct`,
 `pathlib_pure`, `array_float_typecodes`, `namedtuple`.
 
+## `dict_subclass` under the hoist (2026-12-09)
+
+Mechanism: `dict` (the `__pyc__` class, not flagged builtin) is the user
+ancestor `Cnt`, `Logged` and `Shown` share, so the hoist keeps every dict
+method on one contour for `{dict, Cnt, Logged, Shown}`, `dict.__init__`
+included. `self._keys = []` therefore has ONE creation point for every
+dict class (cs=2028, cs=2065), and `Shown`'s int keys meet the others' str
+keys in its element: 177 violations at convergence. Route 4 declines a
+single creation point, and its factory climb splits by call site, not by
+the class that merged them.
+
+Fix: when route 4 declines a DEMANDED CreationSet with a single creation
+point, and that point's contour has a formal holding a union the hoist kept
+(`union_shares_user_ancestor`), that formal is partitioned by class
+(`record_class_partition`). Each class then has its own creation point.
+`dict_subclass` converges with no violations and matches CPython on both
+backends.
+
+Two restrictions, each measured:
+
+- Only under the hoist. With it off, stage 0 already splits these
+  formals, and a class partition fights stage 0's own split by another
+  argument: on `logging_handlers`, stage 0 splits a class-partitioned
+  `callHandlers` contour by `record`, `route_by_class` returns each edge to
+  its class contour (`class_home` ignores the other positions), and the
+  edges multiply to the pass limit (`logging_handlers`,
+  `logging_caller_location`, `ast_bridge` failed `make test`). That
+  conflict between class routing and a split on another position is a real
+  defect, still open.
+- Not for a closure CreationSet. A bound method created in a hoisted
+  method carries the hoisted `self`, which is the polymorphism the hoist
+  keeps. Splitting on it regressed `enum_basic` and both `logging` tests
+  under the hoist; it also made `array_float_typecodes`, `ctypes_struct`,
+  `namedtuple` and `pathlib_pure` pass, which is a lead for those four.
+
+Also fixed: `route_new_classes` now leaves an edge where it is when its
+contour already holds one class at that position (the previous "the edge
+brings one class" test kept `dict.__init__`'s single-class edges on the
+contour holding all four classes), and skips an edge
+`reroute_uncovered_edges` has just detached (a null `e->to`, which crashed
+`collections_more`).
+
+Results: with the hoist on, 13 of the 19 pass on both backends (adds
+`dict_subclass`). `make test` 658/0/15. Corpus check sweeps: hoist off
+identical to `check__default__6123aa08+40d9b435`; hoist on, every verdict
+unchanged, EntrySets +2 to +4 in three programs (`richards` 218 -> 222:
+`__new__` partitioned by class for the `Task` subclasses' instances).
+
+Still failing with the hoist on: `collections_dict_subclasses` ('self'
+holds `{list, int64}`), `collections_more` (`int64|str` in
+`collections/__init__.py`), `ctypes_struct`, `pathlib_pure`,
+`array_float_typecodes`, `namedtuple`.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
