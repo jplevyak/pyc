@@ -23,7 +23,7 @@ class Counter(ast.NodeVisitor):
 
 c = Counter()
 c.visit(ast.parse("f(x, g(y))\n"))
-print(c.names)                   # CPython: 3
+print(c.names)                   # CPython: 4 (f, x, g, y)
 ```
 
 ```
@@ -162,6 +162,83 @@ per pass, which demand each split answers), on a mid-size model with many
 node classes so a run takes seconds; and trace where `generic_visit`
 es1383's `child` gets `int64` (`node._children()`'s result, or the
 iterator over it).
+
+## What the real program keeps splitting (measured 2026-12-08)
+
+A per-pass probe (contours gained per function, and the stage that minted
+each; diff kept out of tree) on the `Counter` program:
+
+- Growth comes in WAVES, one layer of the call chain per wave: `visit`
+  (+29, +25, +41), then `generic_visit` (+44, +42, +13), `_children`
+  (+18), the list-iterator methods (`__init__`/`__pyc_more__`/`__next__`,
+  +13 each), `__getitem__`/`len`, then `str.__add__` (+66) for the new
+  classes' names. Violations rise and fall (3 -> 1054 -> 3 -> 232 -> 63 ->
+  174), so the stall guard reads it as no progress.
+- To pass 45, stage 0 (`TYPE_CONFLUENCE`) minted 108 `generic_visit`
+  contours, 146 `str.__add__`, 54 `__next__` and 41 `_children`
+  contours; the rest are first contours made at binding.
+
+Stage 0 fires on a CONFLUENCE (`collect_type_confluence`: an AVar whose
+type has more than one source's), not on a violation. `generic_visit`'s
+`node` receives one class from each per-class `visit` contour, so the
+confluence is a union of distinct pointer-shaped classes, all subclasses
+of the user-defined `AST`. By the rule in AGENTS.md ("classes sharing a
+user-defined ancestor are legitimate polymorphism and must be HOISTED, not
+split"), `node._children()` over that union is a method-slot dispatch, and
+nothing about it asks for per-class `generic_visit` contours. Splitting it
+is what makes `_children`, the lists, the iterators and the names follow,
+one wave each.
+
+Only `visit` needs per-class contours (its computed name). The question
+for the next step is whether stage 0 should decline a confluence that is a
+union of classes sharing a user-defined ancestor when no violation asks
+for it. That changes the default splitter for every program, so it is a
+design decision, measured against the corpus before landing.
+
+## Hoisting at stage 0: it works for the visitor and breaks 19 tests (2026-12-08)
+
+Tried as asked: `collect_type_confluence` declined an EntrySet confluence
+whose union is user classes sharing a user-defined ancestor (None aside),
+transitively over `specializes`. With it:
+
+- the `Counter` program compiles under `--strict` in **27 s** (FA 17 s),
+  prints CPython's `4` on both backends; `generic_visit` stays one contour
+  and `_children` dispatches through the method slot;
+- one more fix was needed and is KEPT: a class that reaches a
+  class-partitioned call after the call was routed got no contour (`None`
+  was dropped silently). `route_new_classes`, run at the end of
+  `reroute_uncovered_edges` (after its stale check, which otherwise unbound
+  the copy before it ran), gives each such instance or None its class's
+  contour; a scalar is left to the violation it is.
+
+But `make test` failed **19** tests, every one compiling again with the
+hoist off: `receiver_union_correlated_field` (ifa/174's richards shape:
+`Task.run` reads `self.handle`, whose class follows `self`'s), `enum_*`,
+`logging_*` (blind-cast layout `StreamHandler`/`RootLogger`, a codegen
+refusal), `ctypes_*`, `dict_subclass`, `defaultdict_eq`, `namedtuple`,
+`pathlib_pure`, `collections_*` (timeouts). In each, stage 0's split of a
+related-class union is doing work no later stage redoes: the demand is
+observed in a CALLEE, a caller, or codegen's layout check, not in the
+contour that holds the union. Gating the hoist on "this contour has no
+violation" recovered none of them.
+
+So "hoist related classes unless a violation asks" is the right SHAPE for
+the visitor but needs the demand paths first: each of those 19 must be
+reached by a demand (ifa/174's backtrack generalized, a layout conflict as
+a demand) before stage 0 can stop splitting on the fact. The hoist is
+backed out; `route_new_classes` stays (make test 657/0/16 with it).
+
+`generic_visit` is exactly the correlated shape: each class's `_children`
+returns different child classes, so per-class contours are MORE precise;
+the cost is the wave-per-layer cascade above. The two ways forward:
+
+1. demand-gate stage 0 for related-class unions, building the demands the
+   19 tests need (large; it is ifa/146's direction);
+2. keep stage 0 and make the cascade converge: each wave is one layer
+   (visit -> generic_visit -> _children -> list -> iterator -> names), so
+   it is finite; measure whether the stall guard alone stops it once the
+   baseline is reset per new demand, and what a pass costs at ~2000
+   contours.
 
 ## Same family: a Constant's value read through `ast.walk`
 
