@@ -395,6 +395,46 @@ class that binds every edge in one step and converges. Next: find what
 `repair_filtered_edge_coverage` repairs every pass after (2) -- likely the
 dict's internal stores, which the class partition's homes do not cover.
 
+### Second attempt: the coverage-repair loop (2026-12-08)
+
+Attempt 2 reapplied (walk the receiver's class union to the formal where it
+forms, `record_class_partition` there). The loop to the pass limit was three
+defects in the class-partition machinery, none specific to enums:
+
+1. `repair_filtered_edge_coverage`'s class branch set `repaired = 1` for
+   every uncovered CreationSet, including ones whose class contour already
+   had the edge: a claim of progress with nothing done, on every pass.
+2. `route_new_classes` counted an edge to a contour holding SEVERAL classes
+   as covering. An edge bound before the partition was recorded (all four
+   `__pyc_enum_add__` -> `__setitem__` edges, on es=131 with the whole
+   union) therefore never moved; the merged contour the partition exists
+   to undo kept its callers. Fix: only a single-class contour covers, and
+   the edge itself moves to its first class's contour.
+3. `route_by_class` copied the edge to every class contour each time it
+   bound it. A stage-0 split of a partitioned contour unbinds all its
+   edges, including the earlier copies, and each one was fanned out again:
+   `append` bindings per pass went 31, 88, 374, 1688, 7682, and a pass took
+   minutes. Fix: reuse a sibling edge at the same call already bound to that
+   class's contour.
+
+With all three fixed, both partitions land (`dict.__setitem__` by `value`
+on pass 8, `list.append` by `x` on pass 12) and violations fall 30 -> 25,
+but the run still ends at the pass limit with stage 0 minting one `append`
+contour every other pass, and route 4 still sees ONE assign set over the
+members-list CreationSet (cs=2020, `KEY sets=1`). The per-class `append`
+contours each receive, besides their own class's `__pyc_enum_add__` edge,
+edges whose receiver is `list#2020|list#2411` and whose value is the whole
+union: from `dict.__setitem__` (the `__members__` dicts, one CreationSet
+for every enum class, whose internal lists join cs=2020) and from es=76.
+So the members lists still meet through the `__members__` dicts' shared
+CreationSet (cs=2021, `defs=3`, declined as one group): that is the next
+confluence to examine, and the reason a per-class split of the methods
+alone does not separate them.
+
+The three fixes are only reachable once a partitioned function is re-split,
+which only this experiment does, so they are not landed; the patch (with
+the backtrack) was kept outside the tree. The code is at `39413e59`.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
