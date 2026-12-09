@@ -115,6 +115,54 @@ and partition it (closed/152's route). The stall guard stopped the run at
 pass 51 (11 min), measuring against a best of 3 violations from pass 6,
 before `visit` was first split.
 
+## None among the children: two codegen fixes (2026-12-08, uncommitted)
+
+A 70-line model (`tests/visitor_none_child.py`: Name/Call/Dict nodes,
+`Dict.keys` holding None, a method visitor) compiled with no diagnostic and
+aborted at run time in `visit`'s None clone; `--strict` refused
+`self.visit(child)` (ifa/121's ambiguous arm). The None in `child` is NOT
+a demand: `c = []` and `keys` share a start-merged list CreationSet, and
+{None, Name} is a nullable pointer; a method call on None alone is CPython's
+AttributeError, which `gate_send` treats as such, not as a violation. With
+the class partition, None is simply one more clone, so the call must choose
+it. Two fixes:
+
+- `poly_dispatch_class_plan` (codegen_common.cc, both backends) refused
+  any clone whose formal is None (no class tag). A None clone is now a case
+  of its own, tested first with a null test; the tag tests after it are
+  null-safe.
+- DCE (`dead.cc`, issues/223's liveness rule) indexed the call by the
+  callee's formal positions, but a method call is still the bound-method
+  closure call `[closure, child]` there, so `child` was never kept live and
+  the dispatch tested `null`. It now looks through the closure
+  (`direct_send_rvals`, nil_receiver_var's mapping from ifa/184).
+
+The model matches CPython under `--strict` on both backends; `make test`
+657/0/16.
+
+## The real program does not converge (measured 2026-12-08)
+
+On `pyc_lib/ast.py` the same `Counter` program still fails, and the cause
+is not the list merge:
+
+- No list CreationSet mixes `int64` or `str` with node classes
+  (`IFA_DBG_CSVARS=list`, `IFA_DBG_ELEMCONF`). The `c` lists are separated
+  from the `int`/`str` lists.
+- `visit` contour es2065 holds `node = {int64}`; its in-edges come from two
+  `generic_visit` contours (es1383, es1418), whose `child` therefore holds
+  `int64` beside node classes (`IFA_DBG_FUNES=visit`). In the small model
+  the list iterators separate cleanly, one per list.
+- With the stall guard relaxed (`IFA_NONIMPROVE_LIMIT=400
+  IFA_STALL_LIMIT=400`), FA was still running after 40 minutes. So it is not
+  the guard stopping a run that would converge: the analysis does not reach
+  a fixed point at this scale.
+
+Next: find what grows per pass on the relaxed run (contours per function
+per pass, which demand each split answers), on a mid-size model with many
+node classes so a run takes seconds; and trace where `generic_visit`
+es1383's `child` gets `int64` (`node._children()`'s result, or the
+iterator over it).
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
