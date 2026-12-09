@@ -240,6 +240,106 @@ the cost is the wave-per-layer cascade above. The two ways forward:
    baseline is reset per new demand, and what a pass costs at ~2000
    contours.
 
+## Option 1 in progress: demands for what the hoist stops splitting (2026-12-08)
+
+The hoist is back behind `PYC_HOISTCONF=1` (off by default) while the
+demands the 19 tests need are built. Three demand paths so far, all
+default-on and inert without the hoist (make test 657/0/16 with it off):
+
+1. **ifa/174's backtrack reaches a field WRITE.** A load whose receiver is
+   one class can still read a union when one writer contour
+   (`Task.__init__`'s `self.handle = r`) stores each class's record into
+   all of them. The store's tval has the object as its container, so the
+   walk now splits the writer by the class it writes.
+2. **The backtrack stops at a formal where the union FORMS**: no single
+   caller brings all of it (`__pyc_enum_add__(cls, m)`, called once per
+   enum class). A formal every caller brings the whole union to is not the
+   confluence and the walk continues (without that, `receiver_union_*`
+   split `ATask.fn` by `r` and left a dead contour).
+3. **A correlated field read exempts its receiver from the hoist**: a load
+   whose receiver holds several classes reading a non-method field whose
+   type differs by class.
+
+A fourth, route 4 handing the receiver of a union-receiver load on a
+demanded CreationSet's walk to stage 5, fixed no test and gave `voronoi2` an
+ambiguous dispatch (5 warnings, refused under `--strict`); deleted.
+
+With the hoist on, 6 of the 19 now pass and match CPython
+(`receiver_union_correlated_field`, `enum_basic`,
+`list_mul_element_cross_contamination`, `constant_value_isinstance`,
+`defaultdict_eq`, `dict_of_mapping`), and the visitor still compiles in
+28 s with CPython's answer. What remains, by mechanism:
+
+- **A field WRITE on a union receiver** (`logging_*` x4, `ctypes_pointers`):
+  `Filterer.__init__` writes `self.filters` with `self` =
+  `{StreamHandler, RootLogger}`, and `filters` is `e52` in one and `e46` in
+  the other. Fixed by the shared-offset layout below, not by per-class
+  arms: a hoisted contour is only sound if the fields it touches sit at one
+  offset, which is what cloning had been quietly standing in for.
+- **A self-sustaining element merge** (`enum_init_methods`, probably
+  `dict_subclass`, `collections_*`): all six `__pyc_members__` lists start
+  in one list CreationSet; its element union makes `__pyc_enum_add__`'s
+  `x` a union, which is returned into `Planet.MERCURY` etc. and appended
+  again. Every writer carries the whole union and route 4 has one assign
+  set. Stage 0 used to split early enough that the cycle never closed.
+- **Not yet triaged**: `array_float_typecodes`, `namedtuple`,
+  `pathlib_pure` fail with no error line.
+
+## The shared-offset layout (2026-12-08)
+
+Why the hoist broke `logging`: before it, stage 0 cloned every method per
+receiver class, so no store ever went through a value of two classes, and
+the layout never had to agree across classes. Member indices are per class
+(the frontend's `has` order), so a field an ancestor introduces sits at a
+different index, and offset, in each descendant.
+
+`cg_plan_shared_layout` (`ifa/codegen/codegen_common.cc`), run before any
+record is laid out, in both backends:
+
+- **Sets.** Classes that one variable may hold (its codegen union, or FA's
+  classes over every contour it had: `Enum.__str__`'s `self` is `_CG_any`
+  to codegen and `{Color, Shape}` to FA) are one set: any of them may be
+  blind-cast to another.
+- **Shared fields.** A field read or written through a value of several
+  classes (a dead field read counts: a method call reads its slot through
+  one, ifa/184) is shared in the WHOLE set, resolved as codegen resolves it
+  (the first live member of the name).
+- **Layout.** A class of such a set is `[tag, its own members in has order,
+  a shared one leaving a same-typed HOLE] padded to K | the set's shared
+  fields in one order, a PAD where the class lacks one | set words`. The
+  prefix keeps every width, so every blind cast that relied on two classes
+  agreeing by has-index still does (the exception classes do: re_* broke
+  when shared fields were put first). K is one size for the set: C emits
+  the prefix in `union { struct {...}; char __pyc_pfx[K]; }` and asserts
+  `offsetof(__pyc_shared) == K`; LLVM pads with `[n x i8]` from
+  `DataLayout`. A shared field's issues/219 set bit is the set's base plus
+  its place in the region.
+- **Check.** `cg_layout_mismatch` compares a shared field from K, and
+  refuses a read whose peer holds a hole or pad there ("member moved to a
+  shared position"). It also closed a latent hole: the old check compared
+  only widths, so reading `Color.e43` (`__pyc_class_name__`) from a `Shape`,
+  whose `e43` is `_value_`, passed because both are 8 bytes.
+
+One FA path had to be narrowed on the way: the field-WRITE backtrack (1
+above) fired on softrender's int/float residue (ifa/156), split its writers
+by class and lost the permitted numeric coercion (compile failure, sweep
+`check__default__ad050d8f+153df6d7`). It now applies only when the
+violating union holds two or more classes.
+
+Results: `make test` 658/0/15 with the hoist off, corpus check sweep
+identical to the baseline program for program
+(`check__default__ad050d8f+2e7abf4f` vs `check__default__9e5ebb01+60f0f3fc`), and
+`truth_test_subclass_union` (ifa/213, the same disagreement) passes on both
+backends and is closed. With the hoist on, 11 of the 19 now pass on both
+backends: `receiver_union_correlated_field`, `enum_basic`,
+`list_mul_element_cross_contamination`, `constant_value_isinstance`,
+`defaultdict_eq`, `dict_of_mapping`, `logging_basic`, `logging_defaults`,
+`logging_handlers`, `logging_caller_location`, `ctypes_pointers`.
+Left: `enum_init_methods` (the self-sustaining element merge), `dict_subclass`,
+`collections_dict_subclasses`, `collections_more`, `ctypes_struct` (FA
+violations), `pathlib_pure` (a layout refusal still to read), and
+`array_float_typecodes`, `namedtuple`, which fail silently.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python

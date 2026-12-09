@@ -83,11 +83,12 @@ Writing it found five bugs in pyc itself:
   through a computed format.
 - `str.rfind` and `str.rindex` did not exist (logging's hierarchy uses
   `rfind` with bounds).
-- [ifa/213](../ifa/issues/213-slot-elision-truth-test-on-a-subclass-union.md):
-  a truth test on `{None, Base, Sub}` makes codegen refuse the program. The
+- [ifa/213](../ifa/issues/closed/213-slot-elision-truth-test-on-a-subclass-union.md)
+  (closed 2026-12-08 by issues/225's shared-offset layout):
+  a truth test on `{None, Base, Sub}` made codegen refuse the program. The
   shim tests `is not None` where CPython's source tests truth (the same answer
-  for these classes, which define no `__bool__`). A user program that tests a
-  logger or handler for truth still hits it.
+  for these classes, which define no `__bool__`); a user program that tests
+  a logger or handler for truth now compiles too.
 - Two more filed and not fixed:
   [200](200-percent-d-of-a-str-prints-a-pointer.md) and
   [201](201-list-layout-tuple-at-a-computed-format-segfaults.md).
