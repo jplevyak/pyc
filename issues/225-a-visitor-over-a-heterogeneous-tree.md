@@ -579,6 +579,23 @@ the merge hides the difference that should forbid it. Excluded by
 experiment: the exception unions the hoist keeps (`PYC_X_NONIL`), and the
 single-creation-point partition (does not fire here).
 
+**`array_float_typecodes` (fixed, 2026-12-09).** The diagnosis above was
+wrong about why: the per-class field types DID differ (`a.data` is
+`list#2123` for `array`, `list#1991` for `_floatarray`) and the check saw
+it. Two defects kept the exemption from reaching the confluence:
+
+- it recorded the FORMAL (`receiver_formal`), but stage 0 asks about the
+  SSU copies of it inside the contour (`_repr`'s `a` is renamed at each
+  definition), so the lookup never matched; it now asks about the formal
+  a confluence comes from;
+- the union does not form at `_repr`'s `a`: `array.__str__(self)` brings
+  all of it in one edge, so `_repr` cannot be split per class. The
+  exemption now walks back from the correlated formal through every
+  predecessor that brings the whole union, and exempts each formal it
+  reaches (`__str__`'s `self`).
+
+This also fixed `collections_more`.
+
 **`pathlib_pure`** (`__new__` dispatch over `{PurePath, MyPath}` with no
 arm, and on LLVM a layout refusal) and **`ctypes_struct`** (an FA type
 error on an FFI pointer argument) are not yet examined.
@@ -587,6 +604,13 @@ Results: with the hoist on, 14 of the 19 pass on both backends.
 `make test` 658/0/15. Corpus check sweeps identical to their baselines,
 hoist off (`check__default__a168e814+6d24f780`) and on
 (`check__PYC_HOISTCONF_1__a168e814+6d24f780`).
+
+After the `array_float_typecodes` fix: 16 of the 19 pass on both backends
+(still failing: `ctypes_struct`, `pathlib_pure`,
+`collections_dict_subclasses`). `make test` 658/0/15. Corpus check sweeps:
+hoist off identical (`check__default__274590eb+b57a868e`); hoist on,
+every verdict unchanged, `richards` 218 -> 221 EntrySets
+(`check__PYC_HOISTCONF_1__274590eb+b57a868e`).
 
 ## Same family: a Constant's value read through `ast.walk`
 
