@@ -71,6 +71,50 @@ first contour whose filters do not contradict). The question is why an edge
 carrying `{Name, Call, ...}` gets a new unfiltered contour, rather than
 being split across the existing `{Name}` and `{Call}` ones as it is bound.
 
+## Per-class partition at binding (2026-12-08, uncommitted)
+
+Traced with the by-class experiment re-applied (`IFA_DBG_SPLITEDGES`, a
+binding probe):
+
+- **None rode in every class part.** `split_edges` puts a None that rides
+  with pointers into each part's filter, so a `{Name, None}` product never
+  matched an existing `{Name}` one and every wave re-made the classes. A
+  computed name distinguishes None (`visit_NoneType`), so under this demand
+  None is a part of its own. That alone took duplicates to zero.
+- **Partly covered edges minted mixed contours.** `find_fanout_entry_sets`
+  fans an edge only when existing filtered contours cover ALL its types. At
+  pass 28 only statement classes had contours, so each new `generic_visit`
+  contour's edge got one fresh contour of 30-60 classes, which waited ~10
+  passes for the split stage while violations climbed (to 231).
+
+Implemented in `fa.cc` (`class_partition_demand`, `class_home`,
+`route_by_class`):
+
+- the namebt walk records the formal as a per-function DECISION when it
+  holds two or more classes (one class of several constants is left alone);
+- `make_entry_set` routes every edge into such a function to its classes'
+  contours as it is bound, ahead of the recursion and split-lineage routes;
+- `repair_filtered_edge_coverage` sends each uncovered CreationSet to its
+  class's contour, not to one new contour of all of them;
+- the split itself uses the same `class_home`, which widens a class's
+  contour to a new CreationSet of that class instead of making another.
+
+Result on the `Counter` program: `visit` gets exactly one contour per class
+(96, each made once, `IFA_DBG_CLASSPART`), and no mixed contour is made after
+the first split. `make test` is green (656/0/16 on both backends), and the
+corpus `check` sweep (`check__default__31f2a76e+28e7544d`) matches the
+previous one program for program, contour counts included.
+
+**It still does not compile.** `str`, `int64` and None reach `visit`
+(`unresolved member '_children' of class 'str'`, `'node' holds both a number
+and an object ( int64 Add )`): every `_children` builds `c = []`, and those
+lists share a list CreationSet with unrelated lists (identifier lists,
+`Dict.keys`). That merge is pyc's, not the program's, and it is the next
+step: backtrack the demand from `visit`'s formal to the merged list contour
+and partition it (closed/152's route). The stall guard stopped the run at
+pass 51 (11 min), measuring against a best of 3 violations from pass 6,
+before `visit` was first split.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
