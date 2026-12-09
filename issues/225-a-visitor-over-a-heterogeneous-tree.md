@@ -358,6 +358,43 @@ violations), `pathlib_pure` (a layout refusal still to read), and
 So the corpus raises no failure the suite has not: the hoist's blockers to
 becoming the default are the 8 suite tests above.
 
+## `enum_init_methods`: the self-sustaining merge, first attempt (2026-12-08)
+
+Mechanism, measured with the hoist on:
+
+- The violation is a correlated field read: `x._value_` is int, str or
+  tuple by enum class, read where `x` is `{Planet, Size, Mode}`. It stops
+  at its receiver (`imprecisions.set_add(v->av->container)`), a loop
+  variable fed by a list element, where a split does nothing.
+- That element union forms at `list.append`'s `x` (and `dict.__setitem__`'s
+  `value`, from `cls.__members__[name] = m`): one contour for every enum
+  class, because the classes share `Enum` and the hoist no longer splits
+  them. Every `append` therefore writes the whole union, route 4 sees one
+  assign set (`KEY sets=1`) over the six class-body lists, and declines.
+  Before the hoist, stage 0 split `append` by `x` and route 4 partitioned.
+
+Tried (not kept, code reverted to `4019d1c4`):
+
+1. Walk the receiver's class union back to the formal where it forms and
+   hand it to stage 5. It finds `append`'s `x` and `__setitem__`'s `value`
+   (violations 30 -> 25), but stage 5's two-group split separates one more
+   class per pass, the new contours keep in-edges from the other classes
+   (`es=270`, filtered to `Size`, still receives `Planet` and `Mode`), and
+   the per-Var attempt cap (issue 033 D6) excludes `x` before the classes
+   are apart.
+2. The same walk recording a per-class partition at binding
+   (`record_class_partition`, the visitor's mechanism). It partitions
+   `dict.__setitem__` by `value` on pass 8, after which
+   `repair_filtered_edge_coverage` reports work on every pass with no new
+   contours, to the pass limit (101).
+
+What that says: the demand and its confluence are right (a correlated read
+on an element whose union forms at a shared container method's formal);
+the missing piece is a split of a BUILTIN container method by its value's
+class that binds every edge in one step and converges. Next: find what
+`repair_filtered_edge_coverage` repairs every pass after (2) -- likely the
+dict's internal stores, which the class partition's homes do not cover.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
