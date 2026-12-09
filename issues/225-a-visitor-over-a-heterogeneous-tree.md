@@ -514,6 +514,43 @@ holds `{list, int64}`), `collections_more` (`int64|str` in
 `collections/__init__.py`), `ctypes_struct`, `pathlib_pure`,
 `array_float_typecodes`, `namedtuple`.
 
+## The class-routing conflict with stage 0 (2026-12-09)
+
+`route_by_class` ran first in `make_entry_set`, also when a stage split
+was rebinding an edge, and `class_home` keys only on the class. So a
+stage-0 split of a class-partitioned contour on ANOTHER position
+(`callHandlers` by `record`) returned every edge to its class's contour,
+usually the one being split: the split never landed, stage 0 retried every
+pass, and the edges multiplied to the pass limit.
+
+Fixes:
+
+- During a split, `route_by_class` steps aside for an edge that brings one
+  class: split products copy the split contour's filters, the class filter
+  included, so the edge keeps its class and the split lands. Only an edge
+  bringing several classes is still fanned out.
+- Copies an earlier fan-out made become duplicates once the argument
+  narrows to one class, and each was then minted its own product
+  (enum_init_methods: four identical `append` contours for one call, which
+  codegen refused as undispatchable). A split now binds such an edge to a
+  sibling at its own call whose contour's filters admit everything it
+  brings (`edge_fits_filters`).
+- The single-creation-point partition looks at the receiver only. On
+  `ast_bridge` it partitioned the AST nodes' child formals too.
+
+Forced on without the hoist, the single-creation-point partition now
+leaves `logging_handlers` and `logging_caller_location` clean. `ast_bridge`
+converges steadily (violations 7 -> 1, no oscillation) but goes from 47 s
+to over 900 s: about 40 AST classes share `__new__`, and stage 0 already
+splits those receivers in that mode. So it stays scoped to the hoist, now
+for cost and redundancy rather than the conflict.
+
+Results: with the hoist on, 13 of the 19 pass on both backends.
+`make test` 658/0/15. Corpus check sweeps: hoist off identical to
+`check__default__9492e22b+216c5764`; hoist on, every verdict unchanged,
+`richards` 222 -> 218 and `path_tracing` 278 -> 276 EntrySets
+(`check__PYC_HOISTCONF_1__1683507a+1da0290e`).
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
