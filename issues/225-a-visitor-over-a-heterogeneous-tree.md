@@ -647,6 +647,23 @@ After the `pathlib_pure` fix: 18 of the 19 pass on both backends; only
 to the previous ones, hoist off (`check__default__a066b073+1fabdd08`) and
 on (`check__PYC_HOISTCONF_1__a066b073+1fabdd08`).
 
+**`ctypes_struct` (fixed, 2026-12-09).** `pointer(x)` is
+`x.__pyc_ffi_pointer__()`. The hoist kept `x = {Point, TM}` (both
+Structures), and each class returns its own pointer class, so
+`{P_Point, P_TM}` reached `libc.timegm`, whose `argtypes` accepts one
+(`illegal call argument type`). That violation is the demand. The
+backtrack from it went through `pointer`'s contour but acted only on a
+field load, a field write, or a formal that forms the offending union, and
+none of those is here. It now also stops at a CALL whose targets return
+different parts of the offending union, and backtracks the receiver it
+dispatched on (`backtrack_class_union`): the class partition lands on
+`pointer`'s `x` (`[viol-callbt]`, `[viol-classbt]` under `IFA_DBG_VIOL`).
+
+All 19 now pass on both backends with the hoist on. `make test`
+658/0/15. Corpus check sweeps identical to the previous ones, hoist off
+(`check__default__8c95a691+1b2d205c`) and on
+(`check__PYC_HOISTCONF_1__8c95a691+1b2d205c`).
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
