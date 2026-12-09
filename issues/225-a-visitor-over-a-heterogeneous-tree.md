@@ -431,9 +431,35 @@ CreationSet (cs=2021, `defs=3`, declined as one group): that is the next
 confluence to examine, and the reason a per-class split of the methods
 alone does not separate them.
 
-The three fixes are only reachable once a partitioned function is re-split,
-which only this experiment does, so they are not landed; the patch (with
-the backtrack) was kept outside the tree. The code is at `39413e59`.
+(The three fixes were first kept as an out-of-tree patch at `39413e59`.)
+
+### Fixed (2026-12-09)
+
+The `__members__` dicts were NOT the blocker; the next look showed why the
+violation stage never ran again. After the two partitions, stage 0 split
+the Planet `append` contour on its receiver (`list#2020|list#2411`) every
+other pass, and `route_new_classes` moved the edge straight back: fix (2)
+read the stage-0 product's missing class filter as "holds several classes",
+though the edge brings `Planet` only. With the cascade gate holding the
+violation stage behind stage 0, nothing below it ran. A fourth fix: an
+edge that brings a single class is left where it is. Then the analysis
+converges in 26 passes with no violations, and `enum_init_methods` matches
+CPython on both backends with the hoist on. (The default run does not
+separate these contours either: the three member lists share one
+CreationSet there too. It never needs to, because stage 0 splits the
+readers.)
+
+Landed: the class-union walk to the forming formal
+(`backtrack_class_union`, partitioning at binding) and the four
+class-partition fixes. With the hoist on, 12 of the 19 pass on both backends
+(was 11). `make test` 658/0/15; the corpus check sweeps are identical to
+their baselines program for program, hoist off
+(`check__default__6123aa08+40d9b435`) and on
+(`check__PYC_HOISTCONF_1__6123aa08+40d9b435`).
+
+Still failing with the hoist on: `dict_subclass`,
+`collections_dict_subclasses`, `collections_more`, `ctypes_struct`,
+`pathlib_pure`, `array_float_typecodes`, `namedtuple`.
 
 ## Same family: a Constant's value read through `ast.walk`
 
