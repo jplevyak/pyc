@@ -340,6 +340,24 @@ Left: `enum_init_methods` (the self-sustaining element merge), `dict_subclass`,
 violations), `pathlib_pure` (a layout refusal still to read), and
 `array_float_typecodes`, `namedtuple`, which fail silently.
 
+## The hoist on the corpus (2026-12-08)
+
+`./corpus_sweep.sh -m check -e PYC_HOISTCONF=1` at `508e9f8b`
+(`check__PYC_HOISTCONF_1__508e9f8b` against
+`check__default__ad050d8f+2e7abf4f`, the same compiler with the hoist off):
+
+- every verdict identical: 77 compile, 0 run failures, only `othello2`
+  differs from CPython (as in the baseline), warnings 22 in both;
+- EntrySets fall in 71 of 77 programs, 36,873 -> 36,438 in total
+  (`richards` 235 -> 218, `tarsalzp` 479 -> 446, `msp_ss` 1082 -> 1057,
+  `rdb` 1198 -> 1179); CreationSets 152,457 -> 152,314 (`tarsalzp`
+  2169 -> 2074, `pygmy` 1580 -> 1543); container CreationSets unchanged;
+- summed compile wall time 1467 s -> 1310 s, `othello3` 348 s -> 249 s
+  (parallel sweep timings, so indicative).
+
+So the corpus raises no failure the suite has not: the hoist's blockers to
+becoming the default are the 8 suite tests above.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
