@@ -605,12 +605,47 @@ Results: with the hoist on, 14 of the 19 pass on both backends.
 hoist off (`check__default__a168e814+6d24f780`) and on
 (`check__PYC_HOISTCONF_1__a168e814+6d24f780`).
 
+**`pathlib_pure` (fixed, 2026-12-09).** Three defects, one in the
+analysis and two in codegen:
+
+- **A method whose result differs by class.** `with_segments` calls
+  `self.__pyc_class__()(*segs)`: each class answers with its own class
+  object, which carries no tag, so the hoisted call on the result has no
+  run-time arm (`the dispatch of '__new__' has no arm`). The
+  correlated-field exemption only looked at fields. It now also exempts
+  the receiver of a call whose targets return different types by class,
+  when those results are not themselves tagged classes or None (the
+  method counterpart of the field read). The same backward walk then
+  reaches the formals that bring the whole union in. Without this, the
+  `__new__` failure returns even with the two codegen fixes below.
+- **A class-tag arm's cast was checked against the whole union.** In
+  `MyPath`'s arm, the layout contract asked whether `PurePath` could be
+  read as `MyPath` at the slot (`'PurePath' is blind-cast to 'MyPath' ...
+  member width differs at e85`), because `cg_cast_members` keeps every
+  union member that has a member of that name. An arm runs only on
+  objects of its tag family, so `cg_note_arm_cast` now records only those
+  members (C and LLVM).
+- **The constructor and the dispatch chose different slots.** `MyPath`
+  carries `__pyc_class_name__` twice: the inherited slot e65, untyped in
+  `MyPath`, and its own override's e113, typed. The constructor stored the
+  override into the first live member of that name (e65). The tag arm
+  took the first one with a function type (e113) and called through
+  NULL. Four copies of this lookup now call one function,
+  `cg_method_slot`: the function-typed member, else the first live one.
+
+This also fixed `collections_dict_subclasses`.
+
 After the `array_float_typecodes` fix: 16 of the 19 pass on both backends
 (still failing: `ctypes_struct`, `pathlib_pure`,
 `collections_dict_subclasses`). `make test` 658/0/15. Corpus check sweeps:
 hoist off identical (`check__default__274590eb+b57a868e`); hoist on,
 every verdict unchanged, `richards` 218 -> 221 EntrySets
 (`check__PYC_HOISTCONF_1__274590eb+b57a868e`).
+
+After the `pathlib_pure` fix: 18 of the 19 pass on both backends; only
+`ctypes_struct` fails. `make test` 658/0/15. Corpus check sweeps identical
+to the previous ones, hoist off (`check__default__a066b073+1fabdd08`) and
+on (`check__PYC_HOISTCONF_1__a066b073+1fabdd08`).
 
 ## Same family: a Constant's value read through `ast.walk`
 
