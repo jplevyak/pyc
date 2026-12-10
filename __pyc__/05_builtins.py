@@ -33,6 +33,20 @@ def bin(x): # return integer as string in binary
     x = x >> 1
   return prefix + s
 
+def oct(x): # return integer as string in octal, as bin() does in binary
+  if x < 0:
+    prefix = "-0o"
+    x = -x
+  else:
+    prefix = "0o"
+  if x == 0:
+    return prefix + "0"
+  s = ""
+  while x > 0:
+    s = chr(ord("0") + x % 8) + s
+    x = x >> 3
+  return prefix + s
+
 def exit(status = 0):
     # CPython raises SystemExit, which a program may catch (kanoodle's
     # `except SystemExit: pass` ends each search). This was a hard C exit,

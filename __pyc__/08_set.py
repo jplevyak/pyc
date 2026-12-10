@@ -328,3 +328,131 @@ class set:
 def __pyc_set_from_iterable__(s, other):
   s.update(other)
   return s
+
+# issues/196: frozenset, a class of its own as in CPython (a frozenset is
+# not a set: `isinstance(fs, set)` is False), with set's layout and the
+# methods that do not mutate. Hashable, so it can key a dict, which is what
+# shedskin uses it for.
+#
+# The constructor fills a set and takes over its storage, so the hash
+# probe is not written out a third time; the operators build a set and
+# freeze it, returning a frozenset as CPython's do when the left operand
+# is one (`s | fs` is a set, `fs | s` a frozenset).
+class frozenset:
+  # None, not (): a default is evaluated where the class is defined, and
+  # `()` built an empty tuple in every program, frozenset used or not.
+  def __init__(self, iterable=None):
+    s = set()
+    if iterable is not None:
+      for item in iterable:
+        s.add(item)
+    self._items = s._items
+    self._len = s._len
+    self._index = s._index
+    self._mask = s._mask
+  def copy(self):
+    return self
+  def __pyc_copy__(self):
+    return self
+  def __len__(self):
+    return self._len
+  def __contains__(self, item):
+    if self._mask == 0:
+      return False
+    h = item.__hash__()
+    m = self._mask
+    s = (h ^ (h >> 4) ^ (h >> 11)) & m
+    p = self._index[s]
+    while p:
+      if self._items[p - 1] == item:
+        return True
+      s = (s + 1) & m
+      p = self._index[s]
+    return False
+  # Independent of insertion order, since equal frozensets must hash
+  # equal: each element's hash is mixed on its own and the results are
+  # combined with xor. Like tuple's, not CPython's value.
+  def __hash__(self):
+    h = __pyc_c_call__(int, "_CG_hash_mix", int, 0, int, self._len)
+    i = 0
+    while i < self._len:
+      e = __pyc_c_call__(int, "_CG_hash_mix", int, 1, int, self._items[i].__hash__())
+      h = h ^ __pyc_c_call__(int, "_CG_hash_mix", int, e, int, e >> 17)
+      i += 1
+    return h
+  def __iter__(self):
+    return __set_iter__(self._items, self._len)
+  def __pyc_tolist__(self):
+    r = []
+    i = 0
+    while i < self._len:
+      r.append(self._items[i])
+      i += 1
+    return r
+  def __pyc_to_bool__(self):
+    return self._len != 0
+  def __eq__(self, other):
+    if self._len != other._len:
+      return False
+    for item in self:
+      if not other.__contains__(item):
+        return False
+    return True
+  def __ne__(self, other):
+    return not self.__eq__(other)
+  def difference(self, other):
+    r = set()
+    i = 0
+    while i < self._len:
+      if not other.__contains__(self._items[i]):
+        r.add(self._items[i])
+      i += 1
+    return frozenset(r)
+  def __sub__(self, other):
+    return self.difference(other)
+  def intersection(self, other):
+    r = set()
+    i = 0
+    while i < self._len:
+      if other.__contains__(self._items[i]):
+        r.add(self._items[i])
+      i += 1
+    return frozenset(r)
+  def __and__(self, other):
+    return self.intersection(other)
+  def union(self, other):
+    r = set()
+    i = 0
+    while i < self._len:
+      r.add(self._items[i])
+      i += 1
+    for item in other:
+      r.add(item)
+    return frozenset(r)
+  def __or__(self, other):
+    return self.union(other)
+  def symmetric_difference(self, other):
+    r = set()
+    i = 0
+    while i < self._len:
+      if not other.__contains__(self._items[i]):
+        r.add(self._items[i])
+      i += 1
+    for item in other:
+      if not self.__contains__(item):
+        r.add(item)
+    return frozenset(r)
+  def __xor__(self, other):
+    return self.symmetric_difference(other)
+  def __str__(self):
+    if self._len == 0:
+      return "frozenset()"
+    x = "frozenset({"
+    i = 0
+    while i < self._len:
+      if i:
+        x += ", "
+      x += self._items[i].__repr__()
+      i += 1
+    x += "})"
+    return x

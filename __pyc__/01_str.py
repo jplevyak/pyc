@@ -141,6 +141,102 @@ class str:
   def __format__(self, spec):
     # issues/006: PEP 3101 format-spec mini-language, see int.__format__.
     return __pyc_c_call__(str, "_CG_format_str_spec", str, self, str, spec)
+  # issues/196: str.format on a receiver that is not a literal (a literal's
+  # is lowered at compile time, python_ifa_build_if1.cc's
+  # lower_literal_format, where each argument keeps its own type). Here
+  # every argument comes through one `*args` tuple, so arguments of one
+  # type format and a mix of types is refused by the analysis rather than
+  # boxed. Keyword arguments are not accepted, so a named field raises
+  # KeyError, as CPython does when none is passed. Errors are CPython's.
+  def format(self, *args):
+    out = []
+    n = len(self)
+    i = 0
+    auto = 0
+    numbering = 0  # 1 automatic, 2 manual
+    while i < n:
+      c = self[i]
+      if c == "}":
+        if i + 1 < n and self[i + 1] == "}":
+          out.append("}")
+          i += 2
+          continue
+        raise ValueError("Single '}' encountered in format string")
+      if c != "{":
+        out.append(c)
+        i += 1
+        continue
+      if i + 1 < n and self[i + 1] == "{":
+        out.append("{")
+        i += 2
+        continue
+      if i + 1 == n:
+        raise ValueError("Single '{' encountered in format string")
+      j = i + 1
+      while j < n and self[j] != "}" and self[j] != "!" and self[j] != ":":
+        if self[j] == "{":
+          raise ValueError("unexpected '{' in field name")
+        j += 1
+      name = self[i + 1:j]
+      conv = ""
+      if j < n and self[j] == "!":
+        if j + 1 >= n:
+          raise ValueError("end of string while looking for conversion specifier")
+        conv = self[j + 1]
+        j += 2
+        if j < n and self[j] != ":" and self[j] != "}":
+          raise ValueError("expected ':' after conversion specifier")
+      spec = ""
+      if j < n and self[j] == ":":
+        k = j + 1
+        depth = 0
+        while k < n and (self[k] != "}" or depth):
+          if self[k] == "{":
+            depth += 1
+          elif self[k] == "}":
+            depth -= 1
+          k += 1
+        spec = self[j + 1:k]
+        j = k
+      if j >= n:
+        raise ValueError("expected '}' before end of string")
+      i = j + 1
+      if name == "":
+        if numbering == 2:
+          raise ValueError("cannot switch from manual field specification to automatic field numbering")
+        numbering = 1
+        idx = auto
+        auto += 1
+      elif name.isdigit():
+        if numbering == 1:
+          raise ValueError("cannot switch from automatic field numbering to manual field specification")
+        numbering = 2
+        idx = int(name)
+      elif "." in name or "[" in name:
+        raise ValueError("pyc: attribute or index access in a str.format field of a non-literal format string is not supported")
+      else:
+        raise KeyError(repr(name))  # the convention: args is one string (dict.__getitem__)
+      if idx >= len(args):
+        raise IndexError("Replacement index " + str(idx) + " out of range for positional args tuple")
+      if "{" in spec:
+        raise ValueError("pyc: a nested field in the format spec of a non-literal format string is not supported")
+      v = args[idx]
+      if conv == "":
+        if spec != "":
+          out.append(v.__format__(spec))
+        else:
+          out.append(v.__str__())
+        continue
+      if conv == "r" or conv == "a":
+        s = v.__repr__()
+      elif conv == "s":
+        s = v.__str__()
+      else:
+        raise ValueError("Unknown conversion specifier " + conv)
+      if spec != "":
+        s = s.__format__(spec)
+      out.append(s)
+    return "".join(out)
   def join(self, seq):
     # issues/050: collect once (`seq` may be a generator), then join in one
     # allocation, as bytes.join does. Pairwise `r = r + x` was O(n^2):
@@ -500,6 +596,14 @@ class str:
     if pad <= 0:
       return self
     return (fillchar * pad) + self
+  # CPython's: the zeros go after a leading sign ("-7".zfill(3) is "-07").
+  def zfill(self, width):
+    pad = width - len(self)
+    if pad <= 0:
+      return self
+    if len(self) and (self[0] == "-" or self[0] == "+"):
+      return self[0] + ("0" * pad) + self[1:]
+    return ("0" * pad) + self
   def ljust(self, width, fillchar=" "):
     pad = width - len(self)
     if pad <= 0:

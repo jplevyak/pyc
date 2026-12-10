@@ -663,24 +663,33 @@ static const char *skip_between_string_literals(const char *p) {
 //
 // Folded here at compile time rather than lowered to `__add__` sends:
 // every fragment is a literal, so the result is one constant.
-static Sym *eval_string_pyda(PyDAST *n, PycCompiler &ctx) {
-  const char *s = n->str_val;
-  if (!s || !*s) return make_string("");
-  Vec<char> buf;
-  bool any = false, any_bytes = false;
+// The value of a string literal, every adjacent fragment decoded and
+// concatenated into `buf`. False if it has no fragment at all.
+static bool decode_string_literal(const char *s, Vec<char> &buf, bool *any_bytes, bool *any_fstring) {
+  bool any = false;
+  *any_bytes = *any_fstring = false;
   for (const char *p = s; *p;) {
     const char *cstart, *cend;
     bool is_raw, is_fstring, is_bytes;
     const char *next = scan_string_literal(p, &cstart, &cend, &is_raw, &is_fstring, &is_bytes);
     if (!next) break;
     any = true;
-    any_bytes = any_bytes || is_bytes;
+    *any_bytes = *any_bytes || is_bytes;
+    *any_fstring = *any_fstring || is_fstring;
     int len;
     char *decoded = decode_string_content(cstart, cend, is_raw, &len);
     for (int i = 0; i < len; i++) buf.add(decoded[i]);
     p = skip_between_string_literals(next);
   }
-  if (!any) return make_string(s);  // shouldn't happen
+  return any;
+}
+
+static Sym *eval_string_pyda(PyDAST *n, PycCompiler &ctx) {
+  const char *s = n->str_val;
+  if (!s || !*s) return make_string("");
+  Vec<char> buf;
+  bool any_bytes, any_fstring;
+  if (!decode_string_literal(s, buf, &any_bytes, &any_fstring)) return make_string(s);  // shouldn't happen
   // CPython rejects mixing bytes and str fragments; being permissive
   // here (any `b` prefix wins) keeps this from inventing a new error
   // class for input the grammar already accepted.
@@ -787,6 +796,29 @@ static void scan_fstring_field(const char **pp, const char *end, int lineno,
   *pp = p;
 }
 
+// One replacement field, `{value!conv:spec}`, as a str: str() for no or
+// `!s` conversion, repr() for `!r` (and `!a`, which has no separate ASCII
+// escaping), and `__format__(spec)` for a non-empty spec, applied to the
+// already-converted string when there is also a conversion, in CPython's
+// order. Shared by f-strings and a literal's str.format.
+static Sym *emit_format_field(PycAST *ast, Sym *value, char conv, cchar *spec) {
+  Sym *str_piece = new_sym(ast);
+  cchar *method_name = (conv == 'r' || conv == 'a') ? "__repr__" : "__str__";
+  if (spec && *spec) {
+    Sym *spec_sym = make_string(spec);
+    if (conv) {
+      Sym *converted = new_sym(ast);
+      call_method(&ast->code, ast, value, make_symbol(method_name), converted, 0);
+      call_method(&ast->code, ast, converted, make_symbol("__format__"), str_piece, 1, spec_sym);
+    } else {
+      call_method(&ast->code, ast, value, make_symbol("__format__"), str_piece, 1, spec_sym);
+    }
+  } else {
+    call_method(&ast->code, ast, value, make_symbol(method_name), str_piece, 0);
+  }
+  return str_piece;
+}
+
 // f-strings (PEP 498). Splits the (already prefix/quote-stripped) content
 // into literal runs and `{expr}` fields, decodes each literal run through
 // decode_string_content (with `{{`/`}}` collapsed to a literal brace first),
@@ -838,21 +870,7 @@ static void build_fstring_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
         scan_fstring_field(&p, end, ctx.lineno, &expr_src, &conv, &spec);
         PycAST *e_ast = build_fstring_subexpr_pyda(expr_src, ctx.lineno, ctx);
         if1_gen(if1, &ast->code, e_ast->code);
-        Sym *str_piece = new_sym(ast);
-        cchar *method_name = (conv == 'r' || conv == 'a') ? "__repr__" : "__str__";
-        if (spec && *spec) {
-          Sym *spec_sym = make_string(spec);
-          if (conv) {
-            Sym *converted = new_sym(ast);
-            call_method(&ast->code, ast, e_ast->rval, make_symbol(method_name), converted, 0);
-            call_method(&ast->code, ast, converted, make_symbol("__format__"), str_piece, 1, spec_sym);
-          } else {
-            call_method(&ast->code, ast, e_ast->rval, make_symbol("__format__"), str_piece, 1, spec_sym);
-          }
-        } else {
-          call_method(&ast->code, ast, e_ast->rval, make_symbol(method_name), str_piece, 0);
-        }
-        fstring_append_piece(ast, ctx, &result, str_piece);
+        fstring_append_piece(ast, ctx, &result, emit_format_field(ast, e_ast->rval, conv, spec));
         continue;
       }
       lit.add(*p);
@@ -862,6 +880,114 @@ static void build_fstring_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
     frag = skip_between_string_literals(after);
   }
   ast->rval = result ? result : make_string("");
+}
+
+// issues/196: `"literal".format(args)`, lowered at compile time like an
+// f-string: the format string is a constant, so its fields and the
+// argument each one names are known here, and each argument keeps its own
+// type (a run-time str.format would see every argument through one
+// `*args` tuple). Returns false, leaving the call to the run-time
+// str.format, for anything CPython resolves or rejects only at run time:
+// an attribute or index in a field name (`{0.x}`, `{a[1]}`), a nested
+// field in a spec, auto and manual numbering mixed, a stray brace, or a
+// field with no argument -- CPython's ValueError, IndexError or KeyError
+// then comes from the run-time method. Arguments are already evaluated,
+// in order, once each, as CPython evaluates them; extra ones are ignored,
+// as CPython ignores them.
+static bool lower_literal_format(PyDAST *lit, Vec<PyDAST *> &pos_args, Vec<PyDAST *> &kw_keys,
+                                 Vec<PyDAST *> &kw_vals, PycAST *ast, PycCompiler &ctx) {
+  if (!lit || lit->kind != PY_string || !lit->str_val) return false;
+  Vec<char> buf;
+  bool any_bytes, any_fstring;
+  if (!decode_string_literal(lit->str_val, buf, &any_bytes, &any_fstring) || any_bytes || any_fstring)
+    return false;
+  const char *p = buf.v, *end = buf.v + buf.n;
+  struct Piece {
+    const char *lit;
+    int lit_len;
+    Sym *value;
+    char conv;
+    cchar *spec;
+  };
+  Vec<Piece> pieces;
+  Vec<char> run;
+  auto flush = [&]() {
+    if (!run.n) return;
+    char *t = (char *)MALLOC(run.n + 1);
+    memcpy(t, run.v, run.n);
+    t[run.n] = 0;
+    pieces.add(Piece{t, run.n, nullptr, 0, nullptr});
+    run.clear();
+  };
+  int auto_next = 0;
+  bool used_auto = false, used_manual = false;
+  while (p < end) {
+    char c = *p;
+    if (c == '}') {
+      if (p + 1 < end && p[1] == '}') { run.add('}'); p += 2; continue; }
+      return false;  // Single '}' encountered
+    }
+    if (c != '{') { run.add(c); p++; continue; }
+    if (p + 1 < end && p[1] == '{') { run.add('{'); p += 2; continue; }
+    p++;
+    const char *name = p;
+    while (p < end && *p != '}' && *p != '!' && *p != ':') {
+      if (*p == '.' || *p == '[' || *p == '{') return false;
+      p++;
+    }
+    int name_len = (int)(p - name);
+    char conv = 0;
+    if (p < end && *p == '!') {
+      if (p + 1 >= end || !strchr("rsa", p[1])) return false;
+      conv = p[1];
+      p += 2;
+      if (p < end && *p != ':' && *p != '}') return false;
+    }
+    cchar *spec = nullptr;
+    if (p < end && *p == ':') {
+      const char *sp = ++p;
+      while (p < end && *p != '}') {
+        if (*p == '{') return false;  // a nested field in the spec
+        p++;
+      }
+      char *t = (char *)MALLOC(p - sp + 1);
+      memcpy(t, sp, p - sp);
+      t[p - sp] = 0;
+      spec = t;
+    }
+    if (p >= end || *p != '}') return false;
+    p++;
+    Sym *value = nullptr;
+    if (!name_len) {
+      if (used_manual || auto_next >= pos_args.n) return false;
+      used_auto = true;
+      value = getAST(pos_args[auto_next++], ctx)->rval;
+    } else if (isdigit((unsigned char)*name)) {
+      int k = 0;
+      for (int j = 0; j < name_len; j++) {
+        if (!isdigit((unsigned char)name[j]) || k > 100000) return false;
+        k = k * 10 + (name[j] - '0');
+      }
+      if (used_auto || k >= pos_args.n) return false;
+      used_manual = true;
+      value = getAST(pos_args[k], ctx)->rval;
+    } else {
+      cchar *key = cannonicalize_string(std::string(name, name_len).c_str());
+      for (int j = 0; j < kw_keys.n && !value; j++)
+        if (cannonicalize_string(kw_keys[j]->str_val) == key) value = getAST(kw_vals[j], ctx)->rval;
+      if (!value) return false;
+    }
+    flush();
+    pieces.add(Piece{nullptr, 0, value, conv, spec});
+  }
+  flush();
+  Sym *result = nullptr;
+  for (auto &pc : pieces) {
+    Sym *piece = pc.value ? emit_format_field(ast, pc.value, pc.conv, pc.spec) : make_string(pc.lit, pc.lit_len);
+    fstring_append_piece(ast, ctx, &result, piece);
+  }
+  ast->rval = result ? result : make_string("");
+  return true;
 }
 
 static Sym *emit_make_dict(PycCompiler &ctx, PycAST *ast, Code **code, Sym *dict_cls_sym) {
@@ -5180,6 +5306,14 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           if ((star_val || dstar_val) && pending_member && qual_fn)
             fail("error line %d: '*' and '**' unpacking in a call of a classmethod is not supported (issues/182)",
                  ctx.lineno);
+          // issues/196: `"literal".format(...)`, with no `*`/`**` unpacking.
+          if (pending_member && i == 2 && !star_val && !dstar_val && !qual_cls &&
+              n->children[0]->kind == PY_string && pending_sym == make_symbol("format") &&
+              lower_literal_format(n->children[0], pos_args, kw_keys, kw_vals, ast, ctx)) {
+            cur_val = ast->rval;
+            pending_member = false;
+            continue;
+          }
           // struct calls with a constant format, and an array with a constant
           // float typecode (issues/214), by the callee's symbol: the bare
           // name for `pack(...)`, the module member for `struct.pack(...)`.

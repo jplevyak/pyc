@@ -104,7 +104,7 @@ generated code.
   exception check follows a subscript send). The metamethod tests
   membership first, because a dict read of a missing key does not raise at
   all (also 175).
-- `str.format` of a member and `format()` are not supported for any object.
+- `format()` is not supported for any object. (`str.format` works since 2026-12-09, issues/196.)
   `f"{m}"` and `"%s" % m` work.
 - An enum's `__init__` on a tuple value is called with the elements by
   index (the tuple display's length is known). `m.__init__(*value)` hit

@@ -106,6 +106,15 @@ class NameError(Exception):
 class NotImplementedError(Exception):
   pass
 
+# The import system's errors. pyc resolves imports at compile time, so it
+# never raises these itself; a program raises and catches them (shedskin's
+# module finder raises ModuleNotFoundError, its caller catches ImportError).
+class ImportError(Exception):
+  pass
+
+class ModuleNotFoundError(ImportError):
+  pass
+
 class OSError(Exception):
   pass
 

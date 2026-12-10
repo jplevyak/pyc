@@ -23,6 +23,23 @@ argv = _get_argv()
 
 maxsize = 9223372036854775807
 
+# CPython's sys.path[0] is the running script's directory, and the rest is
+# the interpreter's module search path. A compiled program has no search
+# path (pyc resolves every import at compile time), so it is the one entry
+# that has an analogue here: the executable's directory, "" when argv[0]
+# has no directory part (as CPython's is "" for an interactive or -c run).
+# shedskin's config loops over it to find its own lib/ (issues/196).
+def _get_path():
+    a0 = argv[0] if len(argv) else ""
+    i = a0.rfind("/")
+    if i < 0:
+        return [""]
+    if i == 0:
+        return ["/"]
+    return [a0[:i]]
+
+path = _get_path()
+
 def exit(status=0):
     # CPython raises SystemExit; see the builtin exit (__pyc__/05_builtins.py).
     raise SystemExit(status)

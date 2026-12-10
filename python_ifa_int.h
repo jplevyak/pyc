@@ -131,6 +131,9 @@ class PycCompiler : public PycCallbacks {
   HashMap<cchar *, StringHashFns, int> pending_uses;
   HashMap<cchar *, StringHashFns, int> bound_names;
   Vec<cchar *> pending_order;  // deterministic report order
+  // The file of that first use: the report runs after the module that
+  // imported it, so the module current then is the wrong one.
+  HashMap<cchar *, StringHashFns, cchar *> pending_files;
   // issues/113: import failures, reported BEFORE the undefined-name
   // pass. An import that cannot be satisfied was silently dropped, and
   // the user saw the consequence -- "name 'entry' is not defined" --

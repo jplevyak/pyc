@@ -1157,7 +1157,7 @@ static bool is_unimplemented_builtin(cchar *name) {
   static cchar *kNames[] = {
       "divmod", "property", "EOFError", "staticmethod", "classmethod", "eval", "exec", "compile",
       "globals", "locals", "vars", "dir", "setattr", "delattr", "callable",
-      "memoryview", "frozenset", "bytearray", "complex", "format", "hash", "id", "iter", "next",
+      "memoryview", "bytearray", "complex", "format", "hash", "id", "iter", "next",
       "object", "repr", "reversed", "slice", "super", "OverflowError", "RecursionError",
       "NotImplementedError", "UnicodeDecodeError", "FileNotFoundError", "PermissionError", nullptr};
   for (int i = 0; kNames[i]; i++)
@@ -1181,7 +1181,8 @@ int report_undefined_names(PycCompiler &ctx) {
   for (cchar *name : ctx.pending_order) {
     if (!name || ctx.bound_names.get(name)) continue;
     int line = ctx.pending_uses.get(name);
-    cchar *file = ctx.mod && ctx.mod->filename ? ctx.mod->filename : ctx.filename;
+    cchar *file = ctx.pending_files.get(name);
+    if (!file) file = ctx.mod && ctx.mod->filename ? ctx.mod->filename : ctx.filename;
     if (is_unimplemented_builtin(name))
       fprintf(stderr, "%s:%d: error: builtin '%s' is not supported by pyc\n", file ? file : "?", line, name);
     else
@@ -1189,6 +1190,7 @@ int report_undefined_names(PycCompiler &ctx) {
     ++n;
   }
   ctx.pending_uses.clear();
+  ctx.pending_files.clear();
   ctx.bound_names.clear();
   ctx.pending_order.clear();
   // Exit the way every other frontend error does. Returning a code here
@@ -1223,6 +1225,7 @@ PycSymbol *make_PycSymbol(PycCompiler &ctx, cchar *n, PYC_SCOPINGS scoping) {
         // report it.
         if (strcmp(name, "_") && !ctx.in_kwarg_key && !ctx.pending_uses.get(name)) {
           ctx.pending_uses.put(name, ctx.lineno);
+          ctx.pending_files.put(name, ctx.mod && ctx.mod->filename ? ctx.mod->filename : ctx.filename);
           ctx.pending_order.add(name);
         }
         unresolved_use = true;
