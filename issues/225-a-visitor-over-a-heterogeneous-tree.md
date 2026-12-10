@@ -691,14 +691,58 @@ Results:
   EntrySet.
 
 **The ast.py visitor, re-measured** (`--strict`, both backends). Neither
-program compiles yet, but neither fails by running out of time any more:
+program compiled at first, though neither failed by running out of time:
 
-- the `Counter` program fails in 23 s with issues/219's `the attribute
+- the `Counter` program failed in 23 s with issues/219's `the attribute
   name is not known at compile time` at `visit`'s
   `getattr(self, "visit_" + node.__class__.__name__)`;
 - the `ast.walk` program (`isinstance(node.value, str)` over every node)
   fails in 20 s with `field type mismatch reading a union receiver's
   'value' field (ifa/206)`.
+
+### The `Counter` visitor compiles (2026-12-09)
+
+The analysis was not wrong; the stall guard stopped it early. With
+`IFA_STALL_LIMIT=400 IFA_NONIMPROVE_LIMIT=400` FA converged at pass 59 with
+0 violations, and the program printed `4` on both backends. By default the
+guard stopped at pass 51 with 31 violations. Those included `visit`
+contours each holding one class but still typing `method` as the generic
+`str`, because they were made in the last passes and never settled.
+
+The per-pass trace shows WAVES. Violations fall to a plateau (3 at passes
+7-10), a split acts on them, and the next wave reaches code the analysis
+had not seen: 66 functions never reached before at pass 11 (violations 3
+-> 1054), 2 more at pass 39. The guard measured every later pass against
+the pass-7 best of 3, so all of them counted as non-improving, and the
+counter reached its limit of 32. A violation count compares only across
+passes over the same code. The guard's baseline now restarts when a pass
+reaches a function for the first time, which is bounded by the number of
+functions.
+
+Result: the `Counter` program compiles under `--strict` in 32 s by default
+and prints CPython's `4` on both backends. `make test` 658/0/15; corpus
+check sweep `check__default__0486d155+3106fd6a` identical to
+`check__default__0486d155+9902e2f4`.
+
+### `ast.walk` with a Constant's value: still open
+
+Reading `node.value` inline over the whole walk is a genuine mixed-basic
+union on one loop variable (`str`, `int`, `float`, ... in the same `node`),
+and `--strict` refuses it. The issue's verification form reads it through
+a function, `kind(node)`. That also fails (64 s C, 169 s LLVM; `field type
+mismatch reading a union receiver's 'value' field (ifa/206)`):
+
+- The correlated-field exemption does reach `kind`'s `node` from pass 13
+  (`value` is `str` in one Constant CreationSet and `int64` in another),
+  so it is no longer hoisted. But `kind(node)` has one call site, in a
+  loop, so one edge brings all 121 types and stage 0 has nothing to split.
+- The run hits the pass cap (pass 103), with plateaus at 3, 166 and 28
+  violations lasting 15-40 passes each. The stall guard never counts them:
+  a backtrack nominates on almost every pass, and ifa/152's rule ("a pass
+  following a BACKTRACK nomination is still settling") suspends the
+  non-improving count. A backtrack that repeats the same nomination on a
+  plateau is futile, yet it holds the guard off indefinitely. That is the
+  next defect to fix here, separate from the Constant's value split.
 
 ## Same family: a Constant's value read through `ast.walk`
 
