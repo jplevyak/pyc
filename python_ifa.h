@@ -111,6 +111,11 @@ class PycModule : public gc {
   PycCompiler *ctx;
   bool is_builtin;
   bool built_if1;
+  // issues/196: the module's top-level code is the body of `init_fn`, run
+  // once, on the first import that executes, as in CPython: `init_flag`
+  // (False until then) guards it. Every import site calls `init_fn`.
+  Sym *init_fn = nullptr;
+  Sym *init_flag = nullptr;
   // issues/113: loaded as <dir>/__init__.py. PEP 328 resolves a relative
   // import against the module's PACKAGE, which for a package is itself
   // and for a plain module is its parent.

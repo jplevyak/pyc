@@ -243,6 +243,41 @@ Risk: compile time (othello3, far smaller, takes about 170 s). Measure
 exceeds about 30 minutes or memory, analysis scale is the next issue, ahead
 of features.
 
+*Phase (1), 2026-12-09.* The driver is `shedskin_port/phase1.py`. It runs
+`pre_analyze` and prints, per module, the number of functions, classes,
+globals and lambdas the visitor found. Under CPython: `sieve` gives
+builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
+
+- The frontend first stopped on four missing names. `oct`, `ImportError`,
+  `ModuleNotFoundError` and `frozenset` are now builtins, and so are
+  `str.zfill` and `sys.path`. Then `str.format`, which did not exist:
+  shedskin calls it 33 times, 26 of them on a literal. A literal's
+  `.format(...)` is lowered at compile time like an f-string; any other
+  receiver goes to a run-time `str.format` over `*args` of one type
+  (`tests/str_format.py`, `frozenset_basic.py`, `oct_and_import_errors.py`).
+- Then about 80 cascading "has no type" errors, from one cause: a module
+  first imported inside a function body was initialized only by that
+  function. `error.error()` does `from . import infer`, so `infer`,
+  `utils`, `graph` and `log` never ran. An imported module's code is now
+  a function, run once on the first import that executes, as in CPython
+  (PYTHON_FRONTEND.md §6.5, `tests/import_runs_once.py`). The corpus
+  check sweep `check__default__3e8ab9f0+aff69568` has every verdict
+  unchanged from `d5e9d6e6+01d3955e`. Contours: EntrySets +1.8% and
+  CreationSets +2.6%, each program's share of the new builtins' method
+  values; shapes unchanged; one container CreationSet more in each
+  program that imports `sys` (`sys.path`).
+- With every module initialized, analysis reaches all of shedskin. It
+  converges in 663 s, 5.4 GB, under the stop condition. The remaining
+  errors are typing and library gaps: `str.rsplit` (missing),
+  `sorted(ERRORS, key=lambda x: ...)` over a set of tuples, and
+  `graph.py`'s `_mv` global, which `getmv` reads inside a
+  `try`/`except NameError` before `setmv` binds it.
+
+The probe ran on a scratch copy of the port with two stubs, neither in
+the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
+`pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and
+`frozenset(` replaced by `set(` before `frozenset` existed.
+
 **Step 5 (optional): no CPython at run time.** pyc's own parser
 (`python.g`) emits the same serialization behind a primitive; the reader is
 unchanged.

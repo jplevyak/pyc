@@ -403,6 +403,13 @@ Major shapes it emits:
 - `PY_power` → handles `**` via repeated `__mul__` or specialised
   shape. Note the project-memory bug fix: `ast->rval = cur_val` must
   always update, not just when null (`build_if1_pyda` `PY_power`).
+- `"literal".format(...)` → `lower_literal_format`, at the `PY_call`
+  trailer (issues/196): the format string is a constant, so each field is
+  emitted as an f-string field is (`emit_format_field`) and each argument
+  keeps its own type. It declines whatever CPython resolves or rejects
+  only at run time (`{0.x}`, a nested spec field, mixed numbering, a stray
+  brace, a missing argument), and the call goes to the run-time
+  `str.format` (`__pyc__/01_str.py`), which takes `*args` of one type.
 
 The pass produces:
 - `Code` trees attached via `PycAST::code` / `PyDAST::code`.
@@ -540,13 +547,48 @@ element or the iterable) takes its nesting depth from the enclosing
 function. Counting the comprehension made the depth one more than the
 lambda's display and crashed `make_AVar` (issues/207).
 
+**An imported module's top-level code is a function, run once**
+(issues/196, 2026-12-09). `build_one_module_if1` builds it, the first time
+the module is reached, into `PycModule::init_fn`:
+
+```
+if init_flag: pass
+else: init_flag = True; <module attributes>; <module code>
+```
+
+and every import site calls `init_fn`. So a module initializes on the
+first import that EXECUTES, once, as in CPython. Each `init_flag` is set
+to False before anything runs (`ast_to_if1_extend`, ahead of
+`build_init`). The main module and the builtin module stay inline in
+`__main__`; each runs once, first. A package chain initializes outermost
+first (`a`, then `a.b`), for `from a.b import c` too.
+
+It used to be spliced into the first import site BUILT. In a function
+body, that made the module run only when the function did (and on every
+call of it), and a later top-level import emitted nothing, so the
+module's globals had no type: shedskin's `error.error()` imports `infer`
+that way, and `infer`, `utils`, `graph` and `log` were never initialized.
+
+A module's unhandled-exception label (`ctx.module_unhandled`) is saved
+and cleared around each module body, so a label the importer allocated
+is never placed in another module's function. A raise during import
+still reaches the module's own unhandled block (the program exits); in
+CPython the importer could catch it.
+
 **Circular imports.** `import_file` registers the module before running
 `build_syms` on it, so a module that imports one already on the stack
-finds it. Pass 2 does the same: `build_one_module_if1` marks
-`built_if1` before building, not after, or `pk` importing `pk.sub`
-importing `pk` recursed until the stack overflowed. A name read at call
-time works; one read while the other module is still running sees the
-value bound later, where CPython raises `AttributeError` (issues/204).
+finds it. Pass 2 does the same: `build_one_module_if1` creates the
+module's `init_fn` and marks `built_if1` before building its body, so an
+import inside the cycle calls a function that exists, and finds the flag
+already set: the module is partly initialized, as in CPython. A name read
+at call time works; one read while the other module is still running sees
+the value bound later, where CPython raises `AttributeError` (issues/204).
+
+**`m.G` is a load.** A read of a module data global through the module,
+`m.G`, copies it into a temp at that point, as a read of a plain `G` does
+(ifa/031). It was read where the enclosing send ran, so
+`print(m.count, m.bump())` printed the bumped count. A check by identity
+on the callee (`struct.pack(...)`'s lowering) still sees the member Sym.
 
 ---
 

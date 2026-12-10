@@ -219,6 +219,9 @@ class PycCompiler : public PycCallbacks {
   Vec<PycTryFrame> try_stack;  // enclosing trys (see PycTryFrame)
   Vec<Sym *> handler_exc;      // innermost handler's saved exception temp (bare re-raise)
   Label *module_unhandled;     // per-module unhandled-exception block, lazily allocated
+  // issues/196: every imported module's init_flag, set to False before
+  // any code runs (ast_to_if1_extend).
+  Vec<Sym *> module_init_flags;
 
   // --- Accessors (formerly PycContext methods) ---
   bool is_builtin() { return mod->is_builtin; }

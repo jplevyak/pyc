@@ -277,6 +277,10 @@ static void build_import_syms(char *sym, char *as, char *from, PycCompiler &ctx)
   // bucket C -- the module-import subsystem). `import X` (no `from`)
   // is the module-object case, handled separately.
   if (from) {
+    // issues/196: `from a.b.c import L` imports the packages `a` and `a.b`
+    // first, as `import a.b.c` does (build_import_if1 initializes them,
+    // outermost first), and binds each as its parent's attribute.
+    if (strchr(mod, '.')) import_package_chain(mod, ctx);
     PycScope *modscope = m->ctx->saved_scopes.get(m->pymod);
     if (modscope) {
       if (!sym) {

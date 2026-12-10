@@ -1,0 +1,13 @@
+start
+before first call
+init initorder_pkg
+init lazy
+1 2
+x 2 3
+init cyc_a
+init cyc_b
+b a
+init initorder_pkg.sub
+init initorder_pkg.sub.leaf
+leaf
+end

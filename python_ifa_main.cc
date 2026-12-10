@@ -789,6 +789,14 @@ int ast_to_if1_extend(Vec<PycModule *> &all_mods, BaselineIF1State bl) {
   }
   finalize_types(if1);
   if (test_scoping) exit(0);
+  // issues/196: every imported module's init_flag is False before
+  // anything runs, the builtin module included.
+  {
+    Code *pre = nullptr;
+    for (Sym *f : ctx->module_init_flags) if1_move(if1, &pre, sym_false, f);
+    if1_gen(if1, &pre, code);
+    code = pre;
+  }
   enter_scope(all_mods[0]->pymod, *ctx);
   build_init(code);
   exit_scope(*ctx);

@@ -66,34 +66,73 @@ static char *pyda_trim(const char *s) {
   return r;
 }
 
+// issues/196: an imported module's top-level code runs once, on the first
+// import that EXECUTES, as in CPython. It is the body of a function,
+// `init_fn`, which every import site calls:
+//
+//   if init_flag: pass
+//   else: init_flag = True; <module attributes>; <module code>
+//
+// It used to be spliced into the first import site BUILT. When that site
+// was in a function body, the module ran only if the function did (and on
+// every call of it), and a later top-level import of the same module
+// emitted nothing, so its globals had no type: shedskin's `error.error()`
+// does `from . import infer`, and `infer`, `utils`, `graph` and `log` were
+// never initialized. The flag is set before the code runs, so a circular
+// import finds the module partly initialized, as CPython's does; that is
+// also why the function exists before its body is built.
 static void build_one_module_if1(PycModule *m, PycCompiler &ctx) {
-  if (m->built_if1) return;
-  // A circular import (`pk/__init__.py` imports `pk.sub`, which imports
-  // `pk`) reaches this again for a module whose IF1 is still being built.
-  // CPython hands the second importer the partly initialized module; here
-  // that is the module already on this stack, so mark it before building,
-  // not after. Marking it after recursed until the stack overflowed.
-  m->built_if1 = true;
-  // ctx.node is the import statement node whose ast->code the enclosing
-  // statement loop consumes; the module builders below re-point ctx.node
-  // at the imported module's scope node (enter_scope(PyDAST*)) without
-  // restoring, so a second import in the same statement (`import a, b`)
-  // would splice b's code into a's dead module PycAST. Restore it.
-  void *saved_node = ctx.node;
-  Code **c = &getAST((PyDAST *)ctx.node, ctx)->code;
-  // issues/113: point ctx.mod at the module being built, the way
-  // build_syms does. Imports INSIDE m are lowered during the call
-  // below, and a relative one (`from .camera import Camera`) resolves
-  // against the importing module's package -- so a stale ctx.mod
-  // resolved `.camera` against the wrong package and reported
-  // "cannot find module 'camera'". build_syms got this right, which
-  // is why symbol building succeeded and only IF1 failed.
-  PycModule *saved_mod = m->ctx->mod;
-  m->ctx->mod = m;
-  build_module_attributes_if1(m, *m->ctx, c);
-  build_if1_module_pyda(m->pymod, *m->ctx, c);
-  m->ctx->mod = saved_mod;
-  ctx.node = saved_node;
+  PycAST *site = getAST((PyDAST *)ctx.node, ctx);
+  Code **c = &site->code;
+  if (!m->built_if1) {
+    m->built_if1 = true;
+    PycCompiler &mctx = *m->ctx;
+    PycAST *mast = getAST(m->pymod, mctx);
+    char ident[400], name[512];
+    snprintf(ident, sizeof(ident), "%s", m->name ? m->name : "module");
+    for (char *q = ident; *q; q++)
+      if (!isalnum((unsigned char)*q)) *q = '_';
+    snprintf(name, sizeof(name), "__pyc_init_%s__", ident);
+    Sym *fn = new_sym(mast, cannonicalize_string(name), 1);
+    fn->is_fun = 1;
+    fn->cont = new_sym(mast);
+    // A return variable holding None, as a function that falls off its end
+    // has; `ret = sym_nil` itself (build_init's way) typed the C function
+    // int64 and made it `return NULL`, a -Wnull-conversion warning.
+    fn->ret = new_sym(mast);
+    m->init_fn = fn;
+    m->init_flag = new_global(mast, cannonicalize_string(dupstrs("__pyc_inited_", ident, "__")));
+    ctx.module_init_flags.add(m->init_flag);
+    // The builders below re-point ctx.node at the module's scope node
+    // without restoring it; a second import in the same statement
+    // (`import a, b`) would otherwise build into a's PycAST. And a
+    // module's unhandled-exception label is per module: one the importer
+    // has already allocated must not be placed in this module's code.
+    void *saved_node = ctx.node;
+    Label *saved_unhandled = mctx.module_unhandled;
+    mctx.module_unhandled = nullptr;
+    // issues/113: point ctx.mod at the module being built, the way
+    // build_syms does. Imports INSIDE m are lowered during the build
+    // below, and a relative one (`from .camera import Camera`) resolves
+    // against the importing module's package.
+    PycModule *saved_mod = mctx.mod;
+    mctx.mod = m;
+    Code *init = nullptr;
+    if1_move(if1, &init, sym_true, m->init_flag, mast);
+    build_module_attributes_if1(m, mctx, &init);
+    build_if1_module_pyda(m->pymod, mctx, &init);
+    mctx.mod = saved_mod;
+    mctx.module_unhandled = saved_unhandled;
+    ctx.node = saved_node;
+    Code *body = nullptr;
+    if1_if(if1, &body, nullptr, m->init_flag, nullptr, nullptr, init, nullptr, nullptr, mast);
+    if1_move(if1, &body, sym_nil, fn->ret, mast);
+    if1_send(if1, &body, 4, 0, sym_primitive, sym_reply, fn->cont, fn->ret)->ast = mast;
+    if1_closure(if1, fn, body, 1, &fn);
+  }
+  Code *send = if1_send1(if1, c, site);
+  if1_add_send_arg(if1, send, m->init_fn);
+  if1_add_send_result(if1, send, new_sym(site));
 }
 
 static void build_import_if1(char *sym, char *as, char *from, PycCompiler &ctx) {
@@ -123,19 +162,21 @@ static void build_import_if1(char *sym, char *as, char *from, PycCompiler &ctx) 
   // internal invariant: emit a clean diagnostic instead of SIGABRT.
   if (!m) fail("error line %d, cannot find module '%s' (no '%s.py' on the search path; "
                "pyc does not yet provide this module)", ctx.lineno, mod, mod);
-  build_one_module_if1(m, ctx);
-  // issues/113: `import a.b` needs IF1 for every module in the chain --
-  // `m` is only the deepest one, and `a` (the package) holds the
-  // attribute bindings that reach it.
-  if (!from) {
+  // issues/113: `import a.b` needs every module in the chain -- `m` is
+  // only the deepest one, and `a` (the package) holds the attribute
+  // bindings that reach it. issues/196: and CPython initializes them
+  // outermost first, for `from a.b import c` as well: `a`, then `a.b`.
+  {
     char *buf = dupstr(mod);
     for (char *d = strchr(buf, '.'); d; d = strchr(d + 1, '.')) {
       char saved = *d;
       *d = 0;
-      if (PycModule *pm = get_module(buf, ctx)) build_one_module_if1(pm, ctx);
+      PycModule *pm = get_module(buf, ctx);
+      if (pm && pm != m) build_one_module_if1(pm, ctx);
       *d = saved;
     }
   }
+  build_one_module_if1(m, ctx);
   // issues/113: `from PKG import SUB` where SUB is a submodule binds a
   // marker for PKG.SUB (build_import_syms), and that module needs its
   // own IF1 built too -- `m` above is only the package.
@@ -5134,6 +5175,10 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       bool pending_member = false;
       Sym *pending_sym = nullptr;
       Sym *module_global_target = nullptr;  // `m.G` as a store target
+      // issues/196: `m.G`'s member Sym itself, for a check by identity on
+      // the call that follows (struct.pack): cur_val is then its load.
+      Sym *module_member = nullptr;
+      int module_member_at = -1;
       // `open(...).method(...)`: the file is only a temporary, and CPython
       // closes it as soon as that call returns (its reference count drops to
       // zero), so a later open of the same path sees everything it wrote.
@@ -5176,6 +5221,18 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
               // leave ast->sym unset, and the assignment's if1_move asserted
               // (othello2_check's `othello2.NODES = 0`).
               if (n->ctx == PY_STORE && i == n->children.n - 1) module_global_target = cur_val;
+              // issues/196: a READ of a module data global is a load at
+              // this point, as PY_name's read of `G` is (ifa/031). Without
+              // it `m.G` was read where the enclosing send ran, after any
+              // argument to its right: `print(m.count, m.bump())` printed
+              // the bumped count.
+              else if (is_module_data_var(cur_val)) {
+                module_member = cur_val;
+                module_member_at = i;
+                Sym *t = new_sym(ast);
+                if1_move(if1, &ast->code, cur_val, t, ast);
+                cur_val = t;
+              }
               continue;
             }
           }
@@ -5318,7 +5375,9 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // float typecode (issues/214), by the callee's symbol: the bare
           // name for `pack(...)`, the module member for `struct.pack(...)`.
           if (!pending_member && !star_val && !dstar_val) {
-            Sym *callee = (i == 1 && n->children[0]->kind == PY_name) ? atom_ast->sym : cur_val;
+            Sym *callee = (i == 1 && n->children[0]->kind == PY_name) ? atom_ast->sym
+                          : module_member_at == i - 1                       ? module_member
+                                                                            : cur_val;
             if (lower_struct_call(callee, pos_args, kw_keys, ast, ctx)) {
               cur_val = ast->rval;
               continue;
