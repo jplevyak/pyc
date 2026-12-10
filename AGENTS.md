@@ -558,7 +558,7 @@ Two rules follow, and they are the ones to reach for first next time:
   split — shedskin's `virtualvars`. `richards`' four `Task` subclasses are
   that case, and splitting them is what broke it. Only a union of *unrelated*
   classes is a precision failure. Stage 0 does this by default since 2026-12-09 (the
-  hoist, [issues/225](issues/225-a-visitor-over-a-heterogeneous-tree.md)):
+  hoist, [issues/225](issues/closed/225-a-visitor-over-a-heterogeneous-tree.md)):
   it declines such a confluence and splits it only on a demand.
   ast_bridge's analysis took over 1400 s when partitioning ran on a
   positional formal instead of the method's own `self` (`Sym::self`).

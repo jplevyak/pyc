@@ -77,7 +77,7 @@ so that work serving both goals comes first.
 | 2 | ~~[220](closed/220-a-tuple-that-carries-its-class.md): a tuple CreationSet that carries its class: `typing.NamedTuple`, `collections.namedtuple` with constant fields ([196](196-compiling-shedskin-with-pyc.md) item 4, [217](217-which-library-gaps-are-necessarily-dynamic.md) fix 2)~~ (closed 2026-12-06) | both goals need it | shedskin `python.py:560`; NamedTuple, namedtuple |
 | 3 | ~~[221](221-subclasses-of-int-str-and-dict.md), the `dict` half: `Counter`, `OrderedDict`, `defaultdict` as subclasses of `dict`~~ (done 2026-12-06) | shedskin uses `collections.defaultdict` (`infer.py:1741`) | `Counter`, `OrderedDict`, `defaultdict` |
 | 4 | shedskin's remaining imports: ~~`platform`, `importlib.util.decode_source`, `subprocess` (`run`, `check_output`)~~ (done 2026-12-06), then `shutil`, `glob` ([196](196-compiling-shedskin-with-pyc.md) item 3). One program mixing a list and a str command compiles since [222](closed/222-one-exception-class-with-two-field-types.md) | porting | shedskin's `__init__`, `config`, `makefile` |
-| 5 | the `ast` module: CPython's node classes and a parser producing them ([196](196-compiling-shedskin-with-pyc.md) item 1). Plan of 2026-12-08 in 196: CPython parses and serializes, a generated `pyc_lib/ast.py` reads it; a port tree replaces `commandline()`. Step 0 done ([closed/223](closed/223-dispatch-on-an-argument-every-clone-folded.md), [closed/224](closed/224-an-undecidable-isinstance-is-not-a-demand.md): `Constant.value` reads compile as written). Steps 1 and 2 done 2026-12-08: [shedskin_port/](../shedskin_port/README.md) (a CPython no-op on all 77 programs) and the generated `pyc_lib/ast.py` (`tests/ast_bridge.py`). Next is [225](225-a-visitor-over-a-heterogeneous-tree.md), `NodeVisitor` over ~60 node classes | the largest item, and the one that decides whether shedskin compiles at all; 1 to 4 pay off either way | shedskin's parse, then its analysis (196 item 5) |
+| 5 | the `ast` module: CPython's node classes and a parser producing them ([196](196-compiling-shedskin-with-pyc.md) item 1). Plan of 2026-12-08 in 196: CPython parses and serializes, a generated `pyc_lib/ast.py` reads it; a port tree replaces `commandline()`. Step 0 done ([closed/223](closed/223-dispatch-on-an-argument-every-clone-folded.md), [closed/224](closed/224-an-undecidable-isinstance-is-not-a-demand.md): `Constant.value` reads compile as written). Steps 1 and 2 done 2026-12-08: [shedskin_port/](../shedskin_port/README.md) (a CPython no-op on all 77 programs) and the generated `pyc_lib/ast.py` (`tests/ast_bridge.py`). [closed/225](closed/225-a-visitor-over-a-heterogeneous-tree.md) (closed 2026-12-09): `NodeVisitor` over a real tree compiles. Next is one real shedskin pass through `pyc_lib/ast.py`, and [226](226-a-constants-value-over-the-whole-ast-walk.md) if that pass reads a Constant's value over a whole walk | the largest item, and the one that decides whether shedskin compiles at all; 1 to 4 pay off either way | shedskin's parse, then its analysis (196 item 5) |
 | 6 | [221](221-subclasses-of-int-str-and-dict.md), the `int` and `str` half ([217](217-which-library-gaps-are-necessarily-dynamic.md) fix 3) | library set only: shedskin's source has no `enum` import and no `int`/`str` subclass, and the corpus has none (checked 2026-12-06) | `IntEnum`, `StrEnum` |
 
 Done for this goal on 2026-12-04: exceptions from a subscript propagate
@@ -137,9 +137,9 @@ many libraries but are representation decisions, taken separately.
 | [209](209-star-call-of-a-float-tuple-into-a-none-method.md) | `p.g(*t)` with a float tuple into a method returning None emits an invalid cast on both backends (C clang error, LLVM verifier). |
 | [201](201-list-layout-tuple-at-a-computed-format-segfaults.md) | a list-layout tuple (`tuple(list)`, a slice) as a computed format's operand is passed as one argument and segfaults. |
 | [188](188-static-ctypes-subset.md) | **foreign calls**: the static `ctypes` subset landed 2026-11-11; callbacks, out-parameters, arrays, unions and `--jit` are not done. |
-| [225](225-a-visitor-over-a-heterogeneous-tree.md) | `ast.NodeVisitor`'s computed `"visit_" + class name` over a formal holding ~60 node classes does not converge: splits peel one class a pass, and the stall guard stops them. |
+| [226](226-a-constants-value-over-the-whole-ast-walk.md) | a function reading a Constant's `value`, applied to every node `ast.walk` yields, does not compile: one call edge brings all ~120 node types, so the per-Constant split the demand asks for has nowhere to land. Not yet known to block shedskin. |
 | [196](196-compiling-shedskin-with-pyc.md) | **compiling shedskin itself**: `ast` (CPython's parser and node classes), `getattr` with a computed name, about 15 standard-library modules, `NamedTuple`. |
-| [025](025-shedskin-examples-coverage.md) | **the corpus**: all 77 compile since 2026-11-10 (othello3 in about 170 s, ifa/207 and ifa/186), 59 match, 17 unverifiable by the sweep and verified by hand, othello2 differs (177); the two edit candidates. |
+| [025](025-shedskin-examples-coverage.md) | **the corpus**: all 77 compile since 2026-11-10 (othello3 in about 230 s, measured 2026-12-09 and unchanged by that day's commits; about 170 s on 2026-11-10, ifa/207 and ifa/186), 59 match, 17 unverifiable by the sweep and verified by hand, othello2 differs (177); the two edit candidates. |
 
 ### Closed on 2026-11-03
 
@@ -163,6 +163,12 @@ many libraries but are representation decisions, taken separately.
 | [193](closed/193-zero-argument-super.md) | zero-argument `super()` works; it asserted in every method | |
 | [198](closed/198-base-method-call-through-a-wrapper-reaches-the-override.md) | `Base.m(self)` and `super().m()` needing a wrapper (a default, reordered keywords, `*args`, `f(*t)`) call the base method, not the receiver's override | |
 | [199](closed/199-percent-r-in-a-computed-format.md) | `%r` and `%a` in a computed format give the repr | `%a` of non-ASCII is refused (no `ascii()`) |
+
+### Closed on 2026-12-09
+
+| closed | why | residual now in |
+| --- | --- | --- |
+| [225](closed/225-a-visitor-over-a-heterogeneous-tree.md) | `ast.NodeVisitor` over a parsed tree compiles under `--strict` and matches CPython: the stage-0 hoist is the default, every test it once broke has a demand-driven exit, and the stall guard no longer stops a run that is reaching new code or holds off on a futile plateau | [226](226-a-constants-value-over-the-whole-ast-walk.md) |
 
 ### Closed on 2026-12-06
 

@@ -218,11 +218,13 @@ shedskin's ordering made independent of both.
   `tests/ast_bridge.py` (`--strict`, both backends) covers construction,
   dump, walk, docstrings, positions and SyntaxError. Its compile takes 45 to
   70 s, so `test_pyc.py` gained a per-test `.timeout` sidecar.
-- **Not working: `NodeVisitor` on a real tree**
-  ([225](225-a-visitor-over-a-heterogeneous-tree.md)). The computed
-  `"visit_" + class name` over a formal holding ~60 node classes does not
-  converge. That is Step 4's first problem, since every shedskin pass is a
-  visitor.
+- **`NodeVisitor` on a real tree: working since 2026-12-09**
+  ([closed/225](closed/225-a-visitor-over-a-heterogeneous-tree.md)). The
+  computed `"visit_" + class name` over a formal holding ~60 node classes
+  compiles under `--strict` and matches CPython. Still open:
+  [226](226-a-constants-value-over-the-whole-ast-walk.md), a Constant's
+  value read over a whole `ast.walk`. Step 4's next measurement is one
+  real shedskin pass.
 
 **Step 3: small pyc fixes.** `collections.abc`: done 2026-12-08.
 `pyc_lib/collections` is a package, and `abc` binds the ABC names as

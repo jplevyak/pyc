@@ -1,11 +1,22 @@
 # 225 — a recursive visitor over a heterogeneous tree does not converge
 
-**Status:** open, filed 2026-12-08 for
-[196](196-compiling-shedskin-with-pyc.md) Step 4. It does not block the ast
-bridge (Step 2): `parse`, `dump`, `walk`, `iter_child_nodes` and
-`get_docstring` compile and match CPython (`tests/ast_bridge.py`). It does
-block shedskin itself, whose every pass is an `ast_utils.BaseNodeVisitor`
-subclass.
+**Status:** closed 2026-12-09, filed 2026-12-08 for
+[196](../196-compiling-shedskin-with-pyc.md) Step 4. The `Counter` visitor
+below (`ast.NodeVisitor` from the generated `pyc_lib/ast.py` over a parsed
+tree) compiles under `--strict` in about 32 s and prints CPython's `4` on
+both backends. What it took:
+
+- the stage-0 HOIST, now the default (b1bdbc8c): a confluence of tagged
+  user classes sharing a user-defined ancestor is declined, and split only
+  on a demand. Every one of the 19 tests it first broke now has a
+  demand-driven exit (the sections below, one per mechanism);
+- the stall guard's baseline restarts when a pass reaches a function for
+  the first time (d5e9d6e6), and a repeating backtrack nomination no
+  longer suspends the guard (e0741a04).
+
+The one case still failing, a Constant's `value` read over the whole
+`ast.walk`, is a different problem. It moved to
+[226](../226-a-constants-value-over-the-whole-ast-walk.md).
 
 ## Symptom
 
