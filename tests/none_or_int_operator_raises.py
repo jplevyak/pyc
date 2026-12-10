@@ -1,11 +1,10 @@
 # issues/183: `x + 5` with x {None, int} must raise TypeError when x is None,
 # or be refused. pyc compiled it in every mode and read None as 0.
 #
-# EXPECTED: a compile error naming the {None, int} operand, in every mode
-# (.check_fail + .check). x really is None on one run and an int on another,
-# so no contour split separates them, and an int slot has no bit pattern
-# left for None. A union pyc invents instead (two objects from one creation
-# point, one holding None) is split and compiles.
+# issues/048 (2026-12-10): {None, int} is now an int and a None flag, so the
+# call to int.__add__ tests the flag first and raises CPython's TypeError.
+# KNOWN until ifa/165 residual 1: that check exits instead of raising, so
+# `except TypeError` does not catch it yet (.known_issue).
 import sys
 x = None if len(sys.argv) > 5 else 1
 y = 1 if len(sys.argv) > 5 else None

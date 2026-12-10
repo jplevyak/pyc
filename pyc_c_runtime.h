@@ -535,6 +535,36 @@ typedef void *_CG_fun;
 typedef void *_CG_nil_type;
 #define _CG_reply _CG_symbol
 
+// issues/048: `{None, S}` for a numeric scalar S -- the value and a None
+// flag, so None and 0 / 0.0 / False stay distinct (a bare S slot cannot
+// tell them apart, and every bit pattern of an int64 or a float64 is a
+// value). Built from an S (some) or from None: `nullptr` or a None-typed
+// `void *` local, and nothing else, so a stray pointer is a compile error
+// rather than a None. Reading the value is an explicit cast, emitted only
+// where the analysis proved the operand is not None (an `is None` arm, a
+// dispatch's scalar arm); None's value field is zero, so a truth test on
+// it is false, as CPython's is.
+#ifdef __cplusplus
+template <class T>
+struct _CG_opt {
+  T v;
+  _CG_bool none;
+  _CG_opt() : v(), none(1) {}
+  _CG_opt(T x) : v(x), none(0) {}
+  // Templates, so only an exact nullptr_t is None: a literal `0` is a null
+  // pointer constant too and must stay the int. Clang's NULL is a `long`,
+  // which no emitted int64 is (int64 is `long long`), and refusing it keeps
+  // a stray NULL from silently building the int 0.
+  template <class N, std::enable_if_t<std::is_same_v<N, std::nullptr_t>, int> = 0>
+  _CG_opt(N) : v(), none(1) {}
+  template <class N, std::enable_if_t<std::is_same_v<N, long> && !std::is_same_v<T, long>, int> = 0>
+  _CG_opt(N) = delete;
+  template <class P, std::enable_if_t<std::is_same_v<P, void *>, int> = 0>
+  _CG_opt(P p) : v(), none(1) { (void)p; }
+  explicit operator T() const { return v; }
+};
+#endif
+
 /* FFI Wrappers for Python (__pyc_c_call__) */
 inline _CG_int64 _CG_FFI_Alloc(_CG_int64 sz) { return (_CG_int64)(uintptr_t)_CG_Memory_Alloc(sz); }
 inline void _CG_FFI_Free(_CG_int64 p) { _CG_Memory_Free((void*)(uintptr_t)p); }

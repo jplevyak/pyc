@@ -493,13 +493,29 @@ class str:
     # issues/050: one pass, one allocation. Also CPython's empty-`old`
     # case, which the old loop answered with `self` unchanged.
     return __pyc_c_call__(str, "_CG_str_replace", str, self, str, old, str, new)
-  def count(self, sub):
+  def count(self, sub, start=0, end=None):
+    # CPython's optional start/end, normalized like a slice; an empty `sub`
+    # counts the len+1 positions in [start, end], none if start is past it.
     n = len(self)
+    i = start
+    if i < 0:
+      i += n
+      if i < 0:
+        i = 0
+    if end is not None:
+      e = end
+      if e < 0:
+        e += n
+        if e < 0:
+          e = 0
+      if e < n:
+        n = e
     m = len(sub)
     if m == 0:
-      return n + 1
+      if i > n:
+        return 0
+      return n - i + 1
     c = 0
-    i = 0
     while i + m <= n:
       k = 0
       while k < m and self[i + k] == sub[k]:

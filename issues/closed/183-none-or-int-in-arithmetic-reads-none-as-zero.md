@@ -23,7 +23,7 @@ and also sent numbers prints `6` under `--strict` where CPython raises, with
 only issues/172's note.
 
 A METHOD call on the same value is refused, as
-[048](../048-none-int-field-pair-runtime-abort.md) describes:
+[048](048-none-int-field-pair-runtime-abort.md) describes:
 `b.f.bit_count()` gives `expression has mixed basic types:(
 __pyc_None_type__ int64 )`.
 

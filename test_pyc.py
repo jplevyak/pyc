@@ -20,7 +20,7 @@ def parse_args():
     parser.add_argument("pattern", nargs="?", default="", help="only run tests whose name matches pattern")
     return parser.parse_args()
 
-_PYC_BUILTIN_LINE = re.compile(r'__pyc__\.py:\d+')
+_PYC_BUILTIN_LINE = re.compile(r'(?:[^\s:]*/)?__pyc__\.py:\d+')
 
 def diff_files(file1, file2):
     try:
@@ -28,7 +28,9 @@ def diff_files(file1, file2):
         # issues/111: `__pyc__.py:<N>` is a line of the builtin module as the
         # library files happen to be concatenated, so any edit to an earlier
         # library file moves it. It is compared as `__pyc__.py:N`; a user
-        # program's own line numbers stay exact.
+        # program's own line numbers stay exact. Its directory is dropped
+        # too: codegen names the builtin module by its absolute path, which
+        # is the checkout's.
         with open(file1, errors='replace') as f1, open(file2, errors='replace') as f2:
             if _PYC_BUILTIN_LINE.sub('__pyc__.py:N', f1.read()) == _PYC_BUILTIN_LINE.sub('__pyc__.py:N', f2.read()):
                 return False, ""

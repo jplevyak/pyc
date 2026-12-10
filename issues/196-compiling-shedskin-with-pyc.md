@@ -276,10 +276,18 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   CPython rebuild the tree from its `ast.dump` text and unparse it
   (`tests/str_rsplit.py`, `ast_unparse.py`). The `ERRORS` sort failed on
   `Optional[int]` line numbers, a `None`-or-int slot pyc refuses
-  ([048](048-none-int-field-pair-runtime-abort.md)); the port's
+  ([048](closed/048-none-int-field-pair-runtime-abort.md)); the port's
   `error.py` now uses `-1` for "no line" (`shedskin_port/README.md`). The
   `_mv` errors were downstream: a standalone copy of that code gives
   CPython's output.
+- 2026-12-10, later. `{None, S}` is now exact
+  ([048](closed/048-none-int-field-pair-runtime-abort.md) closed), and
+  `x is not None` now narrows. Upstream's `error.py` still does not compile:
+  the `Error` tuples are several tuple CreationSets, one per contour of
+  `error()`, and `print_error`'s unpack reads their union at a stride
+  ([ifa/217](../ifa/issues/217-a-union-of-tuples-read-at-a-stride-with-an-optional-position.md)).
+  Its sort key, `x[2] if x[2] is not None else -1`, also re-reads `x[2]`,
+  and no narrowing reaches the second read. The port keeps its `-1` edit.
 - `python.py`'s `next(path for path in ...)` needed a lazy generator
   expression. Every generator expression is now CPython's hidden generator
   function, with `next(it, default)` and `zip`, `min` and `max` over any

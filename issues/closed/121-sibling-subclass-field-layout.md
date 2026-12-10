@@ -62,7 +62,7 @@ offsets that `prim_period_offset` validates ("mismatched offsets"). The
 emitter uses `cs->vars` / `has` order instead. **The check passes on an
 ordering the emitter does not use**, so the two never disagree where it
 would be noticed. Related to
-[ifa/118](../../ifa/issues/118-union-field-representation-and-polymorphic-field-offset.md)'s
+[ifa/118](../../ifa/issues/closed/118-union-field-representation-and-polymorphic-field-offset.md)'s
 `go` half ("one field name, two classes, two offsets"), which is the
 same disagreement caught at compile time instead of miscompiled.
 

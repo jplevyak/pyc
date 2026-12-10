@@ -52,7 +52,7 @@ form is static, and pyc already lowers constant forms per call site
 
 `Match.lastindex` is `None` when no group matched (210 item 2). That is a
 read `{None, int}`, refused in every mode
-([048](048-none-int-field-pair-runtime-abort.md)), not dynamic: it is a
+([048](closed/048-none-int-field-pair-runtime-abort.md)), not dynamic: it is a
 representation question, and 048's permissive sentinel would not make it
 `--strict`. Measured 2026-12-03, as a return value and as a field narrowed
 by `is not None`:

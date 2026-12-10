@@ -61,7 +61,7 @@ Ordered by value against effort. Items in one row are independent.
 | 5 | the refusals of valid programs: [186](186-duplicate-method-definitions-are-an-ambiguous-call.md), [189](189-unpacking-into-named-parameters.md) | each is a common idiom with a named cause | |
 | 6 | [173](173-silent-deviations-found-by-the-strict-suite-check.md) item 2 through ifa/050's write-once globals | the mechanism belongs to FA | |
 | 7 | [177](177-int64-overflow-at-run-time-is-silent.md): measure the checked path | the one deviation `--strict` cannot see | othello2 under `--strict` says why it differs |
-| 8 | [048](048-none-int-field-pair-runtime-abort.md), [169](169-local-class-method-reading-enclosing-local-crashes.md): wait for a program that needs them | refusals, documented, no corpus witness | |
+| 8 | [169](169-local-class-method-reading-enclosing-local-crashes.md): wait for a program that needs it (048 closed 2026-12-10: `{None, S}` is exact) | refusals, documented, no corpus witness | |
 
 ## Next steps: compiling shedskin, and the library set under `--strict`
 
@@ -124,7 +124,6 @@ many libraries but are representation decisions, taken separately.
 | [195](195-typing-and-dataclasses.md) | `typing` and `@dataclass` landed 2026-11-19; `NamedTuple`, `TypedDict`, `order=True`, `fields()`/`asdict()` and a non-dataclass subclass of a dataclass are refused. |
 | [186](186-duplicate-method-definitions-are-an-ambiguous-call.md) | a class defining a method twice is an ambiguous call; CPython takes the last. |
 | [189](189-unpacking-into-named-parameters.md) | `f(**d)` into named parameters (the forwarding decorator), `f(*xs)` of a list into them, and `**kw` with mixed value types. `f(*t)` of a tuple works (2026-11-14). |
-| [048](048-none-int-field-pair-runtime-abort.md) | a genuinely read `{None, scalar}`: refused in every mode; the permissive sentinel is built only when a program needs it. |
 | [169](169-local-class-method-reading-enclosing-local-crashes.md) | a local class whose captured value has a different type per call (one prototype per class statement). |
 
 ### Crashes and tracking

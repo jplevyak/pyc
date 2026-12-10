@@ -1,0 +1,1 @@
+ifa/issues/165 residual 1 -- the None check on a {None, int} operand (issues/048) raises CPython's TypeError but exits instead of raising through __pyc_exc__, so `except TypeError:` cannot catch it; pyc prints 6 and then the uncaught error. Same gap as the {None, T*} receiver check. Flips to PASS when the check raises.

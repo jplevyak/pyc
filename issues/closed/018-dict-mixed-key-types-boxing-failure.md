@@ -41,7 +41,7 @@ See "Resolved by refusing" at the end for the change, the measurement,
 and what is deliberately still not solved.
 
 **Correction (2026-08-16): this residue is NOT
-[048](../048-none-int-field-pair-runtime-abort.md)**, despite both aborting
+[048](048-none-int-field-pair-runtime-abort.md)**, despite both aborting
 with `matching function not found` on the C backend. They share a symptom
 string, not a cause, and the backends separate them cleanly:
 
@@ -65,7 +65,7 @@ not cover a raw `int`/`str` scalar union.
 half is done.
 
 **Further (2026-08-16):** with the boundary now measured (see
-[048](../048-none-int-field-pair-runtime-abort.md)'s table), this residue and
+[048](048-none-int-field-pair-runtime-abort.md)'s table), this residue and
 048 are **the same defect** after all: pyc represents a union only as a
 nullable pointer or a widened numeric, and every failing case is a scalar
 unioned with something that fits neither — `{None,int}`, `{None,float}`,
@@ -584,7 +584,7 @@ error, which is the point.
 LLVM backend, same 77: **zero programs hit the new refusal.** Two
 (`genetic2`, `go`) initially looked like hits and were not — they fail
 on the PRE-EXISTING `{None, int64}` guard from
-[048](../048-none-int-field-pair-runtime-abort.md) /
+[048](048-none-int-field-pair-runtime-abort.md) /
 [closed/052](052-llvm-nil-test-on-scalar-union-prints-none-for-zero.md),
 whose message happens to share the phrase "has no representation", so
 the sweep's grep matched the wrong thing. Both were verified failing on

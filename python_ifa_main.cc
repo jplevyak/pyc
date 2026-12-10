@@ -386,12 +386,29 @@ bool pyc_record_send_none_cells() {
       pyc_send_none_zero.insert(cs);
       again = true;
     }
-    // Where: the object is created inside __pyc_generator__'s constructor;
-    // the constructor is called by the wrapper built from the generator's
-    // `def`, so that call (the creation contour's in-edge) carries its line.
+    // Where: the send() that puts the number in the cell -- a writer of the
+    // cell, in a contour whose call carries the line. Generator objects
+    // share a CreationSet unless something demands a split, so the object's
+    // own creation point can belong to a generator that is never sent
+    // anything. Failing that, the creation point: the constructor is called
+    // by the wrapper built from the generator's `def`.
     cchar *path = nullptr;
     int line = 0;
+    for (AVar *w : cell->backward) {
+      if (!w || !w->out || !w->contour || w->contour == GLOBAL_CONTOUR || !w->contour_is_entry_set) continue;
+      bool number = false;
+      for (CreationSet *c : w->out->sorted)
+        if (c && c->sym && c->sym->type && c->sym->type->num_kind) number = true;
+      if (!number) continue;
+      for (AEdge *e : ((EntrySet *)w->contour)->edges)
+        if (e && e->pnode && e->pnode->code && e->pnode->code->ast && e->pnode->code->source_line() &&
+            (!path || e->pnode->code->line() < line)) {
+          path = e->pnode->code->pathname();
+          line = e->pnode->code->line();
+        }
+    }
     for (AVar *d : cs->defs) {
+      if (path) break;
       if (!d || !d->contour || d->contour == GLOBAL_CONTOUR) continue;
       for (AEdge *e : ((EntrySet *)d->contour)->edges)
         if (e && e->pnode && e->pnode->code && e->pnode->code->ast && e->pnode->code->source_line()) {
