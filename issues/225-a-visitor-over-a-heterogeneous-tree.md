@@ -664,6 +664,42 @@ All 19 now pass on both backends with the hoist on. `make test`
 (`check__default__8c95a691+1b2d205c`) and on
 (`check__PYC_HOISTCONF_1__8c95a691+1b2d205c`).
 
+## The hoist is the default (2026-12-09)
+
+`PYC_HOISTCONF` is deleted: stage 0 declines a related-class confluence
+in every compile.
+
+One more defect surfaced in the full suite, which the hoist-on runs had
+not covered. `ast_bridge` ran past its 300 s cap: FA took about 1435 s, and
+the program compiles in 48 s with the single-creation-point partition off.
+That partition chose "the receiver" by position (the first positional
+formal), and ast's synthesized `__new__` has no self. Its first formal is
+the node's first field (`BoolOp`'s `op`, `{And, Or}`; `AnnAssign`'s
+target, every expression class), so the partition split `__new__` once
+per node class, by a child value. It now partitions only the formal that
+is the method's own `self` (`Sym::self`): `ast_bridge` compiles in 49 s,
+and `dict_subclass`, the case it exists for, still passes.
+
+Results:
+
+- the 19: all pass on both backends in default mode;
+- `make test` 658/0/15;
+- corpus check sweep `check__default__0486d155+9902e2f4`: every verdict
+  matches both the hoist-on sweep and the old default. Against the old
+  default it has 432 fewer EntrySets (36,873 -> 36,441) and 143 fewer
+  CreationSets (152,457 -> 152,314); against the hoist-on sweep, 1 fewer
+  EntrySet.
+
+**The ast.py visitor, re-measured** (`--strict`, both backends). Neither
+program compiles yet, but neither fails by running out of time any more:
+
+- the `Counter` program fails in 23 s with issues/219's `the attribute
+  name is not known at compile time` at `visit`'s
+  `getattr(self, "visit_" + node.__class__.__name__)`;
+- the `ast.walk` program (`isinstance(node.value, str)` over every node)
+  fails in 20 s with `field type mismatch reading a union receiver's
+  'value' field (ifa/206)`.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
