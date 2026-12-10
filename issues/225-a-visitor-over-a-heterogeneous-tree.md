@@ -744,6 +744,37 @@ mismatch reading a union receiver's 'value' field (ifa/206)`):
   plateau is futile, yet it holds the guard off indefinitely. That is the
   next defect to fix here, separate from the Constant's value split.
 
+### A repeating backtrack no longer suspends the guard (2026-12-09)
+
+ifa/152 exempts a pass that follows a backtrack nomination from the
+non-improving count. Two attempts:
+
+- **Count only a CreationSet's first nomination: wrong.** `walkfn` then
+  stopped at pass 61, but `collections_dict_subclasses` regressed (`mixed
+  basic types ( list int64 str )`). It re-nominates the same ~7
+  CreationSets every pass while its violations drift (697 -> 750) and then
+  fall to 0 at pass 45; without the grace the re-deriving counter tripped
+  at pass 33. A repeat is not futile in itself. (Its corpus sweep,
+  `check__default__d5e9d6e6+3ef63049`: verdicts unchanged, `softrender`
+  912 -> 828 EntrySets, stopped earlier.)
+- **Same nominations as the previous pass AND the same count: misses
+  cycles.** On `walkfn`'s plateaus the nominations alternate between two
+  sets (2 and 5 CreationSets, or 3 and 4) with the count unchanged, so
+  the test held only every other pass and the run still reached the cap.
+
+The rule that landed: while the violation count has not moved, a pass
+keeps the grace only if it nominates a CreationSet not already nominated
+on that plateau (`bt_noms_plateau`, cleared whenever the count changes).
+`walkfn` now stops at pass 72 on its 166-violation plateau (28.7 s, was the
+pass cap at 103, 64 s); `collections_dict_subclasses` converges at pass 48
+and matches; the `Counter` program is unchanged (pass 59, prints 4).
+`make test` 658/0/15; corpus check sweep `check__default__d5e9d6e6+01d3955e`
+identical to `check__default__0486d155+3106fd6a`.
+
+`walkfn` itself is still open: the guard now reports it promptly, but its
+analysis does plateau. The Constant's value over the whole walk is the
+remaining problem.
+
 ## Same family: a Constant's value read through `ast.walk`
 
 ```python
