@@ -132,7 +132,7 @@ def main():
     p("# because pyc's objects have a fixed set of typed fields:")
     p("#  - a field omitted from a constructor is None, not absent (an int field is")
     p("#    0), and position attributes default to 0;")
-    p("#  - `_fields`, `iter_fields`, `unparse`, `literal_eval` and the deprecated")
+    p("#  - `_fields`, `iter_fields`, `literal_eval` and the deprecated")
     p("#    `Num`/`Str`/`Bytes`/`NameConstant`/`Ellipsis` aliases are not provided;")
     p("#  - an Ellipsis constant's value is `_ELLIPSIS`, whose repr is `Ellipsis`;")
     p("#  - complex constants and ints past int64 raise SyntaxError.")
@@ -403,6 +403,7 @@ def main():
             p("")
 
     p(DUMPER_DEF)
+    p(UNPARSER_DEF)
     p(LIB)
     sys.stdout.write("\n".join(w).rstrip("\n") + "\n")
 
@@ -460,6 +461,23 @@ main()
 
 DUMPER_DEF = "_DUMPER = %r\n\n" % DUMPER
 
+# ast.unparse: CPython rebuilds the tree from its ast.dump text (which every
+# node's `_dump` writes) and unparses it, so the output is CPython's by
+# construction. `Ellipsis` is ast's deprecated alias class in that namespace
+# and must be the constant again; `inf` is how a dump writes an overflowing
+# float literal (`1e999`). The dump carries no positions, which unparse reads
+# only to look up type-ignore comments, and ast.parse never makes those.
+UNPARSER = r'''
+import ast, sys
+ns = dict(vars(ast))
+ns["Ellipsis"] = ...
+ns["inf"] = float("inf")
+tree = ast.fix_missing_locations(eval(open(sys.argv[1], encoding="utf-8").read(), ns))
+sys.stdout.buffer.write(ast.unparse(tree).encode("utf-8", "surrogatepass"))
+'''
+
+UNPARSER_DEF = "_UNPARSER = %r\n\n" % UNPARSER
+
 LIB = r'''
 def parse(source, filename="<unknown>", mode="exec"):
     if mode != "exec":
@@ -488,6 +506,18 @@ def parse(source, filename="<unknown>", mode="exec"):
 
 def dump(node):
     return node._dump()
+
+
+def unparse(node):
+    path = "/tmp/pyc_ast_" + str(os.getpid()) + ".dump"
+    f = open(path, "w")
+    f.write(node._dump())
+    f.close()
+    try:
+        text = subprocess.check_output(["python3", "-I", "-c", _UNPARSER, path], encoding="utf-8")
+    finally:
+        os.remove(path)
+    return text
 
 
 def iter_child_nodes(node):

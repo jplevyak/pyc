@@ -254,7 +254,7 @@ bool PycCompiler::has_call_site_default(Fun *f) {
 
 // CPython's names: the enclosing def, `<lambda>`, a class body's class, or
 // `<module>`. Comprehensions are inlined (3.12, PEP 709); a generator
-// expression's own `<genexpr>` frame is not modelled.
+// expression is the def `<genexpr>` (python_parse.cc's rewrite_genexprs).
 static cchar *call_site_function_name(PyDAST *n) {
   for (; n; n = n->parent) {
     if (n->kind == PY_lambda) return "<lambda>";

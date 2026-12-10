@@ -6336,26 +6336,20 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
     }
 
     case PY_genexpr: {
-      // children: [elt_expr, PY_comp_for] -- identical shape to
-      // PY_listcomp just above. True lazy generator-expression
-      // semantics (issue 014's yield/generator machinery could back
-      // this) aren't implemented; instead, materialize eagerly into
-      // a list, exactly like PY_listcomp, and like PY_set already
-      // does for `{... for ...}` below. Every genexpr in the
-      // shedskin corpus (issues/025) is consumed immediately by a
-      // single eager builtin (dict(...), b''.join(...), sorted(...),
-      // sum(...), any(...), min(...), tuple(...)) over a finite
-      // iterable -- observably identical to a list there, and far
-      // less work than synthesizing an anonymous generator function.
-      // Revisit if a genexpr needing genuine laziness (infinite
-      // iterable, manual .__next__(), side-effect interleaving with
-      // its consumer) turns up.
-      ast->rval = new_sym(ast);
-      if1_send(if1, &ast->code, 3, 1, sym_primitive, sym_make, sym_list, ast->rval)->ast = ast;
+      // python_parse.cc's rewrite_genexprs made this [A, def <genexpr>(.0):
+      // ..., <genexpr>(<A>)]: a lazy generator, as CPython's. A is built in
+      // the enclosing scope, then the call's placeholder argument takes its
+      // value.
+      PyDAST *a = n->children[0], *call = n->children[2];
+      build_if1_pyda(a, ctx);
+      if1_gen(if1, &ast->code, getAST(a, ctx)->code);
+      getAST(call->children[1]->children[0]->children[0], ctx)->rval = getAST(a, ctx)->rval;
       reenter_scope_pyda(n, ctx);
-      Vec<PyDAST *> elts;
-      elts.add(n->children[0]);
-      build_list_comp_pyda(n->children[1], elts, ast, &ast->code, ctx);
+      for (int i = 1; i < 3; i++) {
+        build_if1_pyda(n->children[i], ctx);
+        if1_gen(if1, &ast->code, getAST(n->children[i], ctx)->code);
+      }
+      ast->rval = getAST(call, ctx)->rval;
       exit_scope(ctx);
       return 0;
     }

@@ -30,7 +30,10 @@ test the sentinel. Inexact only if the program stores that exact value,
 which is what makes it an accommodation: behind `PYC_NIL_SCALAR_SENTINEL`,
 warning at the field, off under `--strict`.
 
-**Build it only on demand.** No corpus program needs it: genetic2's was
+**Build it only on demand.** The first program outside the corpus to need it
+was shedskin's `error.py` (issues/196, 2026-12-10): an `Optional[int]` line
+number in a set of tuples. The author chose a port edit (`-1` for "no
+line") over the sentinel. No corpus program needs it: genetic2's was
 removed by an edit, pisang's `None` was unreachable, and the
 preallocation idiom is ifa/191's. Until a program needs it, "refused in
 every mode" is the correct, documented state, and this issue is the

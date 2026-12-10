@@ -275,7 +275,7 @@ def iter(x):
   # issue 025: functools.reduce (pisang) and voronoi2 call these.
   return x.__iter__()
 
-def next(it):
+def next(it, *default):
   # pyc iterators' __next__ self-advances (list/base/generator
   # iterators all do). Past exhaustion CPython raises StopIteration; ask
   # __pyc_more__ first, as the for-loop protocol does. The raise is in
@@ -288,6 +288,11 @@ def next(it):
     # site's own check propagates it.
     if __pyc_exc__ is not None:
       return it.__next__()
+    # next(it, default): CPython's optional second argument. `*default`
+    # rather than a sentinel default, so each call shape is its own
+    # contour and a one-argument call's result is never the sentinel's.
+    if default:
+      return default[0]
     raise StopIteration()
   return it.__next__()
 
@@ -298,15 +303,17 @@ def next(it):
 # sequence. enumerate is lazy (below) for exactly that reason.
 
 def zip(a, b):
+  # Any two iterables (a generator has no len()), pulled as CPython does:
+  # an item of `a`, then one of `b`, stopping at the first exhausted, so a
+  # shorter `a` leaves `b` untouched.
   r = []
-  n = len(a)
-  nb = len(b)
-  if nb < n:
-    n = nb
-  i = 0
-  while i < n:
-    r.append((a[i], b[i]))
-    i = i + 1
+  ia = a.__iter__()
+  ib = b.__iter__()
+  while ia.__pyc_more__():
+    x = ia.__next__()
+    if not ib.__pyc_more__():
+      break
+    r.append((x, ib.__next__()))
   return r
 
 # enumerate is LAZY, as in CPython: it wraps the sequence's own iterator,
@@ -435,19 +442,30 @@ def __pyc_sum_floats__(f, it):
 # existing 2-arg/key branches below, not preempt them.
 def min(a, b=None, c=None, key=None):
   if b is None:
+    # One pass over any iterable (a generator has no [0]); CPython's
+    # ValueError when it is empty.
+    first = True
     if key is None:
-      m = a[0]
       for x in a:
-        if x < m:
+        if first:
           m = x
+          first = False
+        elif x < m:
+          m = x
+      if first:
+        raise ValueError("min() iterable argument is empty")
       return m
-    m = a[0]
-    km = key(m)
     for x in a:
       kx = key(x)
-      if kx < km:
+      if first:
         m = x
         km = kx
+        first = False
+      elif kx < km:
+        m = x
+        km = kx
+    if first:
+      raise ValueError("min() iterable argument is empty")
     return m
   if c is not None:
     m = a
@@ -466,19 +484,30 @@ def min(a, b=None, c=None, key=None):
 
 def max(a, b=None, c=None, key=None):
   if b is None:
+    # One pass over any iterable (a generator has no [0]); CPython's
+    # ValueError when it is empty.
+    first = True
     if key is None:
-      m = a[0]
       for x in a:
-        if x > m:
+        if first:
           m = x
+          first = False
+        elif x > m:
+          m = x
+      if first:
+        raise ValueError("max() iterable argument is empty")
       return m
-    m = a[0]
-    km = key(m)
     for x in a:
       kx = key(x)
-      if kx > km:
+      if first:
         m = x
         km = kx
+        first = False
+      elif kx > km:
+        m = x
+        km = kx
+    if first:
+      raise ValueError("max() iterable argument is empty")
     return m
   if c is not None:
     m = a

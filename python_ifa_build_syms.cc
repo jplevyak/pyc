@@ -1962,8 +1962,23 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
       build_syms_pyda(n->children[2], ctx);  // value (skip operator children[1])
       return 0;
 
-    case PY_listcomp:
-    case PY_genexpr: {
+    case PY_genexpr:
+      if (n->children.n == 3 && n->children[1]->kind == PY_funcdef) {
+        // [A, def <genexpr>(.0): ..., <genexpr>(<A>)] (python_parse.cc's
+        // rewrite_genexprs). A is the enclosing scope's, as in CPython: a
+        // class body's `sum(v for v in vals)` reads `vals`. An inline scope
+        // of its own holds the def's name, so it binds neither in the
+        // enclosing function nor as a class member.
+        build_syms_pyda(n->children[0], ctx);
+        enter_scope(n, ctx, nullptr);
+        ctx.scope_stack.last()->inline_scope = true;
+        build_syms_pyda(n->children[1], ctx);
+        build_syms_pyda(n->children[2], ctx);
+        exit_scope(ctx);
+        return 0;
+      }
+      // fall through
+    case PY_listcomp: {
       enter_scope(n, ctx, nullptr);
       ctx.scope_stack.last()->inline_scope = true;
       ctx.lyield() = ast->label[0] = if1_alloc_label(if1);

@@ -1,0 +1,30 @@
+def f(a, b=2, *args, c, d=..., **kw) -> int:
+    """doc"""
+    x = [i * 2 for i in range(10) if i % 3]
+    y = {k: v for k, v in kw.items()}
+    z = a if b else (lambda q: q + 1)(3)
+    print(f'{x!r:>{b}} and {y}', 1e309, b'\x00ab', 'café')
+    return -a ** 2 + (b or c) * d[1:2, ::3]
+
+class A(B, metaclass=M):
+
+    @property
+    def g(self):
+        try:
+            yield from h()
+        except (KeyError, ValueError) as e:
+            raise RuntimeError('bad') from e
+        finally:
+            del self.x
+call: print(f'{x!r:>{b}} and {y}', 1e309, b'\x00ab', 'café')
+binop: -a ** 2 + (b or c) * d[1:2, ::3]
+binop: i * 2
+call: (lambda q: q + 1)(3)
+binop: (b or c) * d[1:2, ::3]
+call: range(10)
+binop: i % 3
+call: kw.items()
+binop: a ** 2
+binop: q + 1
+call: h()
+call: RuntimeError('bad')

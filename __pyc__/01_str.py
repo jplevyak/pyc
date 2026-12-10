@@ -378,6 +378,41 @@ class str:
       start = k + m
     r.append(self.__pyc_substr__(start, n))
     return r
+  def rsplit(self, sep=None, maxsplit=-1):
+    # split from the right: maxsplit counts splits from the end, and
+    # with sep=None the unsplit head keeps its leading whitespace.
+    # Built right to left, then reversed.
+    r = []
+    if sep is None:
+      j = len(self)
+      while j > 0:
+        while j > 0 and (self[j - 1] == " " or self[j - 1] == "\t" or self[j - 1] == "\n" or self[j - 1] == "\r"):
+          j -= 1
+        if j <= 0:
+          break
+        if maxsplit >= 0 and len(r) == maxsplit:
+          r.append(self.__pyc_substr__(0, j))
+          break
+        i = j
+        while i > 0 and not (self[i - 1] == " " or self[i - 1] == "\t" or self[i - 1] == "\n" or self[i - 1] == "\r"):
+          i -= 1
+        r.append(self.__pyc_substr__(i, j))
+        j = i
+      r.reverse()
+      return r
+    m = len(sep)
+    if m == 0:
+      raise ValueError("empty separator")
+    end = len(self)
+    while maxsplit < 0 or len(r) < maxsplit:
+      k = self.rfind(sep, 0, end)
+      if k < 0:
+        break
+      r.append(self.__pyc_substr__(k + m, end))
+      end = k
+    r.append(self.__pyc_substr__(0, end))
+    r.reverse()
+    return r
   def startswith(self, prefix):
     n = len(self)
     m = len(prefix)

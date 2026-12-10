@@ -1,0 +1,10 @@
+['a.b', 'c']
+['a', 'b', 'c']
+['x', 'y', 'z']
+['  x y', 'z']
+['a,b,c']
+['abc']
+['a', '']
+[]
+['']
+ValueError empty separator

@@ -6,7 +6,7 @@
 # because pyc's objects have a fixed set of typed fields:
 #  - a field omitted from a constructor is None, not absent (an int field is
 #    0), and position attributes default to 0;
-#  - `_fields`, `iter_fields`, `unparse`, `literal_eval` and the deprecated
+#  - `_fields`, `iter_fields`, `literal_eval` and the deprecated
 #    `Num`/`Str`/`Bytes`/`NameConstant`/`Ellipsis` aliases are not provided;
 #  - an Ellipsis constant's value is `_ELLIPSIS`, whose repr is `Ellipsis`;
 #  - complex constants and ints past int64 raise SyntaxError.
@@ -3935,6 +3935,9 @@ def _read_list_withitem(r):
 _DUMPER = '\nimport ast, sys\ndef esc(s):\n    return s.replace("\\\\", "\\\\\\\\").replace("\\n", "\\\\n").replace("\\r", "\\\\r")\ndef main():\n    out = ["PYCAST %d.%d" % sys.version_info[:2]]\n    w = out.append\n    def emit(v):\n        if v is None:\n            w("-")\n        elif isinstance(v, ast.AST):\n            name = type(v).__name__\n            if v._attributes:\n                xs = [getattr(v, a, None) for a in v._attributes]\n                w(name + " " + " ".join("-1" if x is None else str(x) for x in xs))\n            else:\n                w(name)\n            for f in v._fields:\n                emit(getattr(v, f, None))\n        elif isinstance(v, list):\n            w("[%d" % len(v))\n            for x in v:\n                emit(x)\n        elif isinstance(v, bool):\n            w("T" if v else "F")\n        elif isinstance(v, int):\n            w(("i%d" if -2**63 <= v < 2**63 else "I%d") % v)\n        elif isinstance(v, float):\n            w("f" + repr(v))\n        elif isinstance(v, str):\n            w("s" + esc(v))\n        elif isinstance(v, bytes):\n            w("b" + ",".join(str(x) for x in v))\n        elif v is Ellipsis:\n            w("E")\n        elif isinstance(v, complex):\n            w("c" + repr(v))\n        else:\n            raise TypeError("unexpected value in the tree: %r" % (v,))\n    src = open(sys.argv[1], encoding="utf-8").read()\n    try:\n        tree = ast.parse(src, sys.argv[2])\n    except SyntaxError as e:\n        w("!%s:%s:%s" % (e.lineno or 0, e.offset or 0, esc(str(e))))\n    else:\n        emit(tree)\n    sys.stdout.buffer.write(("\\n".join(out) + "\\n").encode("utf-8", "surrogatepass"))\nmain()\n'
 
 
+_UNPARSER = '\nimport ast, sys\nns = dict(vars(ast))\nns["Ellipsis"] = ...\nns["inf"] = float("inf")\ntree = ast.fix_missing_locations(eval(open(sys.argv[1], encoding="utf-8").read(), ns))\nsys.stdout.buffer.write(ast.unparse(tree).encode("utf-8", "surrogatepass"))\n'
+
+
 
 def parse(source, filename="<unknown>", mode="exec"):
     if mode != "exec":
@@ -3963,6 +3966,18 @@ def parse(source, filename="<unknown>", mode="exec"):
 
 def dump(node):
     return node._dump()
+
+
+def unparse(node):
+    path = "/tmp/pyc_ast_" + str(os.getpid()) + ".dump"
+    f = open(path, "w")
+    f.write(node._dump())
+    f.close()
+    try:
+        text = subprocess.check_output(["python3", "-I", "-c", _UNPARSER, path], encoding="utf-8")
+    finally:
+        os.remove(path)
+    return text
 
 
 def iter_child_nodes(node):

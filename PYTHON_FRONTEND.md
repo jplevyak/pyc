@@ -410,6 +410,19 @@ Major shapes it emits:
   only at run time (`{0.x}`, a nested spec field, mixed numbering, a stray
   brace, a missing argument), and the call goes to the run-time
   `str.format` (`__pyc__/01_str.py`), which takes `*args` of one type.
+- `PY_genexpr` → a lazy generator, as CPython's (issues/196). Right
+  after parsing, `rewrite_genexprs` (`python_parse.cc`) turns
+  `(E for T in A if C)` into `[A, def <genexpr>(.0): for T in .0: if C:
+  yield E, <genexpr>(<A>)]`: CPython's own hidden generator function. Both
+  passes build `A` in the enclosing scope (a class body's
+  `sum(v for v in vals)` reads the class's `vals`), then the def and the
+  call in an inline scope of their own, so the def's name binds neither
+  in the function nor as a class member. The call's argument is a
+  childless `PY_invalid` placeholder that build_if1 gives `A`'s value.
+  Everything after is an ordinary nested generator (a closure carrier
+  when it reads enclosing locals, whose values it copies at creation:
+  [issues/001](issues/closed/001-fa-crash-captured-locals.md)). List, set
+  and dict comprehensions are still inlined loops.
 
 The pass produces:
 - `Code` trees attached via `PycAST::code` / `PyDAST::code`.

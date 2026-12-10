@@ -99,15 +99,120 @@ int dparse_python_file(const char *filename) {
 }
 
 
+// A generator expression is lazy (issues/196): CPython compiles
+//
+//     (ELT for T in A if C for U in B)
+//
+// as a hidden generator function called on the first iterable, which the
+// enclosing scope evaluates:
+//
+//     def <genexpr>(.0):
+//         for T in .0:
+//             if C:
+//                 for U in B:
+//                     yield ELT
+//     <genexpr>(A)
+//
+// The rewrite builds exactly that, so nothing downstream knows about
+// generator expressions: the def is an ordinary nested generator (a closure
+// carrier if it reads enclosing locals) and the call an ordinary call. The
+// PY_genexpr node keeps its place in the tree and becomes [A, def, call].
+// A belongs to the enclosing scope (in a class body it reads class
+// attributes); the def and the call get an inline scope so the def's name
+// binds there, never in the enclosing function or class body. `<genexpr>` and `.0` are CPython's
+// own names and no identifier can spell them. Before this a generator
+// expression was materialized as a list, which next() could not take and
+// which ran the whole loop however little of it the consumer read.
+static PyDAST *gx_node(PyASTKind kind, PyDAST *like) {
+  PyDAST *n = new PyDAST();
+  n->kind = kind;
+  n->filename = like->filename;
+  n->line = like->line;
+  n->col = like->col;
+  return n;
+}
+
+static PyDAST *gx_name(cchar *s, PyDAST *like) {
+  PyDAST *n = gx_node(PY_name, like);
+  n->str_val = s;
+  return n;
+}
+
+static void gx_adopt(PyDAST *p, PyDAST *c) {
+  p->children.add(c);
+  c->parent = p;
+}
+
+// The body for the comprehension clauses from `it` on (a PY_comp_for or
+// PY_comp_if, or null for none), ending in `yield ELT`.
+static PyDAST *gx_body(PyDAST *it, PyDAST *elt, PyDAST *like) {
+  PyDAST *suite = gx_node(PY_suite, like);
+  if (!it) {
+    PyDAST *y = gx_node(PY_yield_stmt, elt);
+    gx_adopt(y, elt);
+    gx_adopt(suite, y);
+  } else if (it->kind == PY_comp_for) {
+    PyDAST *f = gx_node(PY_for_stmt, it);
+    gx_adopt(f, it->children[0]);
+    gx_adopt(f, it->children[1]);
+    gx_adopt(f, gx_body(it->children.n > 2 ? it->children[2] : nullptr, elt, it));
+    gx_adopt(suite, f);
+  } else {
+    PyDAST *i = gx_node(PY_if_stmt, it);
+    gx_adopt(i, it->children[0]);
+    gx_adopt(i, gx_body(it->children.n > 1 ? it->children[1] : nullptr, elt, it));
+    gx_adopt(suite, i);
+  }
+  return suite;
+}
+
+static void rewrite_genexprs(PyDAST *n) {
+  if (!n) return;
+  for (PyDAST *c : n->children) rewrite_genexprs(c);
+  if (n->kind != PY_genexpr || n->children.n != 2 || n->children[1]->kind != PY_comp_for) return;
+  PyDAST *elt = n->children[0], *cf = n->children[1];
+  cchar *fname = "<genexpr>", *it = ".0";
+  PyDAST *outer = gx_node(PY_for_stmt, cf);
+  gx_adopt(outer, cf->children[0]);
+  gx_adopt(outer, gx_name(it, cf));
+  gx_adopt(outer, gx_body(cf->children.n > 2 ? cf->children[2] : nullptr, elt, cf));
+  PyDAST *body = gx_node(PY_suite, n);
+  gx_adopt(body, outer);
+  PyDAST *vargs = gx_node(PY_varargslist, n);
+  gx_adopt(vargs, gx_name(it, n));
+  PyDAST *params = gx_node(PY_parameters, n);
+  gx_adopt(params, vargs);
+  PyDAST *def = gx_node(PY_funcdef, n);
+  gx_adopt(def, gx_name(fname, n));
+  gx_adopt(def, params);
+  gx_adopt(def, body);
+  // The argument is a placeholder standing for A's value: A itself is the
+  // node's first child, built in the enclosing scope (see the comment
+  // above), and the placeholder's value is set to A's by build_if1.
+  PyDAST *args = gx_node(PY_arglist, n);
+  gx_adopt(args, gx_node(PY_invalid, n));
+  PyDAST *call = gx_node(PY_call, n);
+  gx_adopt(call, args);
+  PyDAST *power = gx_node(PY_power, n);
+  gx_adopt(power, gx_name(fname, n));
+  gx_adopt(power, call);
+  PyDAST *a = cf->children[1];
+  n->children.clear();
+  gx_adopt(n, a);
+  gx_adopt(n, def);
+  gx_adopt(n, power);
+}
+
 static PyDAST *dparse_buf_to_ast_impl(const char *label, char *buf, int len) {
   buf = prepare_parse_buffer(buf, &len);
   D_Parser *p = make_python_parser(label, buf, len);
   dparse(p, buf, len);
   PythonGlobals *pg = (PythonGlobals *)p->initial_globals;
   PyDAST *ast = nullptr;
-  if (!p->syntax_errors)
+  if (!p->syntax_errors) {
     ast = pg->root_ast;
-  else
+    rewrite_genexprs(ast);
+  } else
     fprintf(stderr, "dparse: parse error in '%s' near line %d\n", label, p->loc.line);
   free_D_Parser(p);
   return ast;

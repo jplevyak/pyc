@@ -275,6 +275,34 @@ inline void* _CG_run_coro(_CG_Coroutine coro) {
 // foo` used to be hardcoded to None at the frontend (PY_yield_expr)
 // with no way to actually deliver a sent value; the custom
 // yield_awaiter below is what makes that real.
+// A yielded value crosses the coroutine boundary in one machine word
+// (promise_type::value). An integer or pointer is cast in and out; a float
+// must keep its BITS, since a cast converts it (0.5 went in as 0).
+// _CG_gen_word_of packs (cg.cc's co_yield), and the _CG_gen_word that
+// _CG_generator_value returns converts back to whatever type the C-call
+// site casts it to: the generator's yielded type.
+template <typename T>
+inline void *_CG_gen_word_of(T v) {
+  if constexpr (std::is_floating_point_v<T>) {
+    uint64_t b = 0;
+    memcpy(&b, &v, sizeof v);
+    return (void *)(uintptr_t)b;
+  } else
+    return (void *)(uintptr_t)v;
+}
+struct _CG_gen_word {
+  long long w;
+  template <typename T>
+  operator T() const {
+    if constexpr (std::is_floating_point_v<T>) {
+      T v;
+      memcpy(&v, &w, sizeof v);
+      return v;
+    } else
+      return (T)(uintptr_t)w;
+  }
+};
+
 struct _CG_Generator {
   struct promise_type : _CG_gc_frame {
     void* value = nullptr;
@@ -349,11 +377,22 @@ inline bool _CG_generator_advance(long long raw_handle) {
 //
 // Same family as issues/022's P_prim_await liveness fix: a coroutine
 // handle is not a value FA may reason about by its contents.
-inline long long _CG_generator_handle(long long raw_handle) { return raw_handle; }
+//
+// The handle itself does not travel through the call's result: that
+// variable has the YIELDED type, and in C a `bool` (one byte) truncates an
+// address and a `double` converts it. A generator yielding bools segfaulted
+// on its first resume. So the body stores the full handle here as the last
+// thing it does before returning (cg.cc), and the wrapper's very next step
+// is this call, which reads it back and ignores its argument. Nothing runs
+// in between: the body's coroutine is already created by then. Only the C
+// backend: the LLVM backend returns the handle as an i64 and links
+// pyc_runtime.c's identity instead.
+inline thread_local long long _CG_generator_last = 0;
+inline long long _CG_generator_handle(long long) { return _CG_generator_last; }
 
-inline long long _CG_generator_value(long long raw_handle) {
+inline _CG_gen_word _CG_generator_value(long long raw_handle) {
   auto h = std::coroutine_handle<_CG_Generator::promise_type>::from_address((void*)(intptr_t)raw_handle);
-  return (long long)(uintptr_t)h.promise().value;
+  return _CG_gen_word{(long long)(uintptr_t)h.promise().value};
 }
 
 // issues/171 #7: there is no _CG_generator_return_value any more. The

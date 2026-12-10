@@ -1,6 +1,6 @@
 diff -ru a/shedskin/__init__.py b/shedskin/__init__.py
 --- a/shedskin/__init__.py	2026-07-22 07:35:02.000000000 -0700
-+++ b/shedskin/__init__.py	2026-12-08 13:13:44.888097250 -0800
++++ b/shedskin/__init__.py	2026-12-08 13:14:03.820387577 -0800
 @@ -1,608 +1,9 @@
  # SHED SKIN Python-to-C++ Compiler
  # Copyright 2005-2026 Mark Dufour and contributors; GNU GPL version 3 (See LICENSE)
@@ -617,7 +617,7 @@ diff -ru a/shedskin/__init__.py b/shedskin/__init__.py
 -    Shedskin.commandline()
 diff -ru a/shedskin/__main__.py b/shedskin/__main__.py
 --- a/shedskin/__main__.py	2026-07-22 07:35:02.000000000 -0700
-+++ b/shedskin/__main__.py	2026-12-08 13:13:44.888097250 -0800
++++ b/shedskin/__main__.py	2026-12-08 13:14:03.820387577 -0800
 @@ -1,17 +1,8 @@
  # SHED SKIN Python-to-C++ Compiler
  # Copyright 2005-2026 Mark Dufour and contributors; GNU GPL version 3 (See LICENSE)
@@ -641,7 +641,7 @@ diff -ru a/shedskin/__main__.py b/shedskin/__main__.py
 +    main()
 diff -ru a/shedskin/ast_utils.py b/shedskin/ast_utils.py
 --- a/shedskin/ast_utils.py	2026-07-22 07:35:02.000000000 -0700
-+++ b/shedskin/ast_utils.py	2026-12-08 13:13:44.888097250 -0800
++++ b/shedskin/ast_utils.py	2026-12-08 13:14:03.821387592 -0800
 @@ -171,10 +171,8 @@
  
      def generic_visit(self, node: ast.AST, *args: Any) -> None:
@@ -660,7 +660,7 @@ diff -ru a/shedskin/ast_utils.py b/shedskin/ast_utils.py
 +            self.visit(child, *args)
 diff -ru a/shedskin/config.py b/shedskin/config.py
 --- a/shedskin/config.py	2026-07-22 07:35:02.000000000 -0700
-+++ b/shedskin/config.py	2026-12-08 13:13:44.887097235 -0800
++++ b/shedskin/config.py	2026-12-08 13:14:03.821387592 -0800
 @@ -5,13 +5,17 @@
  `GlobalInfo` which is referred to in shedskin as `gx`.
  """
@@ -689,3 +689,44 @@ diff -ru a/shedskin/config.py b/shedskin/config.py
          self.options = options
  
          # Initialize filesystem paths first (needed for cpp_keywords)
+diff -ru a/shedskin/error.py b/shedskin/error.py
+--- a/shedskin/error.py	2026-07-22 07:35:02.000000000 -0700
++++ b/shedskin/error.py	2026-12-10 10:16:01.721356343 -0800
+@@ -10,7 +10,9 @@
+ if TYPE_CHECKING:
+     from . import config, graph, python
+ 
+-Error: TypeAlias = tuple[int, str, Optional[int], str]
++# pyc port: lineno -1 means none (was Optional[int], a None-or-int slot pyc
++# cannot represent, issues/048). Every reader tests it before use.
++Error: TypeAlias = tuple[int, str, int, str]
+ 
+ logger = logging.getLogger("shedskin")
+ ch = logging.StreamHandler(sys.stdout)
+@@ -39,7 +41,8 @@
+         kind = logging.ERROR
+     if not mv and node and (node, 0, 0) in gx.cnode:
+         mv = infer.inode(gx, node).mv
+-    filename = lineno = None
++    filename = None
++    lineno = -1  # pyc port: -1 for no line, see Error
+     if mv:
+         filename = mv.module.relative_filename
+         if isinstance(node, ast.AST) and hasattr(node, "lineno"):
+@@ -58,7 +61,7 @@
+     result = ""
+     if filename:
+         result += str(filename) + ":"
+-        if lineno is not None:
++        if lineno != -1:  # pyc port: see Error
+             result += str(lineno) + ":"
+         result += " "
+     logger.log(kind, result + msg)
+@@ -67,6 +70,6 @@
+ def print_errors() -> None:
+     """Print all errors"""
+     for error in sorted(
+-        ERRORS, key=lambda x: (x[1] or "", x[2] if x[2] is not None else -1)
++        ERRORS, key=lambda x: (x[1] or "", x[2])  # pyc port: see Error
+     ):
+         print_error(error)

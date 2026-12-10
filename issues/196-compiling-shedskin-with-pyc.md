@@ -272,6 +272,33 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   `sorted(ERRORS, key=lambda x: ...)` over a set of tuples, and
   `graph.py`'s `_mv` global, which `getmv` reads inside a
   `try`/`except NameError` before `setmv` binds it.
+- 2026-12-10. `str.rsplit` and `ast.unparse` now exist; `ast.unparse` has
+  CPython rebuild the tree from its `ast.dump` text and unparse it
+  (`tests/str_rsplit.py`, `ast_unparse.py`). The `ERRORS` sort failed on
+  `Optional[int]` line numbers, a `None`-or-int slot pyc refuses
+  ([048](048-none-int-field-pair-runtime-abort.md)); the port's
+  `error.py` now uses `-1` for "no line" (`shedskin_port/README.md`). The
+  `_mv` errors were downstream: a standalone copy of that code gives
+  CPython's output.
+- `python.py`'s `next(path for path in ...)` needed a lazy generator
+  expression. Every generator expression is now CPython's hidden generator
+  function, with `next(it, default)` and `zip`, `min` and `max` over any
+  iterable (PYTHON_FRONTEND.md §5.2, `tests/genexpr_lazy.py`,
+  `zip_iterables.py`). That exposed two generator bugs on the C backend: a
+  `bool`-yielding generator segfaulted (its handle was cast through the
+  yielded type), and a `float` yield was converted to an int and back on
+  both backends (`tests/generator_yield_types.py`). Corpus check sweep
+  `check__default__362ab246+22b850ed` (final tree; `+2431d58f` before the `zip` change is identical) against `3e8ab9f0+aff69568`: every
+  verdict unchanged, EntrySets +0.5%, CreationSets +0.3%, container
+  CreationSets −2. Cost: `sat`'s `all(... for info in self.assigns)` in its
+  solve loop now creates a coroutine per call and resumes it per element.
+  Alone, 17.5 s against 14.5 s with the eager list.
+- With these, analysis reaches further, and the next errors are new:
+  `ast_utils.py:166`'s `getattr(self, "visit_" + ...)` on a node whose
+  type is unknown, `logging.py:308`, `re.py:1557` and `python.py:378`, all
+  "has no type", and `python.py:407`'s `__iter__`. A standalone copy of
+  `python.py:407`'s function compiles and runs, so that one at least starts
+  from an untyped value upstream, not yet found.
 
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
