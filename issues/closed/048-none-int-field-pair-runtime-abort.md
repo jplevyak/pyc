@@ -69,10 +69,11 @@ That is what landed:
 
 - Not yet shedskin's `error.py`, whose `Optional[int]` line number made
   this urgent (issues/196). Its `Error` tuples come from several contours
-  of `error()`, so they are several tuple CreationSets, and the unpack in
-  `print_error` reads their union through `tuple.__getitem__`. That is
-  [ifa/217](../../ifa/issues/217-a-union-of-tuples-read-at-a-stride-with-an-optional-position.md),
-  refused. The port keeps its `-1` edit until 217 lands.
+  of `error()`, so they are several tuple CreationSets.
+  [ifa/217](../../ifa/issues/closed/217-a-union-of-tuples-read-at-a-stride-with-an-optional-position.md) (closed the same
+  day) makes their union readable. What is left is the sort key
+  `x[2] if x[2] is not None else -1`, whose second `x[2]` is not narrowed.
+  The port keeps its `-1` edit until that is fixed.
 - `{None, bool}` ([ifa/118](../../ifa/issues/closed/118-union-field-representation-and-polymorphic-field-offset.md),
   closed).
 - Four refusal fixtures, which now print CPython's answer.

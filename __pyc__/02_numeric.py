@@ -133,11 +133,17 @@ class int:
     # int.__eq__ returns NotImplemented, and so does the other side).
     # The raw prim on a str or tuple operand was refused as an illegal
     # primitive argument, which made a heterogeneous tuple's count/index/
-    # `in` uncompilable. isinstance folds per contour.
+    # `in` uncompilable. isinstance folds per contour. A {None, int} x
+    # (issues/048) is one contour, and narrowing does not compose through
+    # the `or` below (ifa/025), so None is tested first: it narrows.
+    if x is None:
+      return False
     if isinstance(x, int) or isinstance(x, float) or isinstance(x, bool):
       return __pyc_operator__(self, __pyc_symbol__("=="), x)
     return False
   def __ne__(self, x):
+    if x is None:  # see __eq__
+      return True
     if isinstance(x, int) or isinstance(x, float) or isinstance(x, bool):
       return __pyc_operator__(__pyc_clone_constants__(self), __pyc_symbol__("!="), __pyc_clone_constants__(x))
     return True
@@ -237,10 +243,14 @@ class float:
     return __pyc_operator__(__pyc_symbol__("!"), self)
   def __eq__(self, x):
     # A number never equals a non-number; see int.__eq__.
+    if x is None:
+      return False
     if isinstance(x, int) or isinstance(x, float) or isinstance(x, bool):
       return __pyc_operator__(self, __pyc_symbol__("=="), x)
     return False
   def __ne__(self, x):
+    if x is None:  # see __eq__
+      return True
     if isinstance(x, int) or isinstance(x, float) or isinstance(x, bool):
       return __pyc_operator__(self, __pyc_symbol__("!="), x)
     return True

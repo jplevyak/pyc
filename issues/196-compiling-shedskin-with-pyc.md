@@ -285,9 +285,13 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   `x is not None` now narrows. Upstream's `error.py` still does not compile:
   the `Error` tuples are several tuple CreationSets, one per contour of
   `error()`, and `print_error`'s unpack reads their union at a stride
-  ([ifa/217](../ifa/issues/217-a-union-of-tuples-read-at-a-stride-with-an-optional-position.md)).
+  ([ifa/217](../ifa/issues/closed/217-a-union-of-tuples-read-at-a-stride-with-an-optional-position.md)).
   Its sort key, `x[2] if x[2] is not None else -1`, also re-reads `x[2]`,
   and no narrowing reaches the second read. The port keeps its `-1` edit.
+  217 closed the same day: the union of `Error` tuples reads, compares
+  and unpacks (`tests/tuple_set_optional_fields.py`, which also needed
+  the None arm keyed on `self` and `int.__eq__` testing None first). The
+  sort key's second `x[2]` is the one thing left.
 - `python.py`'s `next(path for path in ...)` needed a lazy generator
   expression. Every generator expression is now CPython's hidden generator
   function, with `next(it, default)` and `zip`, `min` and `max` over any

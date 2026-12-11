@@ -1,1 +1,0 @@
-__pyc__.py:2733: codegen: a tuple read at a run-time position whose fields differ in width: a {None, number} position is wider than the others, so the read cannot address it as an array (ifa/issues/217)

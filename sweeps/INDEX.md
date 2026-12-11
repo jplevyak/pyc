@@ -47,6 +47,8 @@ COUNT. It also put the corrected figure at 8; the measurement found 6.)*
 
 | key | date | result |
 |---|---|---|
+| `check__PYC_LLVM_1__ea497129+6f536d5f` | 2026-12-10 | programs=77 compile_fail=2 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=18 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
+| `check__default__ea497129+d26170a9` | 2026-12-10 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__PYC_LLVM_1__f61ac695+f5b6317c` | 2026-12-10 | programs=77 compile_fail=2 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=18 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__default__f61ac695+f5b6317c` | 2026-12-10 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__PYC_LLVM_1__f61ac695+47813aa2` | 2026-12-10 | programs=77 compile_fail=2 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=18 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |

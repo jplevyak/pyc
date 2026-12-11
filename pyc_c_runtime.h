@@ -562,6 +562,9 @@ struct _CG_opt {
   template <class P, std::enable_if_t<std::is_same_v<P, void *>, int> = 0>
   _CG_opt(P p) : v(), none(1) { (void)p; }
   explicit operator T() const { return v; }
+  // A read the analysis proved None (a {None, S} field read into a None
+  // destination, ifa/217).
+  explicit operator void *() const { return nullptr; }
 };
 #endif
 

@@ -1,0 +1,7 @@
+5
+*ERROR* b.py: line 0 means none here
+*ERROR* a.py:12: line 12
+*WARNING* a.py:3: line 3
+*ERROR* no file
+*ERROR* a.py: no line
+True True False False False True False True
