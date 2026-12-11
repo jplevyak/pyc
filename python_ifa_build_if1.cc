@@ -2276,14 +2276,16 @@ static bool mentions_other_than_read(PyDAST *n, Sym *var, cchar *name, PycCompil
     if (mentions_other_than_read(c, var, name, ctx)) return true;
   return false;
 }
-// After `cond` is lowered and before `suite` is: push the reuses. Returns
-// how many were pushed, for guard_reuse_end.
-static int guard_reuse_begin(PyDAST *cond, PyDAST *suite, PycCompiler &ctx) {
+// After `src` is lowered and before the code in `region` is: push reuses of
+// src's unconditional loads for the reads in `region`. Returns how many were
+// pushed, for guard_reuse_end. `region` is an `if`'s branch (ifa/177) or the
+// later operands of a short-circuit `and` / `or` (ifa/216).
+static int reuse_loads_begin(PyDAST *src, Vec<PyDAST *> &region, PycCompiler &ctx) {
   static int enabled = -1;
   if (enabled < 0) { const char *v = getenv("PYC_GUARDREUSE"); enabled = v ? atoi(v) : 1; }
   if (!enabled) return 0;
   Vec<PyDAST *> loads;
-  unconditional_module_loads(cond, ctx, loads);
+  unconditional_module_loads(src, ctx, loads);
   int pushed = 0;
   Vec<Sym *> done;
   for (PyDAST *ln : loads) {
@@ -2292,22 +2294,30 @@ static int guard_reuse_begin(PyDAST *cond, PyDAST *suite, PycCompiler &ctx) {
     if (done.set_in(var)) continue;
     done.set_add(var);
     if (ctx.globals_declared_in_functions.set_in(var)) continue;
-    if (mentions_other_than_read(suite, var, ln->str_val, ctx)) continue;
-    // ...and a store inside the condition itself, after the load (`:=`).
-    bool cond_store = false;
+    bool killed = false;
+    for (PyDAST *r : region)
+      if (mentions_other_than_read(r, var, ln->str_val, ctx)) killed = true;
+    if (killed) continue;
+    // ...and a store inside `src` itself, after the load (`:=`).
+    bool src_store = false;
     std::function<void(PyDAST *)> scan = [&](PyDAST *c) {
-      if (!c || cond_store) return;
-      if (c->kind == PY_name && c->ctx != PY_LOAD && c->str_val && !strcmp(c->str_val, ln->str_val)) cond_store = true;
+      if (!c || src_store) return;
+      if (c->kind == PY_name && c->ctx != PY_LOAD && c->str_val && !strcmp(c->str_val, ln->str_val)) src_store = true;
       for (auto cc : c->children.values()) scan(cc);
     };
-    scan(cond);
-    if (cond_store) continue;
+    scan(src);
+    if (src_store) continue;
     ctx.reuse_var.add(var);
     ctx.reuse_temp.add(a->rval);
     ctx.reuse_scope.add(ctx.scope_stack.last());
     ++pushed;
   }
   return pushed;
+}
+static int guard_reuse_begin(PyDAST *cond, PyDAST *suite, PycCompiler &ctx) {
+  Vec<PyDAST *> region;
+  region.add(suite);
+  return reuse_loads_begin(cond, region, ctx);
 }
 static void guard_reuse_end(int pushed, PycCompiler &ctx) {
   ctx.reuse_var.n -= pushed;
@@ -4774,9 +4784,19 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       ast->rval = new_sym(ast);
       Label *short_circuit_label = bool_ctx ? if1_alloc_label(if1) : nullptr;
       Label *end_label = ast->label[0];
+      // ifa/216: a later operand runs only after this one, on its false edge
+      // for `or` and its true edge for `and`, so it reuses this operand's
+      // loads of a module variable as an `if`'s branch reuses its guard's
+      // (ifa/177) -- and so `best is None or x < best` narrows `best`.
+      int reused = 0;
       for (int i = 0; i < nc - 1; i++) {
         build_if1_pyda(n->children[i], ctx);
         PycAST *v = getAST(n->children[i], ctx);
+        {
+          Vec<PyDAST *> later;
+          for (int j = i + 1; j < nc; j++) later.add(n->children[j]);
+          reused += reuse_loads_begin(n->children[i], later, ctx);
+        }
         if1_gen(if1, &ast->code, v->code);
         Sym *t;
         if (is_boolean_expr(n->children[i])) {
@@ -4798,6 +4818,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         }
       }
       build_if1_pyda(n->children[nc - 1], ctx);
+      guard_reuse_end(reused, ctx);
       PycAST *v = getAST(n->children[nc - 1], ctx);
       if1_gen(if1, &ast->code, v->code);
       if (bool_ctx) {
