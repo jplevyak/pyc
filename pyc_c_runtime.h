@@ -561,6 +561,11 @@ struct _CG_opt {
   _CG_opt(N) = delete;
   template <class P, std::enable_if_t<std::is_same_v<P, void *>, int> = 0>
   _CG_opt(P p) : v(), none(1) { (void)p; }
+  // ifa/218: {None, S} to {None, U} for another numeric U (an `or` of an
+  // optional int and a float, widened by the permissive coercion): None
+  // stays None, a value converts as an S to U assignment would.
+  template <class U>
+  explicit _CG_opt(const _CG_opt<U> &o) : v((T)o.v), none(o.none) {}
   explicit operator T() const { return v; }
   // A read the analysis proved None (a {None, S} field read into a None
   // destination, ifa/217).
