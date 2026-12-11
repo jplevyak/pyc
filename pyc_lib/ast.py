@@ -2766,6 +2766,13 @@ def _read_int(r):
     return int(t[1:])
 
 
+def _read_opt_int(r):
+    t = r.next()
+    if t == "-":
+        return None
+    return int(t[1:])
+
+
 def _read_list_str(r):
     t = r.next()
     if t == "-":
@@ -3932,7 +3939,7 @@ def _read_list_withitem(r):
     return out
 
 
-_DUMPER = '\nimport ast, sys\ndef esc(s):\n    return s.replace("\\\\", "\\\\\\\\").replace("\\n", "\\\\n").replace("\\r", "\\\\r")\ndef main():\n    out = ["PYCAST %d.%d" % sys.version_info[:2]]\n    w = out.append\n    def emit(v):\n        if v is None:\n            w("-")\n        elif isinstance(v, ast.AST):\n            name = type(v).__name__\n            if v._attributes:\n                xs = [getattr(v, a, None) for a in v._attributes]\n                w(name + " " + " ".join("-1" if x is None else str(x) for x in xs))\n            else:\n                w(name)\n            for f in v._fields:\n                emit(getattr(v, f, None))\n        elif isinstance(v, list):\n            w("[%d" % len(v))\n            for x in v:\n                emit(x)\n        elif isinstance(v, bool):\n            w("T" if v else "F")\n        elif isinstance(v, int):\n            w(("i%d" if -2**63 <= v < 2**63 else "I%d") % v)\n        elif isinstance(v, float):\n            w("f" + repr(v))\n        elif isinstance(v, str):\n            w("s" + esc(v))\n        elif isinstance(v, bytes):\n            w("b" + ",".join(str(x) for x in v))\n        elif v is Ellipsis:\n            w("E")\n        elif isinstance(v, complex):\n            w("c" + repr(v))\n        else:\n            raise TypeError("unexpected value in the tree: %r" % (v,))\n    src = open(sys.argv[1], encoding="utf-8").read()\n    try:\n        tree = ast.parse(src, sys.argv[2])\n    except SyntaxError as e:\n        w("!%s:%s:%s" % (e.lineno or 0, e.offset or 0, esc(str(e))))\n    else:\n        emit(tree)\n    sys.stdout.buffer.write(("\\n".join(out) + "\\n").encode("utf-8", "surrogatepass"))\nmain()\n'
+_DUMPER = '\nimport ast, sys\ndef esc(s):\n    return s.replace("\\\\", "\\\\\\\\").replace("\\n", "\\\\n").replace("\\r", "\\\\r")\ndef main():\n    out = ["PYCAST %d.%d" % sys.version_info[:2]]\n    w = out.append\n    def emit(v):\n        if v is None:\n            w("-")\n        elif isinstance(v, ast.AST):\n            name = type(v).__name__\n            if v._attributes:\n                xs = [getattr(v, a, None) for a in v._attributes]\n                w(name + " " + " ".join("-1" if x is None else str(x) for x in xs))\n            else:\n                w(name)\n            for f in v._fields:\n                emit(getattr(v, f, None))\n        elif isinstance(v, list):\n            w("[%d" % len(v))\n            for x in v:\n                emit(x)\n        elif isinstance(v, bool):\n            w("T" if v else "F")\n        elif isinstance(v, int):\n            w(("i%d" if -2**63 <= v < 2**63 else "I%d") % v)\n        elif isinstance(v, float):\n            w("f" + repr(v))\n        elif isinstance(v, str):\n            w("s" + esc(v))\n        elif isinstance(v, bytes):\n            w("b" + ",".join(str(x) for x in v))\n        elif v is Ellipsis:\n            w("E")\n        elif isinstance(v, complex):\n            w("c" + repr(v))\n        else:\n            raise TypeError("unexpected value in the tree: %r" % (v,))\n    src = open(sys.argv[1], encoding="utf-8").read()\n    try:\n        tree = ast.parse(src, sys.argv[2])\n    except SyntaxError as e:\n        w("!")\n        for x in (e.lineno, e.offset, e.end_lineno, e.end_offset):\n            w("-" if x is None else "i%d" % x)\n        for x in (e.msg, e.text):\n            w("-" if x is None else "s" + esc(x))\n    else:\n        emit(tree)\n    sys.stdout.buffer.write(("\\n".join(out) + "\\n").encode("utf-8", "surrogatepass"))\nmain()\n'
 
 
 _UNPARSER = '\nimport ast, sys\nns = dict(vars(ast))\nns["Ellipsis"] = ...\nns["inf"] = float("inf")\ntree = ast.fix_missing_locations(eval(open(sys.argv[1], encoding="utf-8").read(), ns))\nsys.stdout.buffer.write(ast.unparse(tree).encode("utf-8", "surrogatepass"))\n'
@@ -3956,8 +3963,14 @@ def parse(source, filename="<unknown>", mode="exec"):
         raise SyntaxError("pyc's ast module was generated for Python " + PYCAST_VERSION +
                           ", but python3 is " + head[7:] + ": regenerate it (scripts/gen_ast_module.py)")
     line = r.next()
-    if line[0] == "!":
-        raise SyntaxError(_unescape(line[1:].split(":", 2)[2]))
+    if line == "!":
+        lineno = _read_opt_int(r)
+        offset = _read_opt_int(r)
+        end_lineno = _read_opt_int(r)
+        end_offset = _read_opt_int(r)
+        msg = _read_str(r)
+        src_line = _read_str(r)
+        raise SyntaxError("" if msg is None else msg, (filename, lineno, offset, src_line, end_lineno, end_offset))
     h = line.split(" ")
     if h[0] != "Module":
         raise SyntaxError("pyc: expected a Module, got " + h[0])

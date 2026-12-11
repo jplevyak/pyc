@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
+#include <unordered_set>
 #include "python_ifa_int.h"
 #include "ast.h"
 #include "python_parse.h"
@@ -61,6 +62,26 @@ static cchar *module_rel_path(cchar *mod) {
   return rel;
 }
 
+// issues/196: a symbol `from M import name` (or `import *`) binds into a
+// scope is M's own, a global of M. A function's "mark this scope's names
+// local" loops must skip it: marking it made M's global a local of the
+// importing function. That went unnoticed while M's code was spliced into
+// the first import site, which then assigned it; since M runs in its own
+// init function (362ab246), the importing function read an unassigned local
+// ("'g' is used before assignment on every path").
+static std::unordered_set<PycSymbol *> imported_bindings;
+
+// issues/196: modules whose symbols are being built (import_file is on the
+// stack for them), and the forward symbols created in them.
+static std::unordered_set<PycModule *> building_modules;
+struct ForwardImport {
+  PycSymbol *sym;
+  cchar *name, *mod;
+  int line;
+  bool bound;
+};
+static Vec<ForwardImport *> forward_imports;
+
 static cchar *module_file(cchar *p, cchar *mod) {
   int n = strlen(mod);
   char *rel = (char *)GC_malloc(n + 1);
@@ -120,7 +141,9 @@ static void import_file(cchar *name, cchar *f, PycCompiler &ctx) {
   int saved_imports_n = ctx.imports.n;
   Vec<PycScope *> saved_scope_stack;
   saved_scope_stack.move(ctx.scope_stack);
+  building_modules.insert(m);
   build_syms(m, ctx);
+  building_modules.erase(m);
   ctx.scope_stack.move(saved_scope_stack);
   ctx.imports.n = saved_imports_n;
   ctx.filename = saved_filename;
@@ -228,6 +251,37 @@ static PycModule *import_package_chain(cchar *mod, PycCompiler &ctx) {
   return top;
 }
 
+
+// Is `mod.name` a module (imported or on the search path)? Asked without
+// importing it: `from PKG import SUB` binds SUB below when it is one.
+static bool submodule_exists(cchar *mod, cchar *name, PycCompiler &ctx) {
+  cchar *full = dupstrs(mod, ".", name);
+  if (get_module(full, ctx)) return true;
+  for (auto p : ctx.search_path->values())
+    if (module_file(p, full)) return true;
+  return false;
+}
+
+static bool is_forward_import(PycSymbol *s) {
+  for (ForwardImport *f : forward_imports)
+    if (f->sym == s) return true;
+  return false;
+}
+
+void note_module_binding(PycSymbol *s) {
+  if (!s || MARKED(s)) return;
+  for (ForwardImport *f : forward_imports)
+    if (f->sym == s) f->bound = true;
+}
+
+void check_forward_imports(PycCompiler &ctx) {
+  for (ForwardImport *f : forward_imports)
+    if (!f->bound)
+      add_import_error(ctx, "error line %d, cannot import name '%s' from '%s' (circular import: '%s' never binds it)",
+                       f->line, f->name, f->mod, f->mod);
+  forward_imports.clear();
+}
+
 static void build_import_syms(char *sym, char *as, char *from, PycCompiler &ctx) {
   rtrim_str(sym); rtrim_str(from);
   char *mod = (char *)(from ? resolve_relative_module(from, ctx) : (cchar *)sym);
@@ -292,11 +346,36 @@ static void build_import_syms(char *sym, char *as, char *from, PycCompiler &ctx)
           if (x->key[0] == '_') continue;
           if (!is_real_pycsymbol(x->value)) continue;
           ctx.scope_stack.last()->map.put(x->key, x->value);
+          imported_bindings.insert(x->value);
         }
       } else {
         PycSymbol *y = modscope->map.get(cannonicalize_string(sym));
-        if (is_real_pycsymbol(y))
-          ctx.scope_stack.last()->map.put(cannonicalize_string(as ? as : sym), y);
+        // issues/196: inside a function, CPython runs this import when the
+        // function is called, by which time a module still being built here
+        // (a circular import) has bound the name. Create it in that module
+        // now; the module's own binding reuses it (make_PycSymbol finds it
+        // as a module-scope local), and check_forward_imports reports it if
+        // the module never binds it. At module scope CPython raises too.
+        if (!y && ctx.scope_stack.n > 1 && building_modules.count(m) && !submodule_exists(mod, sym, ctx)) {
+          y = new_PycSymbol(cannonicalize_string(sym), *m->ctx);
+          y->sym->nesting_depth = 0;
+          modscope->map.put(cannonicalize_string(sym), y);
+          forward_imports.add(new ForwardImport{y, cannonicalize_string(sym), mod, import_line, false});
+        }
+        if (is_real_pycsymbol(y)) {
+          cchar *bind = cannonicalize_string(as ? as : sym);
+          // issues/196: the module binds by import a name some function
+          // already imported from it ahead of time (a forward symbol, above).
+          // Those uses are resolved to the forward symbol and cannot follow
+          // a rebinding to another module's symbol.
+          PycSymbol *old = ctx.scope_stack.last()->map.get(bind);
+          if (ctx.scope_stack.n == 1 && is_real_pycsymbol(old) && old != y && is_forward_import(old))
+            add_import_error(ctx, "error line %d, '%s' is imported by a function during a circular import and then "
+                                  "rebound by import; pyc cannot follow that rebinding",
+                             import_line, bind);
+          ctx.scope_stack.last()->map.put(bind, y);
+          imported_bindings.insert(y);
+        }
         else if (PycModule *sm = find_and_import(dupstrs(mod, ".", sym), ctx)) {
           // issues/113: `from PKG import NAME` where NAME is a SUBMODULE
           // rather than one of the package's own names -- minilight's
@@ -1287,7 +1366,7 @@ static void build_comprehension_body_syms(PyDAST *n, PycCompiler &ctx) {
   build_syms_pyda(n->children[last], ctx);                              // for-chain: bind targets
   for (int i = 0; i < last; i++) build_syms_pyda(n->children[i], ctx);  // then element exprs
   form_Map(MapCharPycSymbolElem, x, ctx.scope_stack.last()->map)
-    if (!MARKED(x->value) && !x->value->sym->is_fun) {
+    if (!MARKED(x->value) && !x->value->sym->is_fun && !imported_bindings.count(x->value)) {
       x->value->sym->is_local = 1;
       x->value->sym->nesting_depth = LOCALLY_NESTED;
     }
@@ -1516,7 +1595,7 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
         if (def->children.n >= 3) prebind_function_locals(def->children[2], ctx);
         if (def->children.n >= 3) build_syms_pyda(def->children[2], ctx);
         form_Map(MapCharPycSymbolElem, x, ctx.scope_stack.last()->map)
-          if (!MARKED(x->value) && !x->value->sym->is_fun) {
+          if (!MARKED(x->value) && !x->value->sym->is_fun && !imported_bindings.count(x->value)) {
             x->value->sym->is_local = 1;
             x->value->sym->nesting_depth = LOCALLY_NESTED;
           }
@@ -1636,7 +1715,7 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
       if (n->children.n >= 3) prebind_function_locals(n->children[2], ctx);
       if (n->children.n >= 3) build_syms_pyda(n->children[2], ctx);
       form_Map(MapCharPycSymbolElem, x, ctx.scope_stack.last()->map)
-        if (!MARKED(x->value) && !x->value->sym->is_fun) {
+        if (!MARKED(x->value) && !x->value->sym->is_fun && !imported_bindings.count(x->value)) {
           x->value->sym->is_local = 1;
           x->value->sym->nesting_depth = LOCALLY_NESTED;
         }
@@ -1832,7 +1911,7 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
       {
         Vec<PycSymbol *> fields;
         form_Map(MapCharPycSymbolElem, x, ctx.scope_stack.last()->map)
-          if (!MARKED(x->value) && !x->value->sym->is_fun) {
+          if (!MARKED(x->value) && !x->value->sym->is_fun && !imported_bindings.count(x->value)) {
             fields.add(x->value);
           }
         if (fields.n > 1)
@@ -1869,7 +1948,7 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
       // SSU-converted, so `x[2] if x[2] is not None else -1` in a lambda
       // could not see its two reads of `x` as one value.
       form_Map(MapCharPycSymbolElem, x, ctx.scope_stack.last()->map)
-        if (!MARKED(x->value) && !x->value->sym->is_fun) {
+        if (!MARKED(x->value) && !x->value->sym->is_fun && !imported_bindings.count(x->value)) {
           x->value->sym->is_local = 1;
           x->value->sym->nesting_depth = LOCALLY_NESTED;
         }

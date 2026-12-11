@@ -1,0 +1,9 @@
+parsed
+*ERROR* dir/bad.py:2: invalid syntax
+7 2 8 'def f(:\n'
+invalid syntax (bad.py, line 2)
+*ERROR* unclosed.py:1: '(' was never closed
+5 1 0 'a = (1,\n'
+'(' was never closed (unclosed.py, line 1)
+plain None None plain
+four 3 5 None four (m.py, line 3)

@@ -322,6 +322,84 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   `python.py:407`'s function compiles and runs, so that one at least starts
   from an untyped value upstream, not yet found.
 
+- 2026-12-10, re-probe on the unedited `error.py` and no stubs. It first
+  found a regression from the run-once change (362ab246): a function-local
+  `from M import name` made M's global `name` a local of the importing
+  function ("'nodetypestr' is used before assignment on every path",
+  `infer.py`'s `from .typestr import nodetypestr`). Fixed in
+  `python_ifa_build_syms.cc`:
+  - an imported binding is skipped by the local-marking loops;
+  - while M is still being built (a circular import, as `infer` and
+    `typestr` are), the import creates the name in M ahead of M's own
+    binding;
+  - an import error results if M never binds it.
+
+  `tests/function_local_from_import.py` covers it. With that, phase (1)
+  runs in 21:49 and 6.3 GB (663 s and 5.4 GB before; the analysis now
+  reaches more code). The error sites, most of them cascades:
+  - `ast_utils.py:166`, `getattr(self, "visit_" + ...)` on a node with no
+    type, 8 sites;
+  - `logging.py:308`, `for f in self.filters` when no filter is ever added
+    (an element that is never written,
+    [ifa/072](../ifa/issues/072-FA-empty-container-notype-current-mechanism-and-plan.md));
+  - `python.py:378`, `SyntaxError`'s `lineno` and `msg` (pyc's
+    `SyntaxError` has neither);
+  - `graph.py:209`, `(node, 0, 0) in self.gx.cnode`, a tuple key whose
+    `__eq__` does not resolve;
+  - `infer.py:2178`, `for cl in gx.allclasses`, with `cl` untyped;
+  - `next(... for ...)` and `range(len(l))` sites in `python.py:407`,
+    `graph.py:2764` and `extmod.py:41`, where `l` has no type;
+  - `error.py:45`, `typestr.py:109`, `python.py:364` and `:542`,
+    `python.py:581`.
+
+- 2026-12-10, `python.py:378`. `SyntaxError` has CPython's fields and
+  constructor: `msg`, `filename`, `lineno`, `offset`, `text`, `end_lineno`,
+  `end_offset`, set from `SyntaxError(msg, (filename, lineno, offset,
+  text[, end_lineno, end_offset]))`, None otherwise. `str()` appends the
+  file's basename and the line, as CPython's `SyntaxError_str` does.
+  `ast.parse` raises it with the position CPython's parser reported: the
+  dumper now writes the fields, not `str(e)` (`scripts/gen_ast_module.py`).
+  Getting it right exposed three codegen bugs, each silent wrong output:
+  - **A prototype copied into an instance of another layout.** A class
+    default that only ever holds None is a pointer in the prototype's
+    CreationSet; an instance that also stores an int there holds a
+    `{None, int}`. The instance was the prototype's bytes, so an instance
+    that never wrote the field read its default as a number: `class E:
+    lineno = None` with an `__init__` that sets it only sometimes printed
+    `2` for an object that never set it, with no warning, on both
+    backends. A clone or copy now stores again each member its bytes are
+    not readable as through the destination's layout, converted from the
+    source's (`cg_copy_reconvert_slots`, using `cg_field_compatible`, as
+    a union read does; only for the same field and when the destination's
+    type admits the source's). `tests/class_default_none_scalar.py`.
+  - **The C backend refused a float stored into a `{None, float}`**
+    ("field type mismatch storing a '_CG_float64' into a
+    '_CG_opt<_CG_float64>'"): `cg_float_crossing` read every non-scalar as
+    a pointer. A `_CG_opt` converts by value, so it crosses nothing.
+  - **LLVM emitted with LLVM's default data layout**, not the target's:
+    `TheModule` got the target's layout only in `llvm_optimize_module`,
+    after emission. Emission sizes structs with it; in the default layout an
+    i64 is 4-byte aligned, so a tuple of `{i64, i8}` members came out
+    smaller than the target lays it out, and `_CG_to_list_runtime` copied
+    only that many bytes: the 6-tuple `ast.parse` builds lost
+    `end_offset`. The layout is now set when the module is created
+    (`llvm.cc`). The union read through clones that disagree also converts
+    a None-only member into a `{None, S}` (`nil_scalar_adapt`).
+
+  `tests/syntax_error_fields.py` covers the fields on both backends and
+  `--strict`. Check sweeps (`check__default__e2ed8409+8d7d6638`,
+  `check__PYC_LLVM_1__e2ed8409+9710c283`) against the previous pair: no
+  verdict changed on either backend, and EntrySets moved only in genetic2
+  (+1), loop and pylife (-2). Every program has about 10 more CreationSets
+  (exactly 10 in 67 of 77), a fixed cost of the larger `SyntaxError` in
+  the builtin module.
+
+  Phase (1) re-probed: 17:51 and 5.8 GB, 158 error lines (171 before).
+  `python.py:378` is gone, and with it `typestr.py:109`, `graph.py:2776`
+  and `infer.py:742`, `:747`, `:976`, `:1007`, `:1015`, `:1085`. One new
+  site appears, `re.py:1577` (3 lines). The rest of the frontier above
+  stands.
+
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
 `pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and

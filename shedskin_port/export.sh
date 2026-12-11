@@ -14,4 +14,5 @@ git -C "$SHEDSKIN" archive "$COMMIT" shedskin | tar -x -C "$B/upstream"
 cp -r "$B/upstream/shedskin" "$B/port/"
 patch -s -d "$B/port" -p1 < "$HERE/pyc_port.patch"
 cp "$HERE/driver.py" "$B/port/shedskin/driver.py"
+cp "$HERE/phase1.py" "$B/port/phase1.py"  # Step 4 phase (1), beside the package
 echo "shedskin $COMMIT -> $B/{upstream,port}"

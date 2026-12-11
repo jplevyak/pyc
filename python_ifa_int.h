@@ -362,6 +362,12 @@ int report_undefined_names(PycCompiler &ctx);
 // issues/113: report accumulated import failures; call before
 // report_undefined_names so a bad import is blamed on the import.
 int report_import_errors(PycCompiler &ctx);
+// issues/196: a function-local `from M import name` while M is still being
+// built (a circular import) creates name's symbol in M ahead of M's own
+// binding. note_module_binding records that M bound it;
+// check_forward_imports reports, as an import error, each M never bound.
+void note_module_binding(PycSymbol *s);
+void check_forward_imports(PycCompiler &ctx);
 
 // From python_ifa_build_syms.cc:
 PycModule *get_module(cchar *name, PycCompiler &ctx);

@@ -122,9 +122,41 @@ class RuntimeError(Exception):
   pass
 
 # importlib.util.decode_source raises it for a BOM with a non-UTF-8 coding
-# cookie, as tokenize does.
+# cookie, as tokenize does; ast.parse raises it with the position CPython's
+# parser reported. CPython's fields and constructor: SyntaxError(msg) leaves
+# the position None, and SyntaxError(msg, (filename, lineno, offset, text))
+# or its 6-tuple form with (end_lineno, end_offset) sets it. str() appends
+# the file's basename and the line, as CPython's SyntaxError_str does.
 class SyntaxError(Exception):
-  pass
+  msg = ""
+  filename = None
+  lineno = None
+  offset = None
+  text = None
+  end_lineno = None
+  end_offset = None
+  def __init__(self, msg="", details=None):
+    self.args = msg
+    self.msg = msg
+    if details is not None:
+      self.filename = details[0]
+      self.lineno = details[1]
+      self.offset = details[2]
+      self.text = details[3]
+      if len(details) > 4:
+        self.end_lineno = details[4]
+        self.end_offset = details[5]
+  def __str__(self):
+    f = self.filename
+    n = self.lineno
+    if f is not None:
+      b = f[f.rfind("/") + 1:]
+      if n is not None:
+        return self.msg + " (" + b + ", line " + str(n) + ")"
+      return self.msg + " (" + b + ")"
+    if n is not None:
+      return self.msg + " (line " + str(n) + ")"
+    return self.msg
 
 class TypeError(Exception):
   pass

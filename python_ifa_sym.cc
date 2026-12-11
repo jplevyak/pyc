@@ -1166,6 +1166,7 @@ static bool is_unimplemented_builtin(cchar *name) {
 }
 
 int report_import_errors(PycCompiler &ctx) {
+  check_forward_imports(ctx);
   int n = ctx.import_errors.n;
   for (cchar *e : ctx.import_errors) fprintf(stderr, "%s\n", e);
   ctx.import_errors.clear();
@@ -1241,7 +1242,10 @@ PycSymbol *make_PycSymbol(PycCompiler &ctx, cchar *n, PYC_SCOPINGS scoping) {
     }
     case PYC_LOCAL:
       if ((local || explicitly) && !isfun) {
-        if (ctx.scope_stack.n == 1) ctx.bound_names.put(name, 1);  // issues/107, module scope only
+        if (ctx.scope_stack.n == 1) {
+          ctx.bound_names.put(name, 1);  // issues/107, module scope only
+          note_module_binding(l);        // issues/196
+        }
         break;
       }
       if (implicitly && !isfun) fail("error line %d, '%s' redefined as local", ctx.lineno, name);
@@ -1263,6 +1267,7 @@ PycSymbol *make_PycSymbol(PycCompiler &ctx, cchar *n, PYC_SCOPINGS scoping) {
         PycSymbol *g = ctx.scope_stack[0]->map.get(name);
         if (!g) ctx.scope_stack[0]->map.put(name, (l = new_PycSymbol(name, ctx)));
       }
+      if (!unresolved_use) note_module_binding(l ? l : ctx.scope_stack[0]->map.get(name));  // issues/196
       // issues/107: a REAL `global x` / definition binds the name; the
       // PYC_USE fallthrough above does not.
       if (!unresolved_use) ctx.bound_names.put(name, 1);  // module scope by construction

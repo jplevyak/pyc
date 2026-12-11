@@ -287,6 +287,13 @@ def main():
     p("    return int(t[1:])")
     p("")
     p("")
+    p("def _read_opt_int(r):")
+    p("    t = r.next()")
+    p("    if t == \"-\":")
+    p("        return None")
+    p("    return int(t[1:])")
+    p("")
+    p("")
     p("def _read_list_str(r):")
     p("    t = r.next()")
     p("    if t == \"-\":")
@@ -452,7 +459,11 @@ def main():
     try:
         tree = ast.parse(src, sys.argv[2])
     except SyntaxError as e:
-        w("!%s:%s:%s" % (e.lineno or 0, e.offset or 0, esc(str(e))))
+        w("!")
+        for x in (e.lineno, e.offset, e.end_lineno, e.end_offset):
+            w("-" if x is None else "i%d" % x)
+        for x in (e.msg, e.text):
+            w("-" if x is None else "s" + esc(x))
     else:
         emit(tree)
     sys.stdout.buffer.write(("\n".join(out) + "\n").encode("utf-8", "surrogatepass"))
@@ -496,8 +507,14 @@ def parse(source, filename="<unknown>", mode="exec"):
         raise SyntaxError("pyc's ast module was generated for Python " + PYCAST_VERSION +
                           ", but python3 is " + head[7:] + ": regenerate it (scripts/gen_ast_module.py)")
     line = r.next()
-    if line[0] == "!":
-        raise SyntaxError(_unescape(line[1:].split(":", 2)[2]))
+    if line == "!":
+        lineno = _read_opt_int(r)
+        offset = _read_opt_int(r)
+        end_lineno = _read_opt_int(r)
+        end_offset = _read_opt_int(r)
+        msg = _read_str(r)
+        src_line = _read_str(r)
+        raise SyntaxError("" if msg is None else msg, (filename, lineno, offset, src_line, end_lineno, end_offset))
     h = line.split(" ")
     if h[0] != "Module":
         raise SyntaxError("pyc: expected a Module, got " + h[0])
