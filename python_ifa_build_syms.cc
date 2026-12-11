@@ -1864,6 +1864,15 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
           build_syms_pyda(param, ctx);
         }
       build_syms_pyda(n->children.last(), ctx);
+      // issues/196: a lambda's parameters are its locals, as a def's are
+      // (the PY_funcdef case below). Without this they were never
+      // SSU-converted, so `x[2] if x[2] is not None else -1` in a lambda
+      // could not see its two reads of `x` as one value.
+      form_Map(MapCharPycSymbolElem, x, ctx.scope_stack.last()->map)
+        if (!MARKED(x->value) && !x->value->sym->is_fun) {
+          x->value->sym->is_local = 1;
+          x->value->sym->nesting_depth = LOCALLY_NESTED;
+        }
       maybe_synthesize_closure_pyda(ast, ctx);
       exit_scope(ctx);
       return 0;

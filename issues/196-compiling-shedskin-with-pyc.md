@@ -292,6 +292,16 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   and unpacks (`tests/tuple_set_optional_fields.py`, which also needed
   the None arm keyed on `self` and `int.__eq__` testing None first). The
   sort key's second `x[2]` is the one thing left.
+- 2026-12-10, last. The second `x[2]` narrows. A test of one constant-key
+  read of a tuple now restricts every equivalent read it dominates: the
+  same selector, the same constant and the same receiver value. A tuple
+  is immutable, so the reads are one value (`fa.cc`
+  `narrow_repeated_reads`). The receiver being tuple-only is a converged
+  fact: it is checked at quiescence, and a site that fails it is
+  disabled and the analysis runs again. In a lambda this also needed the
+  parameter to be a local, SSU-converted like a `def`'s; lambda scopes
+  never ran that marking. Upstream's `error.py` compiles as written
+  (C, LLVM and `--strict`), and the port's `-1` edit is gone.
 - `python.py`'s `next(path for path in ...)` needed a lazy generator
   expression. Every generator expression is now CPython's hidden generator
   function, with `next(it, default)` and `zip`, `min` and `max` over any

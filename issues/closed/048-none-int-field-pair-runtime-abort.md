@@ -67,13 +67,16 @@ That is what landed:
 
 ## What it unblocked
 
-- Not yet shedskin's `error.py`, whose `Optional[int]` line number made
-  this urgent (issues/196). Its `Error` tuples come from several contours
-  of `error()`, so they are several tuple CreationSets.
-  [ifa/217](../../ifa/issues/closed/217-a-union-of-tuples-read-at-a-stride-with-an-optional-position.md) (closed the same
-  day) makes their union readable. What is left is the sort key
-  `x[2] if x[2] is not None else -1`, whose second `x[2]` is not narrowed.
-  The port keeps its `-1` edit until that is fixed.
+- shedskin's `error.py`, whose `Optional[int]` line number made this
+  urgent (issues/196), with two more steps the same day. Its `Error`
+  tuples come from several contours of `error()`, so they are several
+  tuple CreationSets, and
+  [ifa/217](../../ifa/issues/closed/217-a-union-of-tuples-read-at-a-stride-with-an-optional-position.md)
+  makes their union readable. The sort key
+  `x[2] if x[2] is not None else -1` re-reads `x[2]`, and a repeated
+  constant-key read of a tuple now takes the narrowing
+  ([196](../196-compiling-shedskin-with-pyc.md)). The port's `-1` edit is
+  gone.
 - `{None, bool}` ([ifa/118](../../ifa/issues/closed/118-union-field-representation-and-polymorphic-field-offset.md),
   closed).
 - Four refusal fixtures, which now print CPython's answer.

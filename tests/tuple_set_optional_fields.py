@@ -10,6 +10,11 @@
 #   whether ANY formal was None, not `self`), leaving two None arms.
 # - `5 == None` is False: int.__eq__ tests None before its `or` of
 #   isinstance tests, which does not narrow.
+# - upstream's own sort key, `x[2] if x[2] is not None else -1`: the test
+#   narrows one read of x[2] and the value used is a second read. On a tuple
+#   receiver the two reads are one value, so the second is narrowed too
+#   (fa.cc narrow_repeated_reads). In a lambda that needed its parameter to be
+#   a local, as a def's is.
 from typing import Optional
 
 ERRORS: set[tuple[int, Optional[str], Optional[int], str]] = set()
@@ -50,4 +55,17 @@ for e in sorted(ERRORS, key=by_msg):
 x = 5
 y = None if len(ERRORS) > 50 else 5
 z = None if len(ERRORS) < 50 else 5
+for e in sorted(ERRORS, key=lambda x: (x[1] or "", x[2] if x[2] is not None else -1)):
+    print_error(e)
+
+
+def line_or_zero(t) -> int:
+    if t[2] is not None:
+        return t[2] + 1
+    return 0
+
+
+print(sorted(line_or_zero(e) for e in ERRORS))
+items = [None, 4]
+print(items[1] + 1 if items[1] is not None else 0)
 print(x == y, y == x, x != y, x == z, z == x, x != z, 2.5 == z, 2.5 != z)
