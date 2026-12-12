@@ -1,0 +1,5 @@
+Node 0
+Node 1
+exit 2
+*ERROR* bad input
+exit 1

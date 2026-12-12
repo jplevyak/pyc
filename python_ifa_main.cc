@@ -742,6 +742,7 @@ BaselineIF1State ast_to_if1_baseline(Vec<PycModule *> &builtin_mods) {
   // every REPL fork child, so ast_to_if1_extend's own call only has
   // to iterate over the user-level call graph it collects.
   compute_can_raise(builtin_mods, *ctx);
+  compute_no_return(builtin_mods, *ctx);  // issues/196
   finalize_types(if1);
   ctx->mod = builtin_mods[0];
   build_module_attributes_if1(builtin_mods[0], *ctx, &code);
@@ -790,6 +791,7 @@ int ast_to_if1_extend(Vec<PycModule *> &all_mods, BaselineIF1State bl) {
     for (int i = 1; i < all_mods.n; i++) user_mods.add(all_mods[i]);
     compute_construction_set_fields(user_mods, *ctx);  // issues/219: before can_raise, which reads it
     compute_can_raise(user_mods, *ctx);
+    compute_no_return(user_mods, *ctx);  // issues/196
     // issues/011/049: the 5 AST-shape-specific arms in build_syms_pyda
     // (raise/assert/yield family) miss an ordinary call into a
     // builtin method that raises (str.index(), issues/037) -- see

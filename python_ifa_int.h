@@ -418,6 +418,8 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx);
 // over the builtin module (ast_to_if1_baseline) and once over user
 // modules (ast_to_if1_extend); see its definition for why the split.
 void compute_can_raise(Vec<PycModule *> &mods, PycCompiler &ctx);
+// issues/196: functions that never return normally (pyc_no_return_funs).
+void compute_no_return(Vec<PycModule *> &mods, PycCompiler &ctx);
 // issues/011/049: call once, from ast_to_if1_baseline, after the
 // builtin module's own build_if1 has run (Sym::direct_raise needs
 // PY_raise_stmt to have been walked) -- collects every builtin

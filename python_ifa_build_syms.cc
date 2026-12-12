@@ -1094,6 +1094,115 @@ void compute_can_raise(Vec<PycModule *> &mods, PycCompiler &ctx) {
   }
 }
 
+// issues/196: functions that never return normally -- every path through
+// the body ends in a `raise`, or in a call to another such function
+// (`sys.exit`, a helper that only raises). gen_fun_pyda reads it: a body
+// that cannot complete normally gets no implicit fall-off `None`.
+//
+// Without this, `except E: sys.exit(1)` at the end of a function that
+// returns a value elsewhere joined a None into its result: FA's walk reached
+// the call's exception check before the call's edge existed and took its
+// "no exception" branch, which falls off the end. shedskin's
+// python.parse_file was typed `{None, Module}` that way, and every
+// `visit(node)` downstream saw a None node. The flow-analysis route (cut the
+// branch at quiescence) is recorded in issues/196 and was not taken.
+//
+// Syntactic and conservative: a call counts only when it resolves to a def
+// as build_if1 resolves it -- a plain name through def_internal_fn, or a
+// module member (`sys.exit`) through the module's scope. Loops, `with`,
+// and method calls are assumed to complete.
+Vec<Sym *> pyc_no_return_funs;
+
+static Sym *pyda_resolved_callee(PyDAST *e, PycCompiler &ctx) {
+  if (!e || e->kind != PY_power || e->children.n < 2 || e->children.last()->kind != PY_call) return nullptr;
+  if (e->children[0]->kind != PY_name || e->children[0]->ctx == PY_STORE) return nullptr;
+  Sym *cur = getAST(e->children[0], ctx)->sym;
+  for (int i = 1; i < e->children.n - 1; i++) {  // module members: `m.f(...)`, `pkg.m.f(...)`
+    PyDAST *t = e->children[i];
+    if (t->kind != PY_attribute || !cur || !cur->is_module || !t->children.n || !t->children[0]->str_val)
+      return nullptr;
+    cur = pyc_module_member(cur, t->children[0]->str_val, ctx);
+  }
+  if (!cur) return nullptr;
+  Sym *ifn = ctx.def_internal_fn.get(cur);
+  return ifn ? ifn : (cur->is_fun ? cur : nullptr);
+}
+
+static bool pyda_can_complete(PyDAST *n, PycCompiler &ctx) {
+  if (!n) return true;
+  switch (n->kind) {
+    case PY_suite:
+      for (PyDAST *c : n->children.values())
+        if (!pyda_can_complete(c, ctx)) return false;
+      return true;
+    case PY_raise_stmt:
+    case PY_return_stmt:
+      return false;
+    case PY_expr_stmt: {
+      if (n->children.n != 1) return true;
+      Sym *f = pyda_resolved_callee(n->children[0], ctx);
+      return !(f && pyc_no_return_funs.set_in(f));
+    }
+    case PY_if_stmt: {  // [cond, suite, elif_clause*, else_clause?]
+      if (n->children.n < 2 || pyda_can_complete(n->children[1], ctx)) return true;
+      bool has_else = false;
+      for (int i = 2; i < n->children.n; i++) {
+        PyDAST *c = n->children[i];
+        if (c->kind == PY_elif_clause && c->children.n > 1 && pyda_can_complete(c->children[1], ctx)) return true;
+        if (c->kind == PY_else_clause) {
+          has_else = true;
+          if (!c->children.n || pyda_can_complete(c->children.last(), ctx)) return true;
+        }
+      }
+      return !has_else;
+    }
+    case PY_try_stmt: {  // [body, except_handler*, else_clause?, finally_clause?]
+      PyDAST *elsec = nullptr, *finallyc = nullptr;
+      bool handler_completes = false;
+      for (int i = 1; i < n->children.n; i++) {
+        PyDAST *c = n->children[i];
+        if (c->kind == PY_except_handler) {
+          if (!c->children.n || pyda_can_complete(c->children.last(), ctx)) handler_completes = true;
+        } else if (c->kind == PY_else_clause)
+          elsec = c;
+        else if (c->kind == PY_finally_clause)
+          finallyc = c;
+      }
+      if (finallyc && finallyc->children.n && !pyda_can_complete(finallyc->children.last(), ctx)) return false;
+      bool body_completes = pyda_can_complete(n->children[0], ctx) &&
+                            (!elsec || !elsec->children.n || pyda_can_complete(elsec->children.last(), ctx));
+      return body_completes || handler_completes;
+    }
+    default:
+      return true;
+  }
+}
+
+static void collect_funcdefs(PyDAST *n, Vec<PyDAST *> &out) {
+  if (!n) return;
+  if (n->kind == PY_funcdef) out.add(n);
+  for (PyDAST *c : n->children.values()) collect_funcdefs(c, out);
+}
+
+void compute_no_return(Vec<PycModule *> &mods, PycCompiler &ctx) {
+  Vec<PyDAST *> defs;
+  for (PycModule *m : mods.values())
+    if (m) collect_funcdefs(m->pymod, defs);
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (PyDAST *d : defs) {
+      Sym *f = getAST(d, ctx)->sym;
+      if (!f || pyc_no_return_funs.set_in(f) || d->is_async) continue;
+      bool skip = false;
+      for (PyDAST *c : d->children.values())
+        if (pyda_contains_yield(c) || pyda_contains_return(c)) { skip = true; break; }
+      if (skip || pyda_can_complete(d->children.last(), ctx)) continue;
+      pyc_no_return_funs.set_add(f);
+      changed = true;
+    }
+  }
+}
+
 // Set up function scope for pyda path
 static Sym *def_fun_pyda(PyDAST *n, PycAST *ast, Sym *fn, PycCompiler &ctx) {
   fn->in = ctx.scope_stack.last()->in;
@@ -2593,7 +2702,10 @@ void gen_fun_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
   // this fall-through move would just be a redundant (same value,
   // same type) second write, dead code whenever the body's own
   // control flow doesn't fall through. Skipped for them entirely.
-  if (!fn->is_generator && !(ifa_no_implicit_none && fn->fun_returns_value))
+  // issues/196: nor when the body cannot fall off its end (pyda_can_complete):
+  // the move would be reachable only through a call that never returns.
+  if (!fn->is_generator && !(ifa_no_implicit_none && fn->fun_returns_value) &&
+      !(fn->fun_returns_value && !pyda_can_complete(n->children.last(), ctx)))
     // issues/114: move sym_nil, NOT default_ret. These are two jobs
     // that happened to share one value. `default_ret` must stay OPAQUE
     // -- it is the never-taken branch's condition below, and FA must

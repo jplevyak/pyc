@@ -47,6 +47,10 @@ COUNT. It also put the corrected figure at 8; the measurement found 6.)*
 
 | key | date | result |
 |---|---|---|
+| `check__PYC_LLVM_1__082a486d+b3a4b1ea` | 2026-12-12 | programs=77 compile_fail=1 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=19 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
+| `check__default__082a486d+b3a4b1ea` | 2026-12-12 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
+| `check__PYC_LLVM_1__082a486d+40e26111` | 2026-12-11 | programs=77 compile_fail=2 run_fail=1 stdout_differs=1 unverifiable=0 with_warnings=19 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
+| `check__default__082a486d+40e26111` | 2026-12-11 | programs=77 compile_fail=0 run_fail=2 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__PYC_LLVM_1__e2ed8409+9710c283` | 2026-12-10 | programs=77 compile_fail=1 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=19 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__default__e2ed8409+8d7d6638` | 2026-12-10 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__PYC_LLVM_1__e2ed8409+d83e6e10` | 2026-12-10 | programs=77 compile_fail=1 run_fail=1 stdout_differs=1 unverifiable=0 with_warnings=19 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |

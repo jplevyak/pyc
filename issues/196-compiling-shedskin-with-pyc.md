@@ -400,6 +400,46 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   site appears, `re.py:1577` (3 lines). The rest of the frontier above
   stands.
 
+- 2026-12-11, `graph.py:209`. Root cause upstream: `python.parse_file`
+  was typed `{None, Module}`. Its handler ends in `sys.exit(1)`, FA walked
+  the exception check after that call before the call's edge existed, took
+  the "no exception" branch, and the implicit fall-off `None` joined the
+  result. Every `visit(node)` downstream then saw a None node. The
+  general defect and an FA fix that was built and withdrawn are
+  [ifa/219](../ifa/issues/219-FA-an-exception-checks-follow-branch-is-live-after-a-call-that-cannot-return.md):
+  on shedskin the analysis stopped converging with it. What landed is the narrow frontend
+  fix: `compute_no_return` finds functions that never return normally,
+  resolving calls by Sym (`sys.exit` through its module), and a function
+  that returns a value and whose body cannot complete gets no fall-off
+  `None`. `tests/except_exit_no_none.py`.
+
+  Found on the way: the unset-field bit of [219](closed/219-class-values-type-and-getattr.md) for a field written through a
+  receiver that is a union of classes (a shared `Handler.__init__` setting
+  `level`) stamped one representative class's bit, so another class read
+  the field as unset and raised AttributeError (`tests/logging_handlers`
+  under the FA change). The setter now stamps each class's own bit,
+  selected by tag (`cg.cc`, `cg_emit_llvm.cc`).
+
+  Check sweeps (`check__default__082a486d+40e26111`,
+  `check__PYC_LLVM_1__082a486d+40e26111`) against the previous pair: no
+  verdict and no contour count changed on either backend. Four timeouts
+  were taken while another job loaded the machine to about 30, and re-run
+  alone all are within their caps: chaos (71 s) and dijkstra2 (57 s) on C,
+  kmeanspp (97 s) and the othello3 compile (333 s of 400) on LLVM.
+  othello3's flow analysis is 187 s, and HEAD's is 197 s on the same
+  machine, so the rise from ifa/207's 138 s predates this change.
+
+  **Phase (1) does not finish with the fix** (killed at 30 min; 17:51
+  before). Passes track the old run to a clean settle (63 violations at
+  pass 51, 68 before). Then TYPE_CONFL finds 3190 confluences where it
+  found 3165, splits 245 EntrySets, and the next reanalyze reports 17,772
+  violations and does not end a pass in 8 minutes. The FA cut did exactly
+  this (+241 EntrySets, then 16,241), so the trigger is the None leaving
+  `parse_file`'s result, not anything the cut did; ifa/219 is corrected.
+  A more precise result must not make the analysis diverge: **the next
+  step is which 25 confluences are new, why TYPE_CONFL answers them with
+  245 contours at once, and why those contours start out violating.**
+
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
 `pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and
