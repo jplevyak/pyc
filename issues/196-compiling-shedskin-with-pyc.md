@@ -440,6 +440,72 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   step is which 25 confluences are new, why TYPE_CONFL answers them with
   245 contours at once, and why those contours start out violating.**
 
+- 2026-12-12, the divergence, located. `PYC_DBG_CONFLDUMP=1` (new) lists
+  the confluences TYPE_CONFL is handed. The 25 new at pass 51 are all
+  formals of builtin int operators (`__add__`, `__lt__`, `__eq__`,
+  `__sub__`, `__mul__`, `__neg__`, `__pyc_to_bool__`, ...), typed plain
+  `int64`. They are constant positions, not type confluences.
+  `IFA_DBG_CONSTDEMAND=1` shows who set them: at the pass-50 settle (63
+  violations), CONST_DEMAND
+  ([ifa/151](../ifa/issues/closed/151-split-an-entryset-on-a-constant-argument-on-demand.md))
+  walks back from four violations (AVars 397769, 601247, 678536, 973430)
+  into the shared int-operator contours. It nominates 24 formals whose
+  callers disagree on a constant, `__add__`'s `self` with 54 constants and
+  `x` with 51, `__eq__`'s `x` with 29. TYPE_CONFL partitions them next pass:
+  245 EntrySets. After that, values all over the program hold a union of
+  nearly every type (`list tuple None bool int64 float64 str bytes dict
+  set _Piece Logger ...`): 10,940 error lines at a pass-51 cap. (First
+  read as a wrong result; the next entry shows it is not.)
+
+  Without the fix, the run to a pass-53 cap made no such split (an extend
+  at pass 52, 76 violations, then one EntrySet).
+
+- 2026-12-12, **what the split does: it unblocks code, it corrupts
+  nothing.** The first reading, that a constant partition of the int
+  operators produced a wrong, near-top result, is withdrawn. Measured with
+  diagnostic probes in `fa.cc`: `PYC_DBG_VIOLLOC=N`, a histogram of where
+  the violations are when a pass ends with more than N;
+  `PYC_DBG_NEWFUNS=1`, the live function count each pass and the functions
+  that became live; `PYC_DBG_IDXREC=1`, the record and creation points
+  behind each ifa/134 tuple-index violation. The bisection used a
+  temporary filter on which functions CONST_DEMAND may nominate, by name
+  and by formal type; it changed what the analysis does, so it was not
+  kept:
+  - **Bisection.** Of the 24 nominations, only `__add__` reproduces the
+    jump, and within it only `str.__add__` (es 1995: 54 constant `self`
+    strings, 51 constant `x`, 100 EntrySets, then 16,544 violations).
+    `int.__add__` (8 EntrySets), the comparisons, `__sub__` and the rest
+    all settle.
+  - **Why `str.__add__`.** `P_prim_strcat` folds two constant strings to
+    a constant (issues/219). The demand is the visitor's
+    `getattr(self, "visit_" + node.__class__.__name__, None)`
+    (`ast_utils.py:166`): the name was a plain `str`, so `to_symbol`
+    could not resolve it and the dispatch reached no `visit_*` method.
+    Split by constant, the name is one constant per class and the dispatch
+    resolves. That is exactly what issues/219 meant it to do.
+  - **What it unblocks.** Live functions go from 1,414 to 2,094 on the
+    pass after the split: 680 functions analyzed for the first time,
+    shedskin's whole inference engine (`infer.py`'s `cpa`, `ifa`,
+    `iterative_dataflow_analysis`, `propagate`, 89 in all) and its C++
+    backend (`cpp.py`'s `generate_code`, 78), with the `ast`, `typestr`,
+    `config` and `logging` code they use. The 16,544 violations and the
+    near-top unions are the first pass over that code with start-merged
+    contours. The tuple reads with non-constant keys are its victims.
+
+  So **every phase (1) probe so far, the 158-error baseline included,
+  analyzed only the half of shedskin before the visitor dispatch**, and
+  the 13-error convergence with `PYC_CONSTDEMAND=0` is hollow for the same
+  reason. The `None` fix let the analysis reach the dispatch's demand.
+  The real frontier is now the whole program: whether FA converges on
+  2,094 functions, and how long each pass takes there (several minutes
+  each, measured, against about 5 s before).
+
+  Not settled by this: whether nominating a shared builtin contour such as
+  `str.__add__` with 54 constants is the right shape for this demand. It
+  partitions every string concatenation in the program to fold one name.
+  It is still demand-driven (one violation, which the split answers),
+  so it is not ruled out by ifa/146's test.
+
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
 `pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and
