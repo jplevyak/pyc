@@ -476,6 +476,9 @@ int main(int argc, char *argv[]) {
     }
   }
   MEM_INIT();
+  // ifa/209 step 1 EXPERIMENT: parallel marking. The installed libgc starts
+  // marker threads only when asked, so GC_MARKERS alone does nothing.
+  if (getenv("PYC_GC_PARALLEL")) GC_start_mark_threads();
   ifa_phase("start");
   // The C backend optimizes by default, as the LLVM backend always has
   // (clang -O2): at -O0 the generated C ran 2-4x slower (brainfuck 100s vs

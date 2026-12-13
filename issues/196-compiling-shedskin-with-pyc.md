@@ -583,9 +583,62 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   So the two costs are the collector, which is
   [ifa/209](../ifa/issues/209-compiler-memory-arenas-instead-of-the-collector.md)'s
   subject, and full matches repeated per call site on growing unions,
-  which is 207's. A cheap first experiment needs no code: Boehm's
-  `GC_FREE_SPACE_DIVISOR` environment variable trades heap for fewer
-  collections.
+  which is 207's.
+
+  **The collector, tried two ways (2026-12-12; numbers in
+  [ifa/209](../ifa/issues/209-compiler-memory-arenas-instead-of-the-collector.md#parallel-marking-measured-on-shedskin-2026-12-12)).**
+  `GC_FREE_SPACE_DIVISOR=1` changed nothing. Parallel marking had never
+  been on: the installed `libgc` starts marker threads only on an explicit
+  `GC_start_mark_threads()`, which pyc did not call. With it
+  (`PYC_GC_PARALLEL=1`, an experiment gate in `pyc.cc`), the run reaches
+  the split in half the time, the reanalyze pass's dispatch goes from 498
+  to 202 s, and pass 53 gets about 2.5 times as far in the same wall time.
+
+  **An FA crash past the old frontier.** That faster run got further into
+  pass 53 than any before and aborted after 44 minutes, at 29,326 live
+  call sites: `unique_AVar: Assertion 'es' failed`, from
+  `make_period_closure` → `make_closure_var` → `make_AVar`. The
+  bound-method closure's temporary (`pn->tvals[i]`) was made with the
+  RECEIVER's Sym (`new Var(av->var->sym)`), not one of its own, so it
+  inherited that Sym's nesting depth. The receiver is often a CreationSet
+  member. Here it was a `func` three scopes deep, read by `node.func` at
+  `infer.py:562` in `callfunc_targets` (depth 1) while `node`'s type was
+  still a near-top union. `make_AVar` then looked the temporary up in
+  `es->display[2]`, past the end of a one-entry display. Fixed in `fa.cc`:
+  the temporary gets a fresh Sym at `es->fun`'s depth + 1, as `fill_tvals`
+  and `vector_elems` already make theirs. A side effect: the temporary no
+  longer borrows a user Sym's source position, so the numeric-coercion
+  warning stops counting it as a widened expression. That is why
+  `tests/numeric_unification.py.check` and `tests/builtins_batch.py.check`
+  each lose one phantom expression (the one on line 38 was `main()`).
+
+  **With the fix, the analysis runs on and does not finish in 6 hours.**
+  One run, parallel marking on, stopped at 5 h when the next pass could
+  not end inside the cap:
+
+  | pass | ends at | call sites | dispatches | EntrySets | CreationSets | collector share | heap |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | 52 (before the split) | about 11 min | 11,263 | 38,227 | 2,924 | 27,774 | | |
+  | the reanalyze | | 18,763 | 4.5 M | 6,563 | 37,721 | | |
+  | 53 | 1 h 18 | 32,595 | 20.0 M | 7,356 | 43,605 | 46% | 14 GB |
+  | 54 | 2 h 50 | 32,931 | 24.2 M | 7,390 | 43,695 | 69% | 29 GB |
+  | 55 | about 5 h | 32,982 | 23.8 M | 7,392 | 43,717 | 76% | 38 GB |
+
+  - **The contours are converging**: +34 and +2 EntrySets, +90 and +22
+    CreationSets in the last two passes. One or two more passes would
+    probably end FA. It is the cost of a pass, not divergence, that stops
+    it.
+  - **Each pass costs 1.5 to 2 hours, and the collector is most of it**,
+    a growing share: 46%, 69%, 76%.
+  - **The heap grows by about 10 GB a pass** although every pass
+    re-derives its types from bottom. Collections are frequent, so this is
+    LIVE data carried from pass to pass, not uncollected garbage. The first
+    suspects are the per-send caches that survive a pass (`match_cache`
+    and 207's dispatch memo), which 209 already names as the pointers from
+    a longer tier into a shorter one. Not yet measured.
+
+  So the whole of shedskin is now blocked on compile speed and memory, not
+  on a missing feature or a wrong result: 209's subject.
 
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
