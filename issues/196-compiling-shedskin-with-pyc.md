@@ -554,11 +554,38 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
     uncapped run this pass did not end in 67 minutes.
 
   So each pass after the split costs on the order of 10 minutes or more.
-  The analysis may converge, but not at a usable speed. Not measured:
-  how many of these dispatches ifa/207's `dispatch_unchanged` memo turns
-  away, and how many are re-dispatches of one site as its unions grow a
-  member at a time. That split is the next measurement: it says whether
-  the cost is the matching algorithm (207) or how many times flow asks.
+  The analysis may converge, but not at a usable speed.
+
+  **Where the dispatch time goes** (the probe also splits dispatches by
+  path, counts full matches per call site, and turns on the collector's
+  timing; two 2-minute windows after the split):
+
+  | | window 1 | window 2 |
+  | --- | --- | --- |
+  | answered by 207's witness rule | 864,203 (0.3 s) | 1,008,221 (0.4 s) |
+  | memo + standing path | 63,876 (4.3 s) | 185,894 (4.5 s) |
+  | full matches | 151,043 (103.7 s, 0.69 ms each) | 59,984 (110.1 s, 1.8 ms each) |
+  | full collections | 22 (78 s) | 23 (86 s) |
+
+  - **The collector is most of it**: about 70% of the wall time in both
+    windows, at about 3.5 s per full collection on a 7 to 11 GB heap. It
+    already took 342 s, about a third, of the run before the split. The
+    allocation that triggers it is in the full matches
+    (`Matcher::update_match_map` growing `Vec`s, as in the first gdb
+    sample).
+  - **207's memo and witness rule work**: they answer 85 to 90% of the
+    dispatches for under 5 s. The full matches that remain cost more as
+    the unions widen: 0.003 ms each before the split, 0.69 ms, then 1.8 ms.
+  - **Repeats are real**: per pass, 18 call sites ran more than 1,000 full
+    matches (the most, 3,873) and 290 ran 101 to 1,000, as their unions
+    grew.
+
+  So the two costs are the collector, which is
+  [ifa/209](../ifa/issues/209-compiler-memory-arenas-instead-of-the-collector.md)'s
+  subject, and full matches repeated per call site on growing unions,
+  which is 207's. A cheap first experiment needs no code: Boehm's
+  `GC_FREE_SPACE_DIVISOR` environment variable trades heap for fewer
+  collections.
 
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
