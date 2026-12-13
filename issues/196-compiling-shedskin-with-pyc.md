@@ -522,6 +522,44 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   on near-top unions, before any demand has split the new code's
   contours.
 
+  Measured with a new probe, `PYC_DBG_MATCHCOST=1` (`fa.cc`): it times
+  every `function_dispatch` per call site and prints the costliest sites
+  at each pass end, and a cumulative snapshot every 2 minutes inside a pass
+  that does not end, with the EntrySet and CreationSet totals and the
+  collector's count.
+
+  | | before the split (pass 52) | the reanalyze after it |
+  | --- | --- | --- |
+  | dispatches | 38,227 | 4,531,339 |
+  | time in dispatch | 0.13 s | 498 s (about 10 min, nearly all of the pass) |
+  | call sites dispatched | 11,263 | 18,763 |
+  | EntrySets | 2,924 | 6,563 |
+  | CreationSets | 27,774 | 37,721 (42,782 ever made) |
+  | collections | 1 | 97 |
+
+  - **Volume, not slow matches.** About 0.11 ms per dispatch on average,
+    but 120 times as many dispatches as a pass before the split. Argument
+    unions on the costliest sites are 140 to 400 CreationSets wide and grew
+    during the pass (the widest from 290 to 399 in 4 minutes).
+  - **New CreationSets taper**: 1,630, 626, 241, 126 per 2 minutes. The
+    growth is bounded; the dispatch rate (about 1 M per 2 minutes) is not
+    falling.
+  - **The collector is a large share**, unmeasured: about 20 full
+    collections every 2 minutes on a 7 to 11 GB heap. The per-site times
+    cluster at about 4.2 s on sites with as few as 16 calls, which is the
+    signature of a collection charged to whichever dispatch allocated.
+    `GC_get_full_gc_total_time` read 0 (timing is not on).
+  - **The next pass (53) has the same profile**: 117 s of dispatch in a
+    2-minute window, and CreationSet creation resumes (+999). In the
+    uncapped run this pass did not end in 67 minutes.
+
+  So each pass after the split costs on the order of 10 minutes or more.
+  The analysis may converge, but not at a usable speed. Not measured:
+  how many of these dispatches ifa/207's `dispatch_unchanged` memo turns
+  away, and how many are re-dispatches of one site as its unions grow a
+  member at a time. That split is the next measurement: it says whether
+  the cost is the matching algorithm (207) or how many times flow asks.
+
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
 `pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and
