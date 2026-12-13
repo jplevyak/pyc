@@ -506,6 +506,22 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   It is still demand-driven (one violation, which the split answers),
   so it is not ruled out by ifa/146's test.
 
+  **Whole program, uncapped (2026-12-12).** The run reaches the split at
+  pass 52 as before (2,110 live functions), and then the reanalyze that
+  follows does not end a pass in 67 minutes (11.3 GB; passes before the
+  split take about 5 s). Sampled under gdb (interrupt every 2 minutes;
+  `perf` is blocked and gdb cannot attach here): **4 of 4 samples are call
+  matching**, `function_dispatch` -> `pattern_match` ->
+  `Matcher::find_all_matches` -> `find_arg_matches`
+  (`update_match_map`, `pattern_match_sym`), reached from
+  `add_send_edges_pnode` both directly and through
+  `add_prim_send_constraints`. That is
+  [ifa/207](../ifa/issues/207-FA-call-matching-re-matches-a-whole-union-per-member.md)'s
+  cost, with arguments holding ~200-type unions on the first pass over the
+  newly live code. So the frontier is cost, not a wrong result: matching
+  on near-top unions, before any demand has split the new code's
+  contours.
+
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
 `pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and
