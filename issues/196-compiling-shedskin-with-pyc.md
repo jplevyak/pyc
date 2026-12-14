@@ -775,9 +775,39 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   `_keys`/`_vals`/`_index` lists: "every list reaches every field, and the
   partition that keeps them apart finds one group".
 
-  Not yet known: which first writes seed the mix during pass 52. CSFLOW
-  shows only the final state. Next: `IFA_DBG_CSVARS=24658` or
-  `IFA_DBG_ELEMWRITER` at a pass-52 cap.
+  **The seed (same day, `IFA_PASS_LIMIT=51 IFA_DBG_CSVARS=24658`; the probe
+  now takes a CreationSet id as well as a sym name).** The dump fires at
+  each pass end:
+
+  | | creation points | element |
+  | --- | --- | --- |
+  | end of pass 51 | 19 | empty: nothing written |
+  | end of pass 52 | 205 | the 211-CreationSet, 130-class union |
+
+  - **The seed is empty lists made in its 19 creation points**, almost all
+    in `__init__`s (`es=14`, `15`, `60`, `391`, `1395`), plus `getopt`'s and
+    a few in `ifa`, `iterative_dataflow_analysis` and `smart_lookup_var`.
+    The code that fills them goes live only at pass 52. With no content, no
+    demand separates them, so start-merging them is correct.
+  - **The union forms within one pass.** At pass 52, 680 functions go live
+    at once and fill those fields with `Variable`, `Module`, `CNode`, AST
+    nodes, `int`, `str` and so on, all into the one CreationSet. Every read
+    of a field then sees the union. Every `append` or `+` of what was read
+    writes it into the lists the same code creates, and those join the same
+    CreationSet. Of 169 element writers, 127 write the whole union. Splits
+    are decided only at the end of a pass, so the merge is complete before
+    any split can act.
+  - **The CreationSet contains itself** (`list#24658` is in its own
+    element): lists of lists from this code share it, so an element read at
+    any depth gives the same union.
+  - **Precise writers exist but are outnumbered**: `es=3602` writes
+    `{Variable}`, `es=3223` the operator nodes, `es=5335` the `Match*` nodes,
+    and `es=3210` the expression nodes. These are CSFLOW's 31 precise sets.
+    The union-carrying writes link every creation point to set 0.
+
+  So no merge outside this CreationSet joins these lists: the merge is the
+  CreationSet's own content flowing back into it. That supports the
+  direction below.
 
   A direction, not tried: build Route 4's key without a set whose type is
   the CreationSet's own element union, that is, a value that came back out
