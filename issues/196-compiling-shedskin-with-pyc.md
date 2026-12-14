@@ -677,6 +677,123 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
   subject: matching on 300-wide receiver unions, mostly at `__deepcopy__`
   sites.
 
+  **After incremental matching (2026-12-14, tree `70f9699d`): the growth
+  does not converge, and matching is no longer the cost.** The port
+  unedited (no scratch stubs: `ast.unparse` and `frozenset` exist),
+  `pyc phase1.py` with `PYC_GC_PARALLEL=1 PYC_DBG_PASSCONT=1
+  PYC_DBG_MATCHCOST=1 PYC_DBG_VIOLLOC=1000`, under `ulimit -v` 26 GB on a
+  29 GB machine. It ended pass 54 at about 70 minutes (1 h 48 before) and
+  died in pass 55 with `bad_alloc` at a 24 GB heap.
+
+  | pass | EntrySets | CreationSets | `type_dup_ess` | violations |
+  | --- | --- | --- | --- | --- |
+  | 51 (before the split) | 2,924 | 27,774 | 400 | about 1.3 K |
+  | 52, end | 7,392 | 43,717 | 1,570 | 36.5 K |
+  | 53 | 10,048 | 51,442 | 2,493 | 38.9 K |
+  | 54 | 13,399 | 56,766 | 3,956 | 38.8 K |
+
+  - **The splits do not answer the demands.** The violations hold at about
+    38.8 K while the analysis adds about 3,000 EntrySets a pass.
+  - **The new EntrySets are mostly type duplicates.** `type_dup_ess` (an
+    EntrySet whose types equal a sibling's) roughly doubles each pass: 1,463
+    of pass 54's 3,351 new EntrySets. These are means splits (`PYC_ESBLOCK`)
+    whose CreationSet partition never follows.
+  - **The largest violation group is NOTYPE in synthesized
+    `__deepcopy__`s**, on values with an empty type. The top sites are the
+    `dict` (1,848), `set` (1,290), `__pyc_file__`, `__pyc_binfile__` and
+    `frozenset` methods (a synthesized method takes its class's line in
+    `__pyc__.py`), plus SEND_ARGUMENT at the same sites. The deepcopy is
+    the program's: `graph.py:696`, `:1479`, `:2262` and `:2730` deep-copy
+    AST nodes. An empty type there is a contour minted on transient types
+    ([ifa/170](../ifa/issues/170-FA-contours-minted-on-transient-types-are-never-remerged.md)).
+  - **Receivers are near-top at unrelated sites**, about 380 types:
+    `cpp.py` `name_str` `.ident`, `logging.py:265` `.spec`, `infer.py:1548`
+    `.thing`. `pyc_lib/ast.py` has about 120 node classes, so this is more
+    than "every AST node": it points to one start-merged container
+    CreationSet feeding the whole program, whose demand is observed
+    downstream in `__deepcopy__` and not backtracked to it (the ifa/152
+    shape). Not yet located.
+  - **Cost:** pass 54 spent 94 s in dispatch (18 M calls) and 339 s in the
+    collector. The costliest site is `list.__deepcopy__`'s
+    `self[k].__deepcopy__()` (291 K full matches, 384 wide).
+
+  **The merge, located (same day, `IFA_DBG_ELEMCONF IFA_DBG_CSDEFSPLIT`).**
+  The 380 in `width` counts CreationSets, not classes:
+
+  - **One union, everywhere.** 191 of the 201 element confluences are one
+    130-class set: the AST nodes plus `int64`, `str`, `bytes`, `float64`,
+    `bool`, `None`, `list`, `tuple`, `set`, `frozenset`, `Logger`,
+    `RootLogger`, `StreamHandler`, `Path`, `_Piece`, and shedskin's `CNode`,
+    `Variable`, `Function`, `Class`, `StaticClass` and `Module`.
+  - **It is born at pass 52**, the first pass over the 680 newly live
+    functions. Before it, no CreationSet split decision involves an
+    AST-holding element. At pass 52, 60 do, every one of them with `Logger`
+    in the element.
+  - **The confluence is `cs=24658`**, the start-merged `list` CreationSet
+    holding 530 creation points of the new code. Route 4 builds its key on
+    38 assign sets and finds only 15 groups. A pass later it still holds
+    404 creation points. **Bit 0 of the signature is set on every
+    creation point**, so all 530 lists reach one assign set. The group
+    that reaches only that set becomes `cs=49361`, and that CreationSet
+    carries the 130-class union.
+  - **Downstream, the demand cannot act.** It is added on single-creation-
+    point CreationSets inside shared builtin contours (`__add__`,
+    `__pyc_getslice__`, `__pyc_star_args__`, `__pyc_fmtconv__`) and
+    declined there, or backtracked. Meanwhile, EntrySets that the types do
+    not distinguish accumulate.
+
+  Next: name assign set 0. If it is an element write inside a shared
+  builtin EntrySet whose `self` is the merged CreationSet, the split is
+  circular. The CreationSet cannot partition, because that EntrySet unites
+  its creation points. The EntrySet cannot split, because the CreationSet
+  is one type. `IFA_DBG_CSFLOW` now prints each set's target sites.
+
+  **Set 0, named (same day, `IFA_PASS_LIMIT=51 IFA_DBG_CSFLOW=1`, 17 min).**
+  The CSFLOW report is taken at FA's end, after pass 52's partition had
+  moved some creation points out. At that point `cs=24658` held 205 defs on
+  32 sets.
+
+  - **Set 0 is not one place. It is the union itself.** Route 4 keys a
+    set on the type written. Set 0's key is the whole 130-class element,
+    and it has 124 targets: the `self` of `list.append` EntrySets
+    (`04_sequence.py`'s `append`), list `__setitem__`, and
+    `set.__pyc_rehash__`'s `idx`.
+  - **Its path reaches every creation point.** The backward walk from
+    those targets covers 10,240 nodes and all 145 creation points.
+    125 of them are confused (on two or more sets) and 20 unconfused.
+  - **The other 31 sets are precise**: `{Variable}`, `{Module}`, `{CNode}`,
+    `{int64}`, `{str}`, `{set}`, and so on. Their writes say what they
+    hold. But every creation point also sits on set 0, so these bits never
+    separate them.
+
+  The mechanism: an element read out of the merged CreationSet holds the
+  union, and an `append` of it into another list of the same CreationSet
+  writes the union back. That is one more assign set of "type = the
+  union", reachable from everything. The merge has become part of the key
+  meant to undo it, so re-deriving each pass (ifa/170) cannot take it
+  back. `dict`'s own source records the same feedback for its
+  `_keys`/`_vals`/`_index` lists: "every list reaches every field, and the
+  partition that keeps them apart finds one group".
+
+  Not yet known: which first writes seed the mix during pass 52. CSFLOW
+  shows only the final state. Next: `IFA_DBG_CSVARS=24658` or
+  `IFA_DBG_ELEMWRITER` at a pass-52 cap.
+
+  A direction, not tried: build Route 4's key without a set whose type is
+  the CreationSet's own element union, that is, a value that came back out
+  of this same contour and so carries no information for partitioning it.
+  It has to be measured against the `PYC_CSKEYSETS` warning in `fa.cc`
+  (removing a key that looked uninformative cost +129 CreationSets), with a
+  corpus check sweep.
+
+  **A diagnostic bug found on the way, fixed.** `classes_are_related`
+  (`fa.cc`) called a set RELATED when any ONE PAIR shared a user
+  ancestor. The 130-class set qualified because `Add` and `Sub` share
+  `ast.operator`. It now intersects user ancestors over every class, like
+  the hoist's `union_shares_user_ancestor`. It feeds only the ELEMCONF
+  report and the dispatch census. The hoist itself always had the correct
+  test, so no analysis decision changes.
+
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
 `pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and
