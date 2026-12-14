@@ -635,10 +635,47 @@ builtin 52 49 3 0, math 61 0 9 0, sieve 3 0 9 0, time 13 1 6 0. With pyc:
     LIVE data carried from pass to pass, not uncollected garbage. The first
     suspects are the per-send caches that survive a pass (`match_cache`
     and 207's dispatch memo), which 209 already names as the pointers from
-    a longer tier into a shorter one. Not yet measured.
+    a longer tier into a shorter one.
 
   So the whole of shedskin is now blocked on compile speed and memory, not
   on a missing feature or a wrong result: 209's subject.
+
+  **The growth was the match cache, holding ~160 copies of each Match
+  (2026-12-13; method and numbers in
+  [ifa/209](../ifa/issues/209-compiler-memory-arenas-instead-of-the-collector.md#what-the-live-heap-is-the-match-cache-2026-12-13)).**
+  An exact census of the live heap at pass 53's end: 13.2 GB reachable, of
+  which 7.3 GB was 47.8 M Matches stored in match-cache entries, 18,228
+  distinct in a 2.95 M sample. Interning them, and dropping entries idle
+  for 2 passes, leaves the analysis unchanged and gives:
+
+  | pass | ends at | reachable heap | dispatch time | collector in the pass |
+  | --- | --- | --- | --- | --- |
+  | 53, before | 1 h 18 | 13.2 GB | 3,965 s | 1,446 collections to here, 2,546 s |
+  | 53, after | | 6.3 GB | 2,345 s | 700 collections to here, 1,052 s |
+  | 54, before | 2 h 50 | (29 GB heap) | | 69% of the pass |
+  | 54, after | 1 h 48 | 7.4 GB | 2,314 s | 292 collections, 527 s |
+  | 55, before | about 5 h | (38 GB heap) | | 76% of the pass |
+  | 55, after | 2 h 34 | 8.9 GB | 2,493 s | 293 collections, 599 s |
+  | 56, after | not reached in 4 h 13 | 18.8 GB peak RSS | 5,658 s at 17.5 M of ~24 M dispatches | |
+
+  (The "before" times are the earlier run's; the two runs' loads differ.)
+
+  Contours are identical to the earlier run pass for pass (pass 55:
+  7,392 EntrySets, 43,717 CreationSets). Pass 55 ended with an `extend`
+  and no reanalyze, +2 EntrySets and +22 CreationSets, and the run went
+  further than any before: into pass 56, stopped at a 2-hour limit (4 h 13
+  in all). Pass 56 was the slowest yet. Its extend raised the CreationSet
+  registry from 49.6 K to 57.7 K, the widest receiver unions went from
+  about 300 to 379, and its last 0.5 M dispatches took 616 s.
+
+  **Now the cost is full matches, and the cache misses after the split.**
+  Pass 54 spent 2,296 of its 2,314 dispatch seconds in 1.2 M full matches.
+  It made 550 K new cache entries and hit 176 K: after the split, a pass
+  does not repeat the previous pass's type states, because the contours are
+  still moving (+34 EntrySets) and new canonical ATypes keep appearing
+  (291 K → 340 K). That is [ifa/207](../ifa/issues/207-FA-call-matching-re-matches-a-whole-union-per-member.md)'s
+  subject: matching on 300-wide receiver unions, mostly at `__deepcopy__`
+  sites.
 
 The probe ran on a scratch copy of the port with two stubs, neither in
 the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
