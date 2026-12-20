@@ -84,3 +84,107 @@ correct; a program that needs this form must go through a function.
   prints CPython's answer on both backends.
 - `tests/ast_bridge.py` and the `Counter` visitor in closed/225 unchanged;
   `make test`; a corpus `check` sweep with no verdict change.
+
+## Measured on shedskin (2026-12-17): `_docstring` is not the source
+
+With `PYC_BOUNDSITE=1 PYC_CONSTSITE=1` (ifa/221, ifa/223) and
+`IFA_NONIMPROVE_LIMIT=200`, the computed visitor name folds at pass 55 and
+shedskin's code generator (`cpp.py`, about 1,500 functions) is reached for
+the first time at pass 56. Violations go 22 -> 17,002 on that pass's flow,
+then 40,222 after the frontend's repair passes, mostly BOXING. TYPE_CONFL
+splits at 28,509 confluences and mints 3,162 EntrySets, and pass 57 runs
+out of a 20.7 GB heap.
+
+`PYC_DBG_SCALARFIRST=56,4` (the first AVars to cross four scalar types)
+listed `Constant._docstring` first:
+
+```python
+def _docstring(self):
+    if isinstance(self.value, str):
+        return self.value
+    return None
+```
+
+`isinstance` narrows a local, not a second field read, so the return can be
+every Constant's value type. **That was a wrong lead, measured dead.** A
+workaround reading the field once into a local (`v = self.value`) changed
+nothing: 16,981 violations on the same flow, 3,165 EntrySets minted, the
+same OOM. It was reverted. The probe had only caught the moment one more
+scalar joined a union that was already wide. `PYC_DBG_WIDEUNION` (every
+shedskin line holding three or more scalar types after that flow, 4,291
+lines) shows the source is upstream: `module_cpp`'s `node: ast.Module`
+(`cpp.py:578`), the visitor's `node` (`ast_utils.py:160`) and `graph.py`'s
+visitor methods all hold `{bool, int, str, None, float, bytes, list, set,
+RootLogger, _EllipsisType, ...}`, and a shared library generator contour
+(`__pyc_bind__`, a 58-type `sample`) carries it. `PYC_DBG_WIDEFIRST`
+(the first values to form the mix, in order) then named the source: the
+start-merged list CreationSet `cs=24601`, which every newly reached list
+creation point joins. That is not this issue; it is
+[196](196-compiling-shedskin-with-pyc.md)'s surge (2026-12-15 and
+2026-12-17 entries), where the rest of the measurement is.
+
+**Why the code generator was reached at all (2026-12-17).** `phase1.py`
+never calls `translate()` under CPython. It was reached because
+`shedskin/driver.py` ends with `if __name__ == "__main__": main()` and pyc
+did not fold that guard in an imported module: string equality of two
+constants is never folded
+([ifa/224](../ifa/issues/224-FA-equality-of-two-constant-strings-is-never-folded.md)).
+A frontend fold of `__name__` comparisons now removes that path; the
+measurements above are of code CPython does not run from `phase1.py`,
+though `translate()` will need them.
+
+`tests/ast_docstring_mixed_constants.py` stays as coverage of
+`get_docstring` over mixed constants (`--strict`; it compiled before the
+workaround too).
+
+**Two general defects found on the way, to fix before closing this issue:**
+
+1. **A field read is not narrowed by an `isinstance` on the same field.**
+   `if isinstance(self.value, str): return self.value` should give `str`
+   when nothing can write `self.value` between the test and the read, as
+   it does for a local. Absent that, the precision depends on the receiver
+   having been split first.
+2. **TYPE_CONFL splits downstream of a union's source.** On a pass that
+   first reaches code, a union from one source meets other types at
+   thousands of confluences, and the highest stage splits every one before
+   any demand acts at the source. The downstream splits are knock-ons, and
+   they cost the heap.
+
+## The deepcopy repros (2026-12-19)
+
+shedskin deep-copies AST nodes, and that is where the Constant errors of
+196's 2026-12-19 run on machine `b` come from. They are a dispatch over
+receivers, not this issue's `.value` read, but they have the same root:
+Constant CreationSets that differ only by `value`'s type, met in one
+contour. Two repros, local, with no flags:
+
+```python
+# d.py
+import ast, copy
+tree = ast.parse("def f(x):\n    y = [i * 2 for i in x if i]\n"
+                 "    return (y, 'a', 1.5, None, b'z', ...)\n")
+c = copy.deepcopy(tree.body[0])
+print(type(c).__name__, len(c.body))      # CPython: FunctionDef 2
+```
+
+`t.py` is `d.py` plus comparing `ast.dump` of the original and the copy,
+and `copy.deepcopy(tree)`. The mechanism and the numbers are in
+[196](196-compiling-shedskin-with-pyc.md) ("The deepcopy errors reduced
+to a repro"). In short: the per-class `__deepcopy__` makes a fresh copy
+CreationSet in each contour. A contour still shared by several Constants
+makes a copy whose `value` is their union, and closed/224's two-part split
+keeps re-making such copies. With routing for late CreationSets,
+`d.py` gets 4 errors (0 with `PYC_BOUNDSITE=1`, which runs and prints
+CPython's answer), and `t.py` 25 (16).
+
+Verification for this issue now includes both repros: they compile under
+`--strict` and print CPython's answer on both backends.
+
+**Update (2026-12-19).** Both repros now compile and match CPython on both
+backends, with a route 4 fix and a one-step per-receiver split, both
+default since 2026-12-20. The measurements are in
+[196](196-compiling-shedskin-with-pyc.md) items 4 and 5 of the deepcopy
+entry. The `kind`-over-`walk` program at the top of this issue still fails
+(2026-12-20: `field 'value' has no single representation`): one call edge
+brings every node class, so it needs the by-CreationSet partition described
+above. shedskin's ungated run now ends on this issue's shape (196).

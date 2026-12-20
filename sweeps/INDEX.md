@@ -47,6 +47,9 @@ COUNT. It also put the corrected figure at 8; the measurement found 6.)*
 
 | key | date | result |
 |---|---|---|
+| `check__default__0e53eb84+719f70a7` | 2026-12-20 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3062/881=3.48 pratio=2.12 n=77 -- after the issues/196 cleanup (temporary flags and probes deleted; the one-step per-receiver split default): identical per program to check__PYC_UNTAGGED_PERCS_1_PYC_ROUTENEWCS_0__0e53eb84+51d52b7d. |
+| `check__PYC_UNTAGGED_PERCS_1_PYC_ROUTENEWCS_0__0e53eb84+51d52b7d` | 2026-12-19 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3062/881=3.48 pratio=2.12 n=77 |
+| `check__default__0e53eb84+51d52b7d` | 2026-12-19 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3062/881=3.48 pratio=2.12 n=77 |
 | `check__PYC_LLVM_1__1337ed7f+a65589cb` | 2026-12-14 | programs=77 compile_fail=2 run_fail=4 stdout_differs=1 unverifiable=0 with_warnings=19 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__default__1337ed7f+a65589cb` | 2026-12-14 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |
 | `check__PYC_LLVM_1__6a0f901a+7d418bbe` | 2026-12-13 | programs=77 compile_fail=1 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=19 cs/shapes=3102/881=3.52 pratio=2.14 n=77 |

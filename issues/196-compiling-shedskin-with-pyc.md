@@ -829,6 +829,636 @@ the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
 `pyc_lib/ast.py` has no unparser) replaced by `ast.dump`, and
 `frozenset(` replaced by `set(` before `frozenset` existed.
 
+- 2026-12-15, **why the surge outruns every split, and five levers that
+  do not stop it.** Tree `0e53eb84` plus diagnostic probes (uncommitted);
+  `pyc phase1.py` under `ulimit -v` 22 GB, `PYC_GC_PARALLEL=1`. A run now
+  reaches pass 52 in about 7 minutes, so each probe below is cheap.
+
+  **The cascade at the surge** (`PYC_DBG_STAGEDELTA PYC_DBG_CASCADE`):
+
+  | pass | stage that acts | effect |
+  | --- | --- | --- |
+  | 46-49 | Route 4 | +1-2 EntrySets a pass |
+  | 50 | none (`idle=1`); CONST_DEMAND then acts | `str.__add__` etc. get constant positions |
+  | 51 | TYPE_CONFL | +245 EntrySets, live functions 1,414 -> 2,110 next pass |
+  | 52 | TYPE_CONFL, then Route 4 | +3,447 EntrySets (29,462 confluences); Route 4 splits `cs=24658` into 15 groups |
+  | 53 | TYPE_CONFL | +3,856 EntrySets |
+  | 54 | | out of memory |
+
+  CONST_DEMAND waits behind the whole cascade (ifa/151 made it the last
+  rung), so the visitor's computed-name dispatch, and with it half the
+  program, stays unreachable for 50 passes. `IFA_DBG_CONSTDEMAND=2` now
+  prints each seed violation (`[constdemand-viol]`); `PYC_DBG_NEWFUNS`
+  prints the frontier edges of newly live code (`cpp.py:195-261`,
+  `ast_utils.py:168-170`).
+
+  **At pass 51 the analysis is healthy** (`PYC_DBG_ELEMWIDE=51`, new). The
+  widest element of any CreationSet is 34: AST expression, statement,
+  pattern and comparison-operator lists, every one hoisted (related classes)
+  and representable. The 60-type element earlier read as carried over into
+  pass 52 is growth WITHIN pass 52 (types reset each pass).
+
+  **Where the union forms** (`PYC_DBG_MIXFIRST=52`, new: the first AVars
+  whose type stops being a hoisted union, with the writer that broke it).
+  The first unrelated type is a `str`, written by `list.__setitem__`
+  (es5828) into `cs=37773`, a 12-class AST list, read back by
+  `list.__getitem__` and by `get_docstring` (`pyc_lib/ast.py:4051`).
+  `PYC_DBG_CSJOIN=37773,51` (new) lists that CreationSet's creation points:
+  all six are ONE site, `list.__add__`'s `_CG_list_add` result
+  (`__pyc__.py:2281`), in `es=401` and its type-split children (routes
+  `cs_map` and `split_parent`). So `cs=37773` is the result of every list
+  `+` in the program. Through pass 51 every concatenation joined AST lists;
+  at pass 52 a newly live caller concatenates str lists, binds into an
+  existing `__add__` contour, and its result reaches every reader of every
+  AST-list concatenation inside the same pass. From there it spreads through
+  `append`, `__add__`, `__setitem__`, `__hash__`, `__eq__`, `__bool__` and
+  `__len__` to about 290 types (`PYC_DBG_WIDEFIRST`, new, gives the order).
+  The merge is the ES side as much as the CS side: the newcomer is bound
+  into a contour that already carries a creation point mapped to a
+  demand-specialized CreationSet. Not yet established: which call site is
+  the str-list concatenation.
+
+  **Ruled out, each measured (all flags deleted after measuring):**
+  - Letting the single-creation-point rungs (climb, ifa/156) run while
+    TYPE_CONFL acts, for an irrepresentable element: they fired 322 times,
+    +19 EntrySets, the same surge four passes later.
+  - **Deep copy as the source.** A static origin probe
+    (`PYC_DBG_WIDEORIGIN`, new: wide AVars none of whose sources is wide)
+    pointed at the synthesized `__deepcopy__`s, but a dispatch result over a
+    wide receiver always passes that test. Two small programs (a tree of
+    tuple-holding records; an AST-shaped hierarchy deep-copied whole, by
+    subtree and through a side record) converge with nothing wider than 4.
+  - **Route 4 before TYPE_CONFL** (`PYC_CSFIRST`; TYPE_CONFL skipped in a
+    pass where Route 4 split for an irrepresentable element): first idle
+    pass moves to 87; then eight passes of Route 4 (27, 2, 13, 7, 7, 3, 1,
+    2 partitions) with EntrySets flat, after which Route 4 has nothing to
+    name and 24,839 confluences remain (85%): +2,963 EntrySets, out of
+    memory at pass 98.
+  - **The same with `PYC_CSKEYFEEDBACK=1`**: never idle in 102 passes, so
+    the code generator is never reached; Route 4 peels one creation point
+    per two passes off one list CreationSet (`cs=38526`, 20 -> 17 -> ...),
+    violations 500-750, `fail: program does not type` at the pass limit.
+  - **A neutral root CreationSet** (`PYC_CSNEUTRALROOT`: Route 4's
+    partition of an unsplit CreationSet gives every group a new contour, so
+    newly seen creation points do not join the first def's group): the same
+    surge at pass 58 (28,391 confluences, +3,328 EntrySets), out of memory
+    at pass 60. Consistent with the CSJOIN result: the newcomers are not new
+    creation points but new callers of an existing one.
+
+  **The callers, named** (`PYC_DBG_ESEDGES=401,52`, new: every in-edge of
+  every EntrySet of a function, with each argument's element types). At the
+  end of pass 52 nearly every list's element is already the 211-type union,
+  so the dump shows contours, not the order. `list.__add__`'s result
+  creation point maps to `cs=37773` in `es=401` (61 callers, most newly
+  live: `module_cpp` at `cpp.py:684-701`, `extmod.py:41`), in `es=2108`
+  (`pathlib.with_suffix`, `pyc_lib/pathlib.py:203`,
+  `self._tail[:-1] + [name]`) and in `es=2112` (`os.path.relpath`,
+  `rel_list = [pardir] * n + path_list[i:]`). Path-string lists and AST-node
+  lists share one data contour because every list `+` makes its result at
+  one site. A merge pyc invents, harmless while only one kind of caller is
+  live, and complete within the one pass in which both kinds arrive.
+
+  Next: decide what should keep two unrelated callers' results of one
+  builtin creation site apart before they meet. The demand exists only
+  after the merge (the irrepresentable element), and every split acts a
+  pass later, so as measured above no existing stage can get ahead of it.
+
+- 2026-12-17, **the surge with bound sites and the site-scoped constant
+  demand, and what the split order does to it.** Uncommitted tree:
+  `PYC_BOUNDSITE=1` ([ifa/221](../ifa/issues/221-FA-an-immediately-called-bound-method-mints-a-closure-creation-set.md)),
+  `PYC_CONSTSITE=1` ([ifa/223](../ifa/issues/223-FA-a-constant-demand-on-a-shared-callee-splits-every-caller.md)),
+  `IFA_NONIMPROVE_LIMIT=200`, `ulimit -v` 22 GB. Two fixes on the way, both
+  pre-existing at HEAD: `object.__init__` (a `Base.__init__(self)` call
+  when no class in the MRO defines one, `graph.py:181`;
+  `tests/base_init_without_init.py`), and `logging.LogRecord`'s
+  `args[0]` dict check, rewritten so a non-tuple `args` types.
+
+  **The visitor now folds.** CONST_DEMAND acts at pass 54 (22 violations),
+  TYPE_CONFL mints 41 contours at pass 55 (`str.__add__` for the visitor's
+  one site, int `__eq__` 32, `__rshift__` 6, `__and__`, `__pyc_to_bool__`),
+  and at pass 56 `getattr(self, "visit_" + name)` resolves: about 1,500
+  functions of the code generator are reached for the first time.
+
+  **The same surge as 2026-12-15, located by order.** On that pass's first
+  flow violations go 22 -> 17,002, mostly BOXING, with every shedskin line
+  holding `{bool, int, str, None, float, bytes, list, set, RootLogger,
+  _EllipsisType, ...}` (`PYC_DBG_WIDEUNION`, new: 4,291 lines).
+  `PYC_DBG_WIDEFIRST=3,56,2` (extended: a minimum count of scalar types, and
+  each AVar's sources) names the first value to form the mix: a
+  `list.__getitem__` reading the element of `cs=24601`, the start-merged
+  list CreationSet, which already holds 14 types. The newly reached list
+  creation points join it, as start-merged identity intends until a demand
+  splits it. Two earlier readings were wrong leads and are recorded as such
+  in [226](226-a-constants-value-over-the-whole-ast-walk.md): `_docstring`
+  (a workaround there changed nothing and was reverted) and the visitor's
+  `node`, both downstream.
+
+  **The frontend's repair rounds turn the surge into the OOM**
+  (`PYC_DBG_HEAPLIVE=1`):
+
+  | end of | live heap | violations | match-cache entries / matches |
+  | --- | --- | --- | --- |
+  | pass 55 | 1.8 GB | 22 | 22.5 k / 23 k |
+  | pass 56, first flow | 4.8 GB | 17,002 | 173 k / 573 k |
+  | repair round 2 | 8.0 GB | 38,914 | 789 k / 43 M |
+  | repair round 3 | 11.3 GB | 40,236 | 1.48 M / 101 M |
+
+  `PYC_PROMOTE_FIRST=2` runs structural repair before splitting, so two
+  rounds react to the surge's violations (flipping the dispatch-arity
+  epoch) before any split stage runs. Each match-cache entry then carries
+  about 70 matches (15,000 distinct in a sample of 6.5 M). The counted
+  structures hold about 4 GB of 11.3; the rest is uncounted. TYPE_CONFL
+  then splits 28,509 confluences into 3,162 EntrySets and the heap runs
+  out. With `PYC_CSFIRST=56` alone, Route 4 does take the demand
+  (`cs=24601`, 556 creation points, 16 groups by write signature) but the
+  heap runs out inside that same stage.
+
+  **Splitting first from the surge pass avoids the OOM but does not
+  converge.** `PYC_PROMOTE_FIRST=2,56 PYC_CSFIRST=56` (both temporary
+  from-pass forms): passes 1-55 unchanged; at pass 56 Route 4 partitions 86
+  CreationSets (25 for an irrepresentable element) on the first flow's
+  17,002 violations, at 2.1 GB live. Violations 15,469 at pass 57, about
+  14,000 at pass 70, 2,500-5,900 at passes 99-102; live heap 4.7-7.2 GB;
+  TYPE_CONFL rounds of 800-1,300 EntrySets every three or four passes. The
+  pass cap ends it in about 34 minutes: `fail: program does not type`, 1,503
+  errors across `infer.py`, `cpp.py`, `graph.py`, `python.py` and
+  `typestr.py`, most "expression has no type"; the visitor `getattr` error
+  is gone. So the order decides whether the surge is affordable, and the
+  list CreationSet is not the whole confluence: its partition takes 17,002
+  only to 15,469. Next: the confluences behind those 15,469.
+
+  The pass-57 census (`PYC_DBG_WIDEFIRST=3,57,2`, `PYC_DBG_VIOLCENSUS=58`)
+  shows why: after the partition no list CreationSet's element mixes
+  scalars by itself. The mix forms at shared library EntrySets
+  (`list.__getitem__`, `__setitem__`, `__contains__`, `__eq__`) whose
+  receiver holds two to four of the newly partitioned CreationSets, each
+  contributing one scalar type, plus `Constant._docstring` over several
+  Constant CreationSets. That is TYPE_CONFL's work, and with Route 4 first
+  on every pass it ran only every three or four passes.
+
+  **Route 4 first on the surge pass only** (`PYC_CSFIRST=56,56`, now a pass
+  range; `PYC_PROMOTE_FIRST=2,56`; `IFA_PASS_LIMIT=200`): the default
+  cascade from pass 57. Violations 15,469 (57) -> 5,891 (66) -> about
+  2,200 (78) -> 1,385 (126), with spikes back to 8,198 and 7,604, then
+  **1,477-1,485 flat from pass 148 to the cap at 200**, TYPE_CONFL and
+  Route 4 alternating at 0-17 contours a pass. RSS stayed under 15 GB; about
+  43 minutes. `fail: program does not type` with 457 errors (from 1,503),
+  most "expression has no type" in `cpp.py`, `typestr.py`, `infer.py` and
+  `graph.py`; among the specific ones an `int`/`float` mix in `utils.py`'s
+  progress bar, `unresolved member 'ident' of class 'Class'`, `__add__`
+  unresolved, and three `ast_utils.py` computed-name `getattr`s. So the
+  surge is affordable when Route 4 acts on it once, before the repair
+  rounds, and the plateau that is left is a stall: the two highest stages
+  churn and the lower ones (VIOLATION, CONST_DEMAND) never run.
+
+  **The plateau, located** (`PYC_DBG_VIOLCENSUS=150`, `PYC_DBG_ESDELTA=148`):
+  the 1,477 are 768 NOTYPE, 551 SEND_ARGUMENT, 127 MEMBER, 19 BOXING, all
+  in shedskin's own code: `Class.__init__` reading
+  `self.gx.class_def_order` untyped (`python.py:172-173`, its contours
+  reached with two `GlobalInfo` CreationSets and four `ModuleVisitor`
+  ones), `ModuleVisitor.visit_ClassDef`/`visit_Module` (`graph.py:2379,
+  2524, 673`), and the visitor `getattr` whose `node` is `{None, Name}`
+  (`ast_utils.py:165-166`). TYPE_CONFL's 1-17 contours a pass in those
+  passes are all in builtin library functions (`__eq__`, `__getitem__`,
+  `append`, `__setitem__`, `__pyc_rehash__`, `add`, `__hash__`), none in a
+  function that holds a violation.
+
+  **Ungating the lower stages makes it worse** (`PYC_VIOLUNGATED=148`, a
+  new temporary flag, with `PYC_CONSTUNGATED=148`): VIOLATION splits 0-48
+  contours a pass and CONST_DEMAND mostly finds nothing; violations
+  1,477 -> 4,435 (pass 151) -> 5,000-5,350 (passes 154-169), and the RSS
+  guard stopped it at 16.1 GB at pass 169. So the plateau is not only
+  starvation: the lower stages cannot resolve these violations either. Next:
+  why the program's one `GlobalInfo` has two CreationSets, on a small
+  repro.
+
+  Neither from-pass form is a design; the pass number stands in for "the
+  pass on which new code is reached". The question they leave is the one
+  2026-12-15 ended on: what keeps unrelated callers of one creation site
+  apart before they meet, now with the measurement that the repair rounds,
+  not the splits, spend the heap.
+
+- **The code-generator surge was dead code (2026-12-17).** The second
+  `GlobalInfo` CreationSet came from `configure`'s second caller,
+  `translate`'s restart (`driver.py:247`). `phase1.py` never calls
+  `translate()`; it was reached through `driver.py`'s
+  `if __name__ == "__main__": main()`, which pyc did not fold in an imported
+  module: constant str equality is never folded
+  ([ifa/224](../ifa/issues/224-FA-equality-of-two-constant-strings-is-never-folded.md)).
+  A frontend workaround (filed in 224, to be removed by it) folds a
+  `__name__` comparison with a str literal and, as an `if`/`elif` test,
+  emits only the live branch; the fold alone left `main()` reachable,
+  because the analysis does not prune a constant-false branch either.
+  `tests/module_name_main_guard.py`.
+
+  With it (`PYC_BOUNDSITE=1 PYC_CONSTSITE=1`, `IFA_NONIMPROVE_LIMIT=200`):
+  violations reach 3 at pass 22 and stay there to pass 31. At pass 31 the
+  frontend reanalyze reaches 534 functions, the `graph.py` visitors and
+  the `python.py` / `infer.py` classes, code `pre_analyze()` runs.
+  Violations 3 -> 14,906, then 3,600-12,800 for 25 passes; the RSS guard
+  stopped it at pass 56. This is the surge that has to be fixed.
+
+  **Census at pass 32** (`PYC_DBG_WIDEUNION=32`): 3,575 groups. The widest
+  are the synthesized `__deepcopy__` of every `pyc_lib/ast.py` node class,
+  holding `{int, bool, str, nil, set, tuple, Logger, CNode, ...}`, with
+  CreationSets minted at pass 31. `graph.py` deep-copies AST nodes
+  (lines 696, 1479, 2262, 2730). The suspect is the value-type fallback
+  `__deepcopy__` in `__pyc__/00_runtime.py`, one contour returning a copy
+  of its receiver for every type that reaches it, the ifa/222 shape.
+  Next: that contour's in-edges at pass 32.
+
+  **The in-edges** (`PYC_DBG_ESEDGES=__deepcopy__@__pyc__,32`; builtin
+  functions report their file as `__pyc__.py`). The value-type fallback
+  splits by type as it should (int / str+bytes / bool contours). The
+  confluence is `list.__deepcopy__` (`__pyc__/04_sequence.py:605`): ONE
+  contour (es3634, unsplit, 251 in-edges) serves the list fields of every
+  class deep-copied — AST nodes, `driver.Options`, `re`'s classes,
+  `python.py`'s, `infer.CNode`. Its receivers are `list#29721` and
+  `list#31736`, both with a 272-type element union, and `list#31736` is the
+  list that contour itself creates (`r = []`). So the clone list that the
+  shared contour mints is fed back in as a receiver when a clone is copied
+  again, and every class's `__deepcopy__` is reached through its element
+  dispatch (`self[k].__deepcopy__()`, the largest caller of the fallback).
+  The ifa/222 shape on a list: a shared contour whose result is built from
+  its receiver. Not yet known: whether `list#29721` was already wide before
+  pass 31, or is widened by this loop.
+
+  **Per round at pass 31** (`PYC_DBG_ESEDGES=...,31`): `list.__deepcopy__`
+  is not reached in the first round. At the end of the second it is, and
+  its `r = []` creation point is in **`cs24601`**, the start-merged list
+  CreationSet every list in the program joins. Its receivers there are
+  already wide: 114 of the in-edges pass `cs24601` with a 215-type element,
+  and five other list CreationSets carry the same 215. So the deep copy's
+  result list and every list it copies are one contour: copying an element
+  appends its copy to the CreationSet the element came from. That is the
+  self-feeding `cs24601` of 2026-12-16 again, now with its feeder named.
+  Whether `cs24601` was narrow at the end of pass 30 is not yet measured;
+  the 3 violations there suggest so.
+
+  **Measured (`PYC_DBG_CSWIDTH=24601,29721`, per flow).** Through passes
+  22-30 `cs24601` has 31 creation points in 7 functions and an EMPTY
+  element. In the first reanalyze flow of pass 31, before
+  `list.__deepcopy__` is reached, 478 creation points join it (509 in 90
+  functions; the most are `python.py:266` and `:145` `__init__`s, 25 and
+  22) and its element goes 0 -> 156 types in that one flow. The second
+  flow, where the deep copy is reached, takes it to 215, and
+  `list#29721` (`ast.py:3550`, one creation point) from 33 to 215. So the
+  deep copy amplifies; the flood is the new code's list allocations
+  joining the start-merged CreationSet, as designed, faster than the
+  splits drain it. Pass 0 did the same at smaller scale (251 creation
+  points, 109 types, 5,407 violations) and the splits took it to 3 by
+  pass 22.
+
+  **Passes 31-45: the union moves, it does not drain**
+  (`PYC_DBG_CSWIDTH`, its `CSIRREP` total, `IFA_DBG_CSDEFSPLIT`). Route 4
+  empties `cs24601` by pass 32 (509 -> 61 creation points, element 17,
+  then 0 most passes). But the CreationSets with an irrepresentable element
+  stay at 50-58 holding 320-340 creation points from pass 39 on, and the
+  widest grows 272 -> 283 types (`cs25421`, then `cs31951`). At pass 45,
+  17 of the 19 demand-added lists carry the same 280-type element: every
+  `pyc_lib/ast.py` node class plus `str`, `None` and `int64#30664` (an int
+  the value-type `__deepcopy__` fallback creates). Most have ONE creation
+  point (in `sorted`, `visit_Module`, `__pyc_getslice__`, `__pyc_tolist__`,
+  `__init__`s), so route 4 declines them ("single creation point") and the
+  owner backtrack (`[csowner]`) finds no owner or a one-group set. The
+  union is copied list to list (slices, `sorted`, `tolist`), not made in
+  each. A small deepcopy repro (a `list[str]` field and a `list[Leaf]`
+  field, copied twice) compiles and matches CPython, so the shared
+  `list.__deepcopy__` contour alone does not merge them. Where `str` and
+  `None` first enter a list of AST nodes is the open question.
+
+  **`PYC_DBG_MIXFIRST=31`** (where a union of related classes first takes an
+  unrelated type). Pass 31's 40 reports are all the `self` of shared
+  `object` methods (`__eq__`, `__str__`, `__bool__`, `__lt__`) gaining
+  `Logger`, `Variable`, `For`: dispatch receivers of inherited methods,
+  legitimately polymorphic, so noise for this question. Pass 32's (after
+  route 4's first partition) are the lead: a list element `{int64, Pass,
+  alias}` (`av=152810`, a CreationSet element) flows through
+  `list.__getitem__` / `__next__` into `graph.py:660-662` and `721-753`,
+  `for child in node.body` and `for n in node.body`, adding `int64` to the
+  14-class statement union of `Module.body`. So a list of `int` shares a
+  CreationSet with statement and `alias` lists after route 4's pass-31
+  partition. Next: which CreationSet that element belongs to, and which
+  route-4 group put an int list with them.
+
+  **It is `cs25335`, and route 4 is not at fault.** That list CreationSet
+  is older than pass 31: route 4 split it at passes 0-1 and left 5 creation
+  points, which it then declined every pass to 30 ("confluence only, no
+  demand"; earlier "1 group: every creation point on the same assign
+  sets"). Its element `{int64, Pass, alias}` was a latent merge nothing
+  read in a way that failed. At pass 31 it takes 7 new creation points
+  (12, two groups), the new `graph.py` code iterates it as `Module.body`,
+  that is a demand, and at pass 32 route 4 splits it five ways. So this
+  lead is the design working: a merge kept until demanded, then split.
+  It does not explain why, from pass 39 on, 50-58 single-creation-point
+  lists keep a 280-type element.
+- **Who writes the stuck lists, at pass 45 (`PYC_DBG_CSWRITERS=45`).**
+  The three widest irrepresentable list CreationSets (88 in all, widest
+  292 types) are not program lists. They are the STORAGE lists inside sets
+  and dicts: `cs36849` is the `_items` list made in `set.__init__`,
+  `cs42592` the one made for `self.constraints = set()` at `python.py:297`,
+  and `cs38290` (13 creation points) the storage lists of
+  `ModuleVisitor.__init__`'s dicts (`graph.py:184-201`). Every write
+  into them comes from `list.__setitem__` and `list.append` contours, and
+  `cs36849` and `cs42592` have the SAME 34 writer contours. So each writer
+  contour's `self` is a union of many storage lists, and each one writes
+  what it is given (one `__setitem__` contour per class: `Variable`,
+  `Function`, `tuple`; and `append` contours carrying the 289-292-type
+  union) into all of them. The confluence is therefore the `self` of the
+  list method contours, one level above the lists. The next question is
+  which AVar holds the union of storage lists that becomes that `self`:
+  the `_items` field of a merged set/dict CreationSet, or a shared helper
+  that takes the storage list as a value.
+- **It is ifa/222's mechanism (`PYC_DBG_ESEDGES=8944+7629,45`, receiver
+  walked back three steps).** The `append` contour es7629 has ONE in-edge,
+  from `set.add` (es7312) at `self._items = self._items.append(item)`, and
+  its receiver is `self._items`: a set CreationSet's `_items` field that
+  already holds BOTH lists (#36849, #42592). That field's writers are the
+  `set.add` contours themselves (es6042, es4088, es8372, ...), each
+  writing back `append`'s return, which is its receiver. So the union of
+  storage lists is the self-supporting cycle of
+  [ifa/222](../ifa/issues/222-FA-a-union-sustained-by-a-shared-contour-that-returns-its-receiver.md)
+  (there `dict.__setitem__`/`_vals`, here `set.add`/`_items`): once two
+  lists meet in one `append` contour, its return writes both back into
+  every field it came from, and every later `append` into either list
+  writes into both. The `__setitem__` contour es8944 is reached from
+  `append` (es8733) and its receiver is `append`'s own `tmp`, so it is the
+  same cycle seen from inside. Not yet known: which set CreationSet's
+  field it is, and where the second list first enters it. A two-set
+  program (two sets with different element classes, both copied through
+  `set.copy`) compiles and matches CPython, so the merge needs a path the
+  simple case lacks.
+- **ifa/222's fix, first shedskin measurement (2026-12-18, to pass 46).**
+  `split_self_supported_receiver` (ifa/222) drains the pre-reanalyze
+  phase completely: irrepresentable CreationSets reach 0 by pass 20 (3
+  violations from pass 23). The pass-31 reanalyze surge now comes at pass
+  37, with the same flood (`cs24601` 156 then 215 types). After it,
+  violations stay at 7,500-15,000 and 69 irrepresentable lists remain at
+  pass 45 (widest 278), no better than without it, and the run took 44
+  minutes against 25. That version re-split the same contour once per
+  demanded CreationSet within a pass (es2040 and es2041: 289 of 548
+  splits), because edges move only on the next pass. It now splits a
+  contour at most once per pass; that version passes `make test` and the
+  LLVM suite (674 passed). **With the guard (same day, to pass 46, about
+  38 minutes)** the repeats are gone (no contour split more than 6 times
+  in the run, 345 splits in all), and the result is otherwise the same:
+  identical through pass 37, then 142-146 irrepresentable lists at
+  passes 41-42 falling to 72 at pass 45 (widest 274), violations
+  14,500 falling to 8,500-8,900. So ifa/222's cycle was real here but is
+  not what keeps the post-reanalyze state from draining.
+- **Run on past pass 46 (2026-12-18, RSS kill at pass 50, about 90
+  minutes).** It does not drain. Irrepresentable lists go 88, 51, then
+  118 at pass 48, where a second reanalyze brings violations from 1,565
+  back to 13,366 (widest 367), then 23 at pass 49 with 3,164 violations
+  when the heap reaches 15.7 GB. At pass 45 the three widest are still
+  set storage lists (`PYC_DBG_CSWRITERS=45`): `cs37280` is the `_items`
+  list made in `set.__init__` (es795); `cs37289` has four creation points,
+  all at `python.py:297` (`self.constraints = set()`, four `Function`
+  contours); and `cs32216` has two, `cpp_keywords = {line.strip() ...}` at
+  `config.py:57` and `resolving = set()` in `os.path.realpath`, both sets
+  of `str` only, yet the list holds 274 types. Their writers are again
+  `list.append` contours carrying the whole union and one
+  `list.__setitem__` contour per class. So unrelated sets still share
+  storage-list contours, through a path other than ifa/222's `append`
+  return. Candidates: the `set.add` contour, which also returns `self`
+  (the same cycle one level up, on the set CreationSets), or
+  `set.__init__`'s one contour (es795) minting one `_items` list for every
+  set that reaches it.
+- **It is the second: one set CreationSet, not a merged receiver
+  (`PYC_DBG_ESEDGES=8218+795,45`).** `set.__init__`'s contour es795 has
+  ONE in-edge, from the set class's synthesized `__new__` (es791), and its
+  `self` is one set, `set#35485`; `cs37280` is that set's `_items`. The
+  `append` contour es8218 now has a single receiver, `list#37280` (w=1),
+  and one item type (`tuple#40202`); its 274-wide write is
+  `merge_in(self, self)`, the list's element flowing into itself. So the
+  `append` cycle is gone here, as ifa/222's fix intends, and what is left
+  is `set#35485` itself: one set CreationSet whose element (through
+  `_items`) receives `Function`, `tuple`, `Variable`, AST nodes and `str`
+  from many `set.add` contours, i.e. many program sets created at the one
+  creation point in `__new__`'s contour es791 and never separated. That is
+  the "ES split as a means" case (split es791 by caller so the creation
+  point occurs once per set) on a demand the owner backtrack should carry
+  from `list#37280` to `set#35485`; why it does not is the next question.
+- **`set#35485` is every `field(default_factory=set)` of three
+  dataclasses, and the step that would split it is gated off
+  (`PYC_DBG_ESEDGES=791+795,45`, `IFA_DBG_CSOWNER=1`).** es791, the `set`
+  class's synthesized `__new__`, has 10 in-edges from the generated
+  `__init__`s of `EntityRegistry` (`state/entity_registry.py:14`),
+  `GraphBuildingContext` (`state/graph_context.py:14`) and
+  `TypeInferenceState` (`state/type_inference.py:15`): `allfuncs`,
+  `allclasses`, `allvars`, `inherited`, `called`, `constraints`, ... all
+  one set CreationSet, created at the one creation point in es791. The
+  owner backtrack from `list#37280` runs every pass from 39 and never
+  names `set#35485`: it reports owners with two or more creation points
+  (a `set` at depth 1 on passes 41-42, `ModuleVisitor` at depth 4 on 45),
+  each with one group. `set#35485` has one creation point, and a
+  one-creation-point owner is handled only by the `allow_defs1` branch
+  (climb to `es791`, `split_es_by_call_site`), which is also what lets the
+  walk continue backward from a member load to that owner's own creation
+  point. `allow_defs1` is `higher_stages_idle`, and TYPE_CONFL acts on
+  every pass from 36 to 45 (260-740 new contours a pass), so the branch
+  never runs. Two small repros (one dataclass with two
+  `default_factory=set` fields of different classes; three dataclasses
+  with eight set/dict fields) compile and match CPython: there TYPE_CONFL
+  goes idle and the branch runs. So the cascade gate is starving the one
+  split that would remove the union TYPE_CONFL keeps reacting to.
+- **Ungated, it splits es791 and the first surge drains faster
+  (`PYC_CSOWNER_DEFS1_UNGATED=1`, a temporary flag, 2026-12-18).** The
+  three repros still compile and match CPython. On shedskin the
+  pre-reanalyze phase reaches 3 violations at pass 9 (pass 23 gated), and
+  the new-code reanalyze comes at pass 31 again. After it,
+  `split_es_by_call_site` splits es791 at pass 35 (10 edges, 3 assign
+  sets, 4 groups), and irrepresentable lists fall 103, 77, 49, 32 over
+  passes 33-36 (gated: 72 at pass 45). Pass 37 is a second reanalyze
+  that reaches more code: 189 irrepresentable lists (widest 361) and
+  26,223 violations, the most yet, and the RSS guard stopped the run at
+  16.1 GB in pass 38 (gated: pass 50). So the gate was starving a split
+  that is needed, and the binding constraint after it is the heap at each
+  new-code surge. That flag also breaks `tests/collections_more.py` on both
+  backends: under it the defs1 climb splits `Counter.__init__` and
+  `OrderedDict.__init__` by call site at pass 5, and the run never
+  converges. Removing the flag, or making it the default, is part of this
+  workaround's removal.
+- **With 128 GB (machine `b`, 2026-12-18/19) neither arm converges, and
+  the self-support split is what keeps both growing.** Both arms were run
+  to pass 76 (gated) and 96 (ungated), 17.5 h, about 30 GB each, then
+  stopped by hand. Ungated gets past its local kill: irrepresentable lists
+  fall from 166 at pass 38 to 17 at 53 and 2 at 75, and are 0 on every
+  pass from 87 on. Gated never drains: it sits at 15-56 irrepresentable
+  lists while the widest, `cs32644`, grows 271 (pass 49) → 405 (63) → 567
+  (69) → 904 (75). Neither reaches zero violations (gated about 850,
+  ungated 1,300-2,000 a pass). In both, ifa/222's
+  `split_self_supported_receiver` fires 100-210 times a pass on fresh CS
+  ids, each splitting an `append`-like contour of 2-7 edges in two. It
+  fires there on *demanded* CSs that are not irrepresentable, so it adds
+  about 1,000 CreationSets a pass (ungated: 53,770 at pass 90, 60,375 at
+  96) and passes slow to 1-5 h. So the irrepresentable unions are solved
+  by ungating defs1; what prevents convergence after that is the
+  self-support trigger being wider than its demand.
+- **With the trigger narrowed to irrepresentable elements, both arms get
+  through the analysis (machine `b`, 2026-12-19).** Same build otherwise
+  (the reached-signature rule deleted, `make test` at baseline, the LLVM
+  suite 684/0 on `b`). Self-support now fires 1-8 times a pass. Both arms
+  stop at pass 103, when no stage acts (the stall guard), and report
+  errors (`fail: program does not type`), about 13-14 GB, under 3.5 h:
+  - **ungated** (`PYC_CSOWNER_DEFS1_UNGATED=1`): no irrepresentable list
+    from pass 95; violations rise from their best, 393 at pass 95, to
+    1,593. 903 errors at 76 sites. About 880 are `illegal call argument
+    type ... Constant` at the class lines of `pyc_lib/ast.py`
+    (`GeneratorExp`, `YieldFrom`, ...), each called from
+    `list.__deepcopy__`'s `self[k].__deepcopy__()`: a list of AST nodes
+    whose per-class `__deepcopy__` contours receive a Constant. Nine are
+    `ast.py:913` (`Constant.value` holding None, bool, int, float, bytes,
+    Ellipsis), and ten are `expression has no type` at `python.py:591`
+    and `593`.
+  - **gated**: 16 irrepresentable lists (widest about 425) and about 900
+    violations from pass 80 to the end. 214 errors at 165 sites spread
+    over shedskin itself (`infer.py:2284` and `graph.py:1105`: unresolved
+    member `_len` of `CNode`), `pyc_lib/re.py:232`, `phase1.py:17`, and
+    31 Constant errors.
+  - Neither log has issue 226's symptom (`field type mismatch reading a
+    union receiver's 'value' field`). The ungated arm's Constant errors are
+    a deepcopy dispatch over a node list, not 226's `.value` read.
+- **The deepcopy errors reduced to a repro (local, 2026-12-19).**
+  shedskin deep-copies AST nodes (`graph.py` 696, 1479, 2262, 2730). Two
+  repros, kept in [226](226-a-constants-value-over-the-whole-ast-walk.md):
+  `d.py` (`copy.deepcopy` of one parsed `FunctionDef` holding Constants of
+  six value types) and `t.py` (`d.py` plus `ast.dump` and `deepcopy` of the
+  whole tree). Three findings:
+  1. **The copy CreationSet has one creation point, so naming it was a
+     dead end.** The synthesized per-class `__deepcopy__` makes its copy
+     with `P_prim_copy`, a fresh CreationSet per contour.
+     `backtrack_untagged`'s first branch named that CS (`cs5369`) on every
+     pass, and csowner could never split it ("NO OWNER reached"), so the
+     second branch (split the formal per feeder CS) never ran. A CS now
+     counts as named only with two or more creation points. Then
+     `Constant.__deepcopy__` (es767, 127 edges) is split per receiver at
+     pass 7.
+  2. **A per-CS partition did not admit a CS that arrived after it.**
+     `split_edges` gives each part an exact CS set as its filter. A copy
+     made after the split fits no part, so every edge skips it and the call
+     reports `illegal call argument type ... Constant`. This is not the
+     match caches: the errors are the same with `IFA_INCMATCH=0`,
+     `IFA_PREFILTER=0` and `IFA_STANDING=0`. **Workaround:**
+     `route_new_cs_parts` (`fa.cc`, off with `PYC_ROUTENEWCS=0`) widens
+     the widest part's filter to take a newcomer of a class some part
+     holds. Removal: make the partition admit later CreationSets by
+     construction, which is the same question as item 3.
+     Results (errors / violations / last pass):
+
+     | repro | before | with routing | routing, `PYC_BOUNDSITE=1` |
+     |---|---|---|---|
+     | `d.py` | 9 / 15 / - | 4 / 6 / 53 | 0 / 0 / 28, runs |
+     | `t.py` | diverges | 25 / 45 / 49 | 16 / 24 / 33 (was 270 errors) |
+
+     `make test` with it (8 workers): the baseline 9 C-backend failures,
+     nothing new.
+  3. **What is left is an oscillation, and its source is the two-part
+     split.** The errors left are `Constant.value` and
+     `MatchSingleton.value` unions such as `{None, float64, bytes,
+     Ellipsis}` (`ast.py` 913, 924, 1871). Violations spike on the pass
+     after each routing pass (34→35, 38→39, 43→44 on `t.py`), and the
+     stall guard stops the run. With `IFA_STALL_LIMIT=60
+     IFA_NONIMPROVE_LIMIT=60` it runs on to pass 84 without settling (low
+     of 19 violations, spikes about 250). The cycle: the `__deepcopy__`
+     contour that is the split's "rest" part still receives several
+     Constants. So its `dv = self.value.__deepcopy__()` is a union, and the
+     copy it makes carries that union. The copy is then wider than every
+     member of every part. Routing puts it in the widest part, which merges
+     the types again, the next split separates them, and the fresh copy
+     that split makes is the next newcomer. Placing a newcomer with a
+     type-identical part member instead was measured inert (3 of 58
+     newcomers matched on `t.py`, none on `d.py`) and deleted. The next
+     step to measure is a full per-CS partition of the receiver in one
+     split (closed/224's "split per receiver CreationSet"). That needs a
+     justification against ifa/146's two-group rule.
+  4. **Measured: both repros compile with two changes together (local and
+     machine `b`, 2026-12-19).**
+     - **A route 4 fix, on by default.** `split_es_by_call_site` gave a
+       part of its own to an edge whose returned container reaches none of
+       the demand's assign sets (signature 0). The demand names no part
+       for such an edge. On `d.py` that ran a two-pass cycle from pass 11
+       to the cap at 103, with zero violations: route 4 split `__deepcopy__`
+       edge 8206 out of es1179, and stage 0 regrouped it by type on the
+       next pass. A signature-0 edge now stays in the original contour.
+       `PYC_CSCALLSITE_SIG0=0` restores the old grouping; delete that flag
+       once this is settled.
+     - **`PYC_UNTAGGED_PERCS=1` (off by default, an experiment).** The
+       untagged backtrack's per-receiver split gives every receiver CS its
+       own part in one step (`split_edges_one_step`), not first-vs-rest.
+
+     Errors / last pass:
+
+     | arm | `d.py` | `t.py` |
+     |---|---|---|
+     | before | 4 / 53 | 28 / 49 |
+     | route 4 fix | 0 / 27 | 16 / 33 |
+     | one-step split, route 4 fix off | 0 / 103 | 474 / 53 |
+     | one-step split + route 4 fix | 0 / 13 | 0 / 37 |
+     | the same, `PYC_ROUTENEWCS=0` | 0 / 13 | 0 / 37 |
+
+     `PYC_BOUNDSITE=1` no longer changes these. On `b` (CPython 3.12),
+     every binary that builds prints CPython's output, on both backends.
+     The newcomer routing (item 2) is not needed once both changes are on,
+     so its removal may be simply deleting it. `make test` (8 workers) is
+     at the local baseline in both arms: 674 passed, 15 known, the usual 9
+     local failures.
+
+     Corpus `check` on machine `b`, back to back on one binary:
+     `check__default__0e53eb84+51d52b7d` against
+     `check__PYC_UNTAGGED_PERCS_1_PYC_ROUTENEWCS_0__0e53eb84+51d52b7d`.
+     Both arms: 0 compile failures, 0 run failures, and only `othello2`'s
+     stdout differs (the known int64 overflow). The arms differ on ONE
+     program: `softrender`, 13 → 12 warnings and 828 → 827 EntrySets.
+     Totals: 36,999 → 36,998 EntrySets, 158,446 CreationSets in both. So
+     the one-step split, with the routing off, is inert on the corpus.
+     ifa/146's objection to a per-CS fan (the measured `sudoku5` blow-up)
+     does not appear on this narrower path. This supports making it the
+     default and deleting `route_new_cs_parts`. The route 4 fix is in both
+     arms, so this sweep doesn't isolate it.
+
+     **shedskin, gated arm, with both changes (machine `b`, 2026-12-20,
+     `percs3`: `PYC_UNTAGGED_PERCS=1 PYC_ROUTENEWCS=0`).** It does not
+     type, and it is about where gated2 was. Stall guard at pass 103 after
+     2.6 h, 12.9 GB. 947 violations (gated2: 915), 229 errors at 57 sites
+     (214 at 50), 32 mentioning Constant (31). The gated arm never had the
+     deepcopy dispatch errors these changes fix. Its blockers are upstream:
+     - 16 irrepresentable lists that never drain (the widest, `cs32715`,
+       grows 441 → 447 over the last passes);
+     - `phase1.py:17` holding list, tuple, None, int, str and every AST
+       node class;
+     - eleven `Constant.value`-style scalar mixes;
+     - 23 unresolved `__ne__` calls and 42 `expression has no type`;
+     - `CNode._len`;
+     - 57 errors in `pyc_lib/re.py`.
+     The ungated arm with the same flags (`ungated3`) is what tests the
+     deepcopy fix on shedskin.
+
+     **shedskin, ungated arm, with both changes (machine `b`, 2026-12-20,
+     `ungated3`: `PYC_CSOWNER_DEFS1_UNGATED=1` plus the same two flags).**
+     903 → 44 errors, 64 → 20 sites, 857 → 6 mentioning Constant, 1,593 →
+     146 violations; stall guard at pass 95 after 2 h 10 min, 12 GB; 2
+     irrepresentable lists left (widest 30). What remains is mostly
+     `Constant.value`'s scalar mix (`ast.py:913`, `MatchSingleton` at
+     1861) read in shedskin's `python.py:591/593`: issue 226's shape.
+
+5. **Cleanup (2026-12-20).** The one-step per-receiver split is now the
+   default and its flag is gone; so is `PYC_CSCALLSITE_SIG0` (the route 4
+   fix stays). Deleted as measured dead or finished with:
+   `route_new_cs_parts` (`PYC_ROUTENEWCS`, item 2's workaround, not needed
+   once the one-step split is on), `PYC_CSFIRST`, `PYC_VIOLUNGATED`,
+   `PYC_CONSTUNGATED`, `PYC_CSKEYFEEDBACK`, `PYC_CLOSUREPARENT`, the
+   `PYC_PROMOTE_FIRST=M,N` pass range, and the temporary probes
+   (`PYC_DBG_` `APPLINE`, `BOUNDAPP`, `CSJOIN`, `CSORIGIN`, `CSPATH`,
+   `CSWRITERS`, `ELEMWIDE`, `ESDELTA`, `ESEDGES`, `FIELDSRC`, `MINTCLASS`,
+   `MIXFIRST`, `SCALARFIRST`, `SENDTIME`, `STAGET`, `VIOLCENSUS`,
+   `WIDEFIRST`, `WIDEORIGIN`, `WIDEUNION`, `ILLEGALARG`, `TOSYM`,
+   `VARTYPE`, `NAMEFOLD`, `SLOTLIVE`, `INLCLO`, and `IFA_DBG_MATCHLEAVES`).
+   Mentions of them above are records of what they measured. Kept:
+   `PYC_BOUNDSITE` (ifa/221), `PYC_CONSTSITE` (ifa/223),
+   `PYC_SELFSUPPORT` (ifa/222's off switch), `PYC_CSOWNER_DEFS1_UNGATED`
+   (this issue's workaround, now on/off only), and `PYC_DBG_CSWIDTH`.
+
 **Step 5 (optional): no CPython at run time.** pyc's own parser
 (`python.g`) emits the same serialization behind a primitive; the reader is
 unchanged.
