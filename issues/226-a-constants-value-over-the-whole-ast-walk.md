@@ -188,3 +188,53 @@ entry. The `kind`-over-`walk` program at the top of this issue still fails
 (2026-12-20: `field 'value' has no single representation`): one call edge
 brings every node class, so it needs the by-CreationSet partition described
 above. shedskin's ungated run now ends on this issue's shape (196).
+
+## Fix (2026-12-20)
+
+1. **The by-CreationSet partition, as planned above** (`fa.cc`,
+   `backtrack_untagged`; `split_edges_named`). When the formal walk reaches
+   a formal of several classes and two or more of the demand's feeders are
+   CreationSets of one of them, each of those feeders gets its own contour
+   and every other CreationSet stays in one rest contour. The one-class
+   case is unchanged. The demand decides whether to split, and the feeders
+   decide which parts. On the `kind`-over-`walk` program, pass 12 makes 4
+   parts plus a rest of 116, and pass 15 makes 2 more.
+2. **`isinstance(x, (A, B))` narrows.** The frontend lowers a class tuple
+   to an or-chain of one-class tests (closed/224 item 2), and FA's branch
+   narrowing recognized only a single test, so the tuple form narrowed
+   nothing. `node.body[0]` under `isinstance(node, (ast.Module,
+   ast.FunctionDef))` then indexed a Lambda's `body`. Now:
+   - `isinstance_disjunction` recognizes the chain;
+   - the operand is narrowed by a predicate (`RP_IsInstanceOfAny` /
+     `RP_NotInstanceOfAny`, `AVar::restrict_pred_classes`), so it holds
+     as CreationSets arrive;
+   - a false side is narrowed only when every merge is `c if c else rest`
+     (exact).
+3. **A side the disjunction leaves empty is not walked.** Every test in
+   the chain is a `bool`, so the chain's value is a `bool` even when every
+   class the operand holds passes. `get_docstring`'s `raise` branch was
+   therefore analysed with an emptied `node`, giving `'node' has no type`.
+   The single-class test does not have this problem because it folds to a
+   constant. With an exact disjunction, a side with nothing on it is not
+   walked, and the operand's next type resumes the IF
+   (`gates_narrowed_if`), as a condition's type does.
+
+Not covered: an explicit `isinstance(x, A) or isinstance(x, B)` is lowered
+differently (the `or` operator) and still narrows nothing.
+
+Verified: the program at the top, `ast.get_docstring` over the walk, and a
+plain-class version with the narrowed-away side reached
+(`tests/ast_walk_constant_value.py`, `tests/ast_get_docstring_walk.py`,
+`tests/isinstance_tuple_narrows.py`), all under `--strict` and matching
+CPython 3.12 on both backends; `make test` (680 passed, 0 failed, both
+backends).
+
+**Corpus.** A first sweep (`check__default__479348ad+34f4c44e`) lost
+`plcfrs`. Its `__eq__(self, other)` had `other` = `{None, ChartItem#1,
+ChartItem#2}`, which the rule read as several classes, so it split `other`.
+`x == y` over the union then had three `ChartItem.__eq__` contours to
+choose between, and codegen refused it. The rule now needs two classes
+besides None. After that, `check__default__479348ad+7b6a756e` is identical
+on every column for all 77 programs to the last default sweep
+(`check__default__0e53eb84+719f70a7`): no verdict, warning, or contour
+count changed.
