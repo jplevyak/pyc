@@ -16,6 +16,11 @@ def parse_args():
     parser.add_argument("-k", "--keep", action="store_true", help="keep tests/build/ after run")
     parser.add_argument("-b", "--bail", action="store_true", help="stop at first failure")
     parser.add_argument("--no-cpython", action="store_true", help="skip CPython cross-verify")
+    # Worker count (default: ThreadPoolExecutor's, cpu+4). Some compiles peak
+    # near 4 GB (ast_bridge, ast_unparse), so a small box wants fewer:
+    # PYC_TEST_JOBS=8 or -j 8.
+    parser.add_argument("-j", "--jobs", type=int, default=int(os.environ.get("PYC_TEST_JOBS", "0")) or None,
+                        help="parallel tests (env PYC_TEST_JOBS; default cpu count + 4)")
     parser.add_argument("-t", "--timeout", type=float, default=float(os.environ.get("TIMEOUT", "60")), help="per-step timeout in seconds")
     parser.add_argument("pattern", nargs="?", default="", help="only run tests whose name matches pattern")
     return parser.parse_args()
@@ -271,16 +276,31 @@ def _run_test(g, args, envs):
         if is_diff:
             if os.path.exists(f"{g}.python.expect_fail"):
                 return {"name": name, "status": "XFAIL", "stage": "cpython"}
+            # pyc's semantics are TARGET_PYTHON's. A newer or older CPython
+            # can answer differently (3.13: array's `w` typecode,
+            # dataclasses.replace's TypeError, ast.dump omitting empty
+            # fields), so a difference from it is reported, with its diff,
+            # but is not a failure.
+            if envs["PYTHON_VERSION"] != TARGET_PYTHON:
+                return {"name": name, "status": "SKEW", "stage": "CPYTHON " + envs["PYTHON_VERSION"],
+                        "diff": diff_out}
             return {"name": name, "status": "FAIL", "stage": "CPYTHON", "msg": f"diff {envs['BUILD']}/{name}.exec.out {envs['BUILD']}/{name}.python.out", "diff": diff_out}
 
     return {"name": name, "status": "PASS", "msg": ""}
+
+# The CPython whose semantics pyc implements, and whose library behaviour the
+# tests' check files record. Stated once here; scripts/gen_ast_module.py is
+# run with this version.
+TARGET_PYTHON = "3.12"
+
 
 def main():
     args = parse_args()
 
     envs = {
         "PYC": os.environ.get("PYC", "./pyc"),
-        "PYTHON": os.environ.get("PYTHON") or next((p for p in ["python3.13", "python3.12", "python3.14", "python3.11", "python3"] if shutil.which(p)), "python3"),
+        # The CPython to compare with: TARGET_PYTHON's when it is installed.
+        "PYTHON": os.environ.get("PYTHON") or next((p for p in ["python" + TARGET_PYTHON, "python3"] if shutil.which(p)), "python3"),
         "VALGRIND": os.environ.get("VALGRIND", ""),
         "PYC_FLAGS": os.environ.get("PYC_FLAGS", ""),
         "PYC_STRICT_VERIFY": os.environ.get("PYC_STRICT_VERIFY", "1"),
@@ -288,6 +308,12 @@ def main():
         "TESTS_DIR": "tests",
     }
     os.environ["PYC_STRICT_VERIFY"] = envs["PYC_STRICT_VERIFY"]
+    try:
+        envs["PYTHON_VERSION"] = subprocess.run(
+            [envs["PYTHON"], "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+            capture_output=True, text=True, timeout=60).stdout.strip() or "unknown"
+    except (OSError, subprocess.TimeoutExpired):
+        envs["PYTHON_VERSION"] = "unknown"
 
     if not os.path.isfile(envs["PYC"]) or not os.access(envs["PYC"], os.X_OK):
         print(f"{envs['PYC']}: not found or not executable. Run 'make' first.", file=sys.stderr)
@@ -340,14 +366,16 @@ def main():
     expected_failed = 0
     known = 0
     skipped = 0
+    skewed = 0
     failures = []
     known_issues = []
+    skews = []
 
     print_lock = threading.Lock()
     start_time = time.time()
 
     def print_result(res):
-        nonlocal passed, failed, expected_failed, known, skipped
+        nonlocal passed, failed, expected_failed, known, skipped, skewed
         if not res:
             return
         
@@ -374,6 +402,15 @@ def main():
                     print(f"  {format_color('KNOWN', 'yellow')} {name} ({res.get('stage', '')})  {res.get('issue', '')}")
                 else:
                     print(format_color('k', 'yellow'), end='', flush=True)
+            elif status == "SKEW":
+                skewed += 1
+                skews.append(f"{name}")
+                if args.verbose:
+                    print(f"  {format_color('SKEW', 'yellow')} {name} ({res.get('stage', '')})")
+                    if res.get('diff'):
+                        print(res['diff'])
+                else:
+                    print(format_color('v', 'yellow'), end='', flush=True)
             elif status == "XFAIL":
                 expected_failed += 1
                 if args.verbose:
@@ -393,7 +430,7 @@ def main():
                 return True
         return False
 
-    with ThreadPoolExecutor() as executor:
+    with ThreadPoolExecutor(max_workers=args.jobs) as executor:
         futures = {executor.submit(run_test, g, args, envs): g for g in test_files}
         for future in as_completed(futures):
             res = future.result()
@@ -411,11 +448,18 @@ def main():
     print(f"  {format_color('known issues', 'yellow')}    {known}")
     print(f"  {format_color('failed', 'red')}          {failed}")
     print(f"  skipped         {skipped}")
+    if envs["PYTHON_VERSION"] != TARGET_PYTHON:
+        print(f"  version skew    {skewed}   (CPython {envs['PYTHON_VERSION']} answers differently; pyc targets {TARGET_PYTHON})")
     print(f"  time            {elapsed}s")
     
     if known_issues:
         print(f"\n{format_color('known issues (filed, awaiting a fix):', 'yellow')}")
         for k in sorted(known_issues):
+            print(f"  {k}")
+
+    if skews:
+        print(f"\n{format_color('version skew vs CPython ' + envs['PYTHON_VERSION'] + ' (rerun with -v for the diffs):', 'yellow')}")
+        for k in sorted(skews):
             print(f"  {k}")
 
     if failures:

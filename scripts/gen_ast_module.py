@@ -10,10 +10,20 @@ Everything is generated from one source, the running interpreter's `ast`
 module, so the classes, their readers and the dumper cannot drift apart.
 The field types come from each class's docstring, which in CPython 3.12 is
 its ASDL signature (`FunctionDef(identifier name, arguments args, stmt*
-body, ...)`). The dump carries the Python version, and the reader refuses a
-dump from any other: regenerate with the python3 that pyc programs will run.
+body, ...)`).
 
-    python3 scripts/gen_ast_module.py > pyc_lib/ast.py
+WHICH PYTHON. pyc targets CPython 3.12 (`TARGET_PYTHON` in test_pyc.py), so
+this script is run with 3.12:
+
+    python3.12 scripts/gen_ast_module.py > pyc_lib/ast.py
+
+A pyc program's `ast.parse` runs whatever `python3` the machine has, from 3.12
+on. Newer versions add node classes and fields, so the dumper writes exactly
+the fields the generated classes have (`_FIELDS`, written into it here), in
+their order, and refuses a class pyc does not have, or a newer field holding
+anything but its default, as a SyntaxError at that node: the source uses
+syntax past 3.12. The tree pyc builds, and `ast.dump`'s text, are therefore
+3.12's whatever the machine runs (3.13's own `ast.dump` omits empty fields).
 
 THE DUMP FORMAT, one token per line, in prefix order:
 
@@ -409,7 +419,7 @@ def main():
             p("")
             p("")
 
-    p(DUMPER_DEF)
+    p(dumper_def(concrete))
     p(UNPARSER_DEF)
     p(LIB)
     sys.stdout.write("\n".join(w).rstrip("\n") + "\n")
@@ -418,6 +428,10 @@ def main():
 # The CPython side, run by ast.parse as `python3 -I -c _DUMPER file name`.
 DUMPER = r'''
 import ast, sys
+class Unsupported(Exception):
+    def __init__(self, node, what):
+        self.node = node
+        self.what = what
 def esc(s):
     return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
 def main():
@@ -428,12 +442,18 @@ def main():
             w("-")
         elif isinstance(v, ast.AST):
             name = type(v).__name__
+            fs = _FIELDS.get(name)
+            if fs is None:
+                raise Unsupported(v, name)
+            for f in v._fields:
+                if f not in fs and getattr(v, f, None) not in (None, []):
+                    raise Unsupported(v, name + "." + f)
             if v._attributes:
                 xs = [getattr(v, a, None) for a in v._attributes]
                 w(name + " " + " ".join("-1" if x is None else str(x) for x in xs))
             else:
                 w(name)
-            for f in v._fields:
+            for f in fs:
                 emit(getattr(v, f, None))
         elif isinstance(v, list):
             w("[%d" % len(v))
@@ -456,21 +476,42 @@ def main():
         else:
             raise TypeError("unexpected value in the tree: %r" % (v,))
     src = open(sys.argv[1], encoding="utf-8").read()
+    def error(lineno, offset, end_lineno, end_offset, msg, text):
+        del out[1:]
+        w("!")
+        for x in (lineno, offset, end_lineno, end_offset):
+            w("-" if x is None else "i%d" % x)
+        for x in (msg, text):
+            w("-" if x is None else "s" + esc(x))
     try:
         tree = ast.parse(src, sys.argv[2])
     except SyntaxError as e:
-        w("!")
-        for x in (e.lineno, e.offset, e.end_lineno, e.end_offset):
-            w("-" if x is None else "i%d" % x)
-        for x in (e.msg, e.text):
-            w("-" if x is None else "s" + esc(x))
+        error(e.lineno, e.offset, e.end_lineno, e.end_offset, e.msg, e.text)
     else:
-        emit(tree)
+        try:
+            emit(tree)
+        except Unsupported as u:
+            n = u.node
+            ln = getattr(n, "lineno", None)
+            lines = src.splitlines()
+            error(ln, None if getattr(n, "col_offset", None) is None else n.col_offset + 1,
+                  getattr(n, "end_lineno", None),
+                  None if getattr(n, "end_col_offset", None) is None else n.end_col_offset + 1,
+                  "pyc's ast module is CPython " + _TARGET + "'s and has no " + u.what +
+                  " (Python %d.%d syntax)" % sys.version_info[:2],
+                  lines[ln - 1] + "\n" if ln and ln <= len(lines) else None)
     sys.stdout.buffer.write(("\n".join(out) + "\n").encode("utf-8", "surrogatepass"))
 main()
 '''
 
-DUMPER_DEF = "_DUMPER = %r\n\n" % DUMPER
+
+
+def dumper_def(concrete):
+    # The field table goes in front of the dumper's code, so the dumper
+    # running under a newer CPython writes 3.12's fields and nothing else.
+    fields = "{" + ", ".join("%r: %r" % (c.__name__, tuple(c._fields)) for c in concrete) + "}"
+    src = "_TARGET = %r\n_FIELDS = %s\n" % (VERSION, fields) + DUMPER
+    return "_DUMPER = %r\n\n" % src
 
 # ast.unparse: CPython rebuilds the tree from its ast.dump text (which every
 # node's `_dump` writes) and unparses it, so the output is CPython's by
@@ -490,6 +531,18 @@ sys.stdout.buffer.write(ast.unparse(tree).encode("utf-8", "surrogatepass"))
 UNPARSER_DEF = "_UNPARSER = %r\n\n" % UNPARSER
 
 LIB = r'''
+def _version_at_least(v, want):
+    a = v.split(".")
+    b = want.split(".")
+    if len(a) != 2 or len(b) != 2 or not a[0].isdigit() or not a[1].isdigit():
+        return False
+    return int(a[0]) == int(b[0]) and int(a[1]) >= int(b[1])
+
+
+def _version_ok(head):
+    return head[:7] == "PYCAST " and _version_at_least(head[7:], PYCAST_VERSION)
+
+
 def parse(source, filename="<unknown>", mode="exec"):
     if mode != "exec":
         raise ValueError("pyc's ast.parse supports mode='exec' only")
@@ -503,9 +556,9 @@ def parse(source, filename="<unknown>", mode="exec"):
         os.remove(path)
     r = _Reader(text)
     head = r.next()
-    if head != "PYCAST " + PYCAST_VERSION:
-        raise SyntaxError("pyc's ast module was generated for Python " + PYCAST_VERSION +
-                          ", but python3 is " + head[7:] + ": regenerate it (scripts/gen_ast_module.py)")
+    if not _version_ok(head):
+        raise SyntaxError("pyc's ast module needs CPython " + PYCAST_VERSION +
+                          " or later to parse, but python3 is " + head[7:])
     line = r.next()
     if line == "!":
         lineno = _read_opt_int(r)

@@ -191,6 +191,14 @@ rather than failing — easy to read as "fine". Two habits follow:
 Expected state when green: `ifa --test` 58/0; `test-ir` 0 failed (all 18 phases), 0
 known; `test_pyc.py` 0 failed on both backends.
 
+**pyc targets CPython 3.12** (`TARGET_PYTHON` in `test_pyc.py`, and the
+version `scripts/gen_ast_module.py` is run with). The harness compares with
+`python3.12` when it is installed. With only another version, a difference
+from that CPython is reported as `version skew`, with its diff under `-v`, and
+is not a failure: 3.13 changes `array`'s typecodes, `dataclasses.replace`'s
+exception, `glob('**')` and `ast.dump`, among others. The `.exec.check`
+files hold 3.12's answer and still fail a test that disagrees with them.
+
 **Touched a header? `make clean` first, before you trust any of it.**
 Header dependencies are incomplete, so `make` alone happily links stale
 objects against a changed layout. The resulting failure looks like a
