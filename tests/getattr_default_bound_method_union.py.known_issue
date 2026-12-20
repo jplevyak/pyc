@@ -1,0 +1,1 @@
+ifa/issues/220 -- calling a {None, bound method} value whose target depends on the bound object's class: codegen's dispatch has no arm for the closure member (poly_dispatch_coverage refuses it, ifa/102). The .exec.check is CPython's output, so this flips to PASS when the arm lands.

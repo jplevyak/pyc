@@ -1,0 +1,25 @@
+type_of_class_value_refused.py:11:43: error: 'u' has no type
+    u = kind(t)
+               ^
+type_of_class_value_refused.py:7:14: error: expression has no type
+        return type(node)
+                 ^
+  called from type_of_class_value_refused.py:11
+type_of_class_value_refused.py:7:20: error: illegal primitive argument type 'node' illegal: list 
+        return type(node)
+                       ^
+  called from type_of_class_value_refused.py:11
+type_of_class_value_refused.py:7:20: error: expression has no type
+        return type(node)
+                       ^
+  called from type_of_class_value_refused.py:11
+type_of_class_value_refused.py:11:45: error: expression has no type
+    u = kind(t)
+               ^
+type_of_class_value_refused.py:12:58: error: expression has no type
+    print(u.__name__)
+                     ^
+type_of_class_value_refused.py:12:52: error: expression has no type
+    print(u.__name__)
+                     ^
+fail: program does not type
