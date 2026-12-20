@@ -163,6 +163,10 @@ class PycCompiler : public PycCallbacks {
   // A call can store one of these, so a load of it is never reused across
   // code that might call (build_if_pyda's guarded-branch reuse).
   Vec<Sym *> globals_declared_in_functions;
+  // issues/196: modules' `__name__` syms (PycModule::name_sym) that some
+  // code stores to. A comparison of an unstored one with a str literal is
+  // folded at lowering (fold_module_name_compare).
+  Vec<Sym *> stored_module_names;
   // ifa/177: active reuse of a guard's load inside its true branch:
   // reads of `reuse_var[i]` in scope `reuse_scope[i]` use `reuse_temp[i]`.
   Vec<Sym *> reuse_var, reuse_temp;

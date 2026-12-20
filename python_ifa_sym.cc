@@ -275,22 +275,49 @@ static PycAST *call_site_ast(PycAST *cs) {
   return a;
 }
 
-// The default's value at `call_site`: a (str, int, str) tuple built in the
-// wrapper's body, the same type as the definition's own default.
-static Sym *call_site_location(IF1 *if1, Code **body, PycAST *ast, IFAAST *call_site) {
+// The source text of line `lineno` of `path`, stripped as CPython's
+// warnings.formatwarning strips it ("" when unreadable).
+static cchar *call_site_source_line(cchar *path, int lineno) {
+  if (!path || !path[0] || lineno <= 0) return "";
+  FILE *fp = fopen(path, "r");
+  if (!fp) return "";
+  std::string line;
+  int n = 1, c;
+  while ((c = fgetc(fp)) != EOF) {
+    if (n == lineno && c != '\n') line.push_back((char)c);
+    if (c == '\n' && ++n > lineno) break;
+  }
+  fclose(fp);
+  size_t b = line.find_first_not_of(" \t\r\f\v"), e = line.find_last_not_of(" \t\r\f\v");
+  return b == std::string::npos ? "" : dupstr(line.substr(b, e - b + 1).c_str());
+}
+
+// The default's value at `call_site`: a (str, int, str, bool, str) tuple
+// built in the wrapper's body, the same type as the definition's own
+// default: (pathname, lineno, funcName) as findCaller reports them, then
+// whether the call is in the __main__ module and, if it is, the call's
+// stripped source line -- what CPython's default warning filter needs (a
+// DeprecationWarning is shown only when triggered from __main__).
+static Sym *call_site_location(IF1 *if1, Code **body, PycAST *ast, IFAAST *call_site, cchar *main_path) {
   PycAST *cs = (PycAST *)call_site;
   cchar *path = cs && cs->pathname() ? cs->pathname() : "";
   char *abs = path[0] ? realpath(path, nullptr) : nullptr;  // CPython's co_filename is absolute
   cchar *pathname = abs ? dupstr(abs) : path;
   free(abs);
+  char *mabs = main_path && main_path[0] ? realpath(main_path, nullptr) : nullptr;
+  bool in_main = mabs && !strcmp(mabs, pathname);
+  free(mabs);
+  int lineno = cs ? cs->line() : 0;
   Sym *tup = new_sym(ast);
   Code *mk = if1_send1(if1, body, ast);
   if1_add_send_arg(if1, mk, sym_primitive);
   if1_add_send_arg(if1, mk, sym_make);
   if1_add_send_arg(if1, mk, sym_tuple);
   if1_add_send_arg(if1, mk, make_string(pathname));
-  if1_add_send_arg(if1, mk, int64_constant(cs ? cs->line() : 0));
+  if1_add_send_arg(if1, mk, int64_constant(lineno));
   if1_add_send_arg(if1, mk, make_string(call_site_function_name(cs ? cs->xpyd : nullptr)));
+  if1_add_send_arg(if1, mk, in_main ? sym_true : sym_false);
+  if1_add_send_arg(if1, mk, make_string(in_main ? call_site_source_line(pathname, lineno) : ""));
   if1_add_send_result(if1, mk, tup);
   return tup;
 }
@@ -331,7 +358,7 @@ Fun *PycCompiler::default_wrapper(Fun *f, Vec<MPosition *> &default_args, IFAAST
     if (!cp) continue;
     PycAST *d = (PycAST *)f->default_args.get(cp);
     if (call_site && is_call_site_default(d)) {  // issues/217
-      made.put(cp, call_site_location(if1, &body, ast, call_site));
+      made.put(cp, call_site_location(if1, &body, ast, call_site, modules && modules->n > 1 ? modules->v[1]->filename : nullptr));
       continue;
     }
     if (!d->xpyd || !d->xpyd->is_default_factory) continue;
@@ -465,7 +492,7 @@ Fun *PycCompiler::signature_wrapper(Fun *f, int npositional, Vec<cchar *> &keywo
       p.push(i + 1);
       PycAST *d = (PycAST *)f->default_args.get(cannonicalize_mposition(p));
       if (!d) return nullptr;
-      bound[i] = call_site && is_call_site_default(d) ? call_site_location(if1, &body, ast, call_site) : d->sym;
+      bound[i] = call_site && is_call_site_default(d) ? call_site_location(if1, &body, ast, call_site, modules && modules->n > 1 ? modules->v[1]->filename : nullptr) : d->sym;
     }
   }
   Sym *fn = new_fun(ast);

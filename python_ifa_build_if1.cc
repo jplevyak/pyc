@@ -13,6 +13,53 @@
 // level while forcing every `{list, tuple}` union into polymorphic
 // dispatch. Measured: 19%/14%/10% of split partitions on
 // plcfrs/rdb/sudoku5 hold both.
+// issues/196: `__name__ == "__main__"` (and `!=`, either operand order) on a
+// module's `__name__` that nothing stores to is a comparison of two values
+// CPython fixes before the module runs: the module's own name, or
+// "__main__" for the program. Fold it here to True or False. Without this
+// the guard reaches the analysis as an unfolded str comparison (str.__eq__
+// is a C call in one shared contour), so an imported module's main path is
+// analysed and compiled though CPython never runs it. A workaround for
+// ifa/224 (constant str equality is never folded); delete it when that
+// lands. Returns the folded constant, or null when not this shape.
+static Sym *fold_module_name_compare(PyDAST *n, int op, PycAST *lv, PycAST *rv, PycCompiler &ctx) {
+  if (op != PY_CMP_EQ && op != PY_CMP_NE) return nullptr;
+  if (!ctx.modules) return nullptr;
+  auto module_of = [&](PyDAST *d, PycAST *a) -> PycModule * {
+    if (!d || d->kind != PY_name || !a || !a->sym) return nullptr;
+    for (int i = 0; i < ctx.modules->n; i++) {
+      PycModule *m = ctx.modules->v[i];
+      if (m && m->name_sym && m->name_sym->sym == a->sym) return ctx.stored_module_names.set_in(a->sym) ? nullptr : m;
+    }
+    return nullptr;
+  };
+  auto str_literal = [](PycAST *a) -> Sym * {
+    return a && a->rval && a->rval->is_constant && a->rval->type == sym_string ? a->rval : nullptr;
+  };
+  PycModule *m = module_of(n->children[0], lv);
+  Sym *lit = m ? str_literal(rv) : nullptr;
+  if (!m) {
+    m = module_of(n->children[2], rv);
+    lit = m ? str_literal(lv) : nullptr;
+  }
+  if (!m || !lit) return nullptr;
+  // build_module_attributes_if1 stores exactly this constant (interned, so
+  // equal strings are the same Sym).
+  Sym *value = make_string(m == ctx.modules->v[1] ? "__main__" : m->name);
+  bool eq = (value == lit);
+  return (op == PY_CMP_EQ) == eq ? sym_true : sym_false;
+}
+
+// issues/196: an `if`/`elif` test that fold_module_name_compare folds. The
+// analysis does not prune a branch on a constant condition (the test goes
+// through the truth-value protocol in a shared contour), so the dead branch
+// is not emitted at all. Call after the condition is built.
+static Sym *folded_if_condition(PyDAST *cond, PycCompiler &ctx) {
+  if (!cond || cond->kind != PY_compare || cond->children.n != 3) return nullptr;
+  return fold_module_name_compare(cond, cond->children[1]->op, getAST(cond->children[0], ctx),
+                                  getAST(cond->children[2], ctx), ctx);
+}
+
 static int unify_seq_enabled() {
   static int e = -1;
   if (e < 0) {
@@ -2359,6 +2406,11 @@ static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
     int elif_reuse = guard_reuse_begin(elif_cond, elif_suite, ctx);
     build_if1_suite_pyda(elif_suite, &elif_then, ctx);
     guard_reuse_end(elif_reuse, ctx);
+    if (Sym *k = folded_if_condition(elif_cond, ctx)) {
+      // the test has no side effects; keep only the live branch
+      chain = k == sym_true ? elif_then : chain;
+      continue;
+    }
     if1_if(if1, &elif_chain, 0, elif_t, elif_then, 0, chain, 0, 0, elif_ast);
     chain = elif_chain;
   }
@@ -2379,6 +2431,11 @@ static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
   int reuse = guard_reuse_begin(cond, suite, ctx);
   build_if1_suite_pyda(suite, &then_code, ctx);
   guard_reuse_end(reuse, ctx);
+  if (Sym *k = folded_if_condition(cond, ctx)) {
+    // the test has no side effects; keep only the live branch
+    if1_gen(if1, &ast->code, k == sym_true ? then_code : chain);
+    return;
+  }
   if1_if(if1, &ast->code, 0, t, then_code, 0, chain, 0, 0, ast);
 }
 
@@ -4895,9 +4952,12 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         // dispatch entirely, matching the `is None` lowering above.
         bool lv_is_none = (lv->rval == sym_nil);
         bool rv_is_none = (rv->rval == sym_nil);
+        Sym *folded_name_cmp = fold_module_name_compare(n, op, lv, rv, ctx);
         bool op_is_eq_like = (op == PY_CMP_IS || op == PY_CMP_EQ);
         bool op_is_ne_like = (op == PY_CMP_IS_NOT || op == PY_CMP_NE);
-        if ((op_is_eq_like || op_is_ne_like) &&
+        if (folded_name_cmp) {
+          if1_move(if1, &ast->code, folded_name_cmp, ast->rval, ast);
+        } else if ((op_is_eq_like || op_is_ne_like) &&
             (lv_is_none || rv_is_none) &&
             !(lv_is_none && rv_is_none)) {
           Sym *operand = lv_is_none ? rv->rval : lv->rval;

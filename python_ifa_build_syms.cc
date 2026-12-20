@@ -2070,6 +2070,10 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
       if (n->ctx == PY_STORE) {
         PycSymbol *s = make_PycSymbol(ctx, n->str_val, PYC_LOCAL);
         ast->sym = ast->rval = s->sym;
+        // issues/196: a store to a module's `__name__` keeps comparisons
+        // with it from being folded (fold_module_name_compare).
+        for (PycModule *m : *ctx.modules)
+          if (m && m->name_sym && m->name_sym->sym == s->sym) ctx.stored_module_names.set_add(s->sym);
       } else {
         PycSymbol *s = make_PycSymbol(ctx, n->str_val, PYC_USE);
         if (!s) fail("error line %d, '%s' not found", ctx.lineno, n->str_val);

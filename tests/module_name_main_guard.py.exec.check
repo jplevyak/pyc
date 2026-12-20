@@ -1,0 +1,5 @@
+helper name module_name_guard_helper
+helper imported
+store helper sees __main__
+top name __main__
+top is main

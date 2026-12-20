@@ -149,6 +149,11 @@ class __pyc_any_type__:
 class object:
   def __null__(self):
     return False
+  # issues/196: CPython's object.__init__, which `Base.__init__(self)`
+  # reaches when no class in the MRO defines one (shedskin's
+  # ModuleVisitor calls `ast_utils.BaseNodeVisitor.__init__(self)`).
+  def __init__(self):
+    pass
   # CPython's direction: object.__str__ calls __repr__, so a class that
   # defines only __repr__ prints through it (go's Board). The builtins
   # that define only __str__ carry their own `__repr__ -> __str__`.

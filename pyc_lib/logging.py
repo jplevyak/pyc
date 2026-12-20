@@ -12,8 +12,7 @@
 #     caller's location (%(pathname)s, %(filename)s, %(module)s,
 #     %(lineno)d, %(funcName)s) is supported: pyc fills it at each call
 #     site (issues/217), where CPython reads it from the stack frame;
-#   - exc_info / stack_info / extra / stacklevel, Logger.exception(),
-#     warn() (a DeprecationWarning in CPython);
+#   - exc_info / stack_info / extra / stacklevel, Logger.exception();
 #   - '{' and '$' format styles; a dict as the single message argument;
 #   - a callable as a filter (a Filter object works);
 #   - LoggerAdapter, logging.handlers, logging.config, dictConfig.
@@ -33,9 +32,30 @@ import time
 # issues/217: as a parameter default, `p=__pyc_call_site__` is filled at each
 # call with the CALLER's (pathname, lineno, funcName) -- C++'s
 # std::source_location::current() -- by pyc's default and signature wrappers
-# (python_ifa_sym.cc, call_site_location). This value only types the default.
-# Bound here, not in __pyc__, so a program that does not log pays nothing.
-__pyc_call_site__ = ('', 0, '')
+# (python_ifa_sym.cc, call_site_location), then whether that call is in the
+# __main__ module and, if so, its stripped source line (for warn()'s
+# DeprecationWarning). This value only types the default. Bound here, not in
+# __pyc__, so a program that does not log pays nothing.
+__pyc_call_site__ = ('', 0, '', False, '')
+
+# warn() is deprecated: CPython calls warnings.warn(..., DeprecationWarning, 2),
+# and the default filters show a DeprecationWarning only when the code that
+# triggered it is in __main__, once per location ("default" action). The
+# report is warnings.formatwarning's, written to stderr.
+_pyc_warned = set()
+
+
+def _pyc_deprecated(caller, message):
+    if not caller[3]:
+        return
+    where = caller[0] + ":" + str(caller[1])
+    if where in _pyc_warned:
+        return
+    _pyc_warned.add(where)
+    text = where + ": DeprecationWarning: " + message + "\n"
+    if caller[4]:
+        text += "  " + caller[4] + "\n"
+    sys.stderr.write(text)
 
 CRITICAL = 50
 FATAL = CRITICAL
@@ -100,8 +120,16 @@ class LogRecord:
         ct = time.time()
         self.name = name
         self.msg = msg
-        if len(args) == 1 and isinstance(args[0], dict):
-            raise NotImplementedError("pyc: a dict as the logging message argument is not implemented")
+        # issues/196: not `isinstance(args[0], dict)` behind `len(args) == 1`.
+        # That reads args[0] of an EMPTY args tuple unless `len(args) == 1`
+        # folds, which in a large program goes through a shared int.__eq__
+        # contour; the untyped read was one of the demands that fanned
+        # shedskin's int operators per constant (ifa/223). The loop reads
+        # nothing when args is empty.
+        if len(args) == 1:
+            for a in args:
+                if isinstance(a, dict):
+                    raise NotImplementedError("pyc: a dict as the logging message argument is not implemented")
         self.args = args
         self.levelname = getLevelName(level)
         self.levelno = level
@@ -442,6 +470,10 @@ class Logger(Filterer):
         if self.isEnabledFor(WARNING):
             self._log(WARNING, msg, args, _pyc_caller)
 
+    def warn(self, msg, *args, _pyc_caller=__pyc_call_site__):
+        _pyc_deprecated(_pyc_caller, "The 'warn' method is deprecated, use 'warning' instead")
+        self.warning(msg, *args, _pyc_caller=_pyc_caller)
+
     def error(self, msg, *args, _pyc_caller=__pyc_call_site__):
         if self.isEnabledFor(ERROR):
             self._log(ERROR, msg, args, _pyc_caller)
@@ -629,6 +661,11 @@ def warning(msg, *args, _pyc_caller=__pyc_call_site__):
     if len(root.handlers) == 0:
         basicConfig()
     root.warning(msg, *args, _pyc_caller=_pyc_caller)
+
+
+def warn(msg, *args, _pyc_caller=__pyc_call_site__):
+    _pyc_deprecated(_pyc_caller, "The 'warn' function is deprecated, use 'warning' instead")
+    warning(msg, *args, _pyc_caller=_pyc_caller)
 
 
 def info(msg, *args, _pyc_caller=__pyc_call_site__):
