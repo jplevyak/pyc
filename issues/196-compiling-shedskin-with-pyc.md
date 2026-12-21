@@ -1465,6 +1465,13 @@ the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
    `PYC_SELFSUPPORT` (ifa/222's off switch), `PYC_CSOWNER_DEFS1_UNGATED`
    (this issue's workaround, now on/off only), and `PYC_DBG_CSWIDTH`.
 
+6. **After issue 226's fix (2026-12-20, `ungated4`).** Stage 0 converged at
+   pass 84 for the first time on shedskin (violations 132). The lower
+   stages it had been gating then set off a cascade (2,099 violations by
+   pass 89), and the run hit the pass cap at 103 with 1,007 errors. The
+   measurements are in [226](226-a-constants-value-over-the-whole-ast-walk.md).
+   `ungated3`'s 44 errors were a stall, not convergence.
+
 **Step 5 (optional): no CPython at run time.** pyc's own parser
 (`python.g`) emits the same serialization behind a primitive; the reader is
 unchanged.

@@ -26,6 +26,14 @@ def parse_args():
     return parser.parse_args()
 
 _PYC_BUILTIN_LINE = re.compile(r'(?:[^\s:]*/)?__pyc__\.py:\d+')
+# The same for a library module (`pyc_lib/ast.py:157`): its directory is the
+# checkout's and its lines move with any edit to it (pyc_lib/ast.py is
+# generated), so it is compared as `pyc_lib/ast.py:N`.
+_PYC_LIB_LINE = re.compile(r'(?:[^\s:]*/)?(pyc_lib/[\w/]+\.py):\d+')
+
+
+def _normalize_out(text):
+    return _PYC_LIB_LINE.sub(r'\1:N', _PYC_BUILTIN_LINE.sub('__pyc__.py:N', text))
 
 def diff_files(file1, file2):
     try:
@@ -35,9 +43,9 @@ def diff_files(file1, file2):
         # library file moves it. It is compared as `__pyc__.py:N`; a user
         # program's own line numbers stay exact. Its directory is dropped
         # too: codegen names the builtin module by its absolute path, which
-        # is the checkout's.
+        # is the checkout's. Library modules likewise (_PYC_LIB_LINE).
         with open(file1, errors='replace') as f1, open(file2, errors='replace') as f2:
-            if _PYC_BUILTIN_LINE.sub('__pyc__.py:N', f1.read()) == _PYC_BUILTIN_LINE.sub('__pyc__.py:N', f2.read()):
+            if _normalize_out(f1.read()) == _normalize_out(f2.read()):
                 return False, ""
         # diff -q is not used because we want the first 20 lines if it fails
         res = subprocess.run(["diff", file1, file2], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

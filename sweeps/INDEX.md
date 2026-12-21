@@ -47,6 +47,7 @@ COUNT. It also put the corrected figure at 8; the measurement found 6.)*
 
 | key | date | result |
 |---|---|---|
+| `check__default__5854641d+482711c5` | 2026-12-21 | programs=77 compile_fail=2 run_fail=0 stdout_differs=1 unverifiable=1 with_warnings=21 cs/shapes=2785/840=3.32 pratio=2.02 n=75 -- issues/226 (the formal walk stops at CreationSet content): othello3 and plcfrs were rc=137, the memory reaper during the -j16 compile; re-taken alone both compile (122 s / 5.3 GB, 18 s / 4.1 GB) and match CPython (only argv[0] and moves/sec differ). chaos `unverifiable` is its CPython timing. Otherwise identical to `check__default__479348ad+7b6a756e`. |
 | `check__default__479348ad+7b6a756e` | 2026-12-20 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3062/881=3.48 pratio=2.12 n=77 -- issues/226 (the by-CreationSet partition, isinstance-tuple narrowing): identical per program to check__default__0e53eb84+719f70a7. |
 | `check__default__0e53eb84+719f70a7` | 2026-12-20 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3062/881=3.48 pratio=2.12 n=77 -- after the issues/196 cleanup (temporary flags and probes deleted; the one-step per-receiver split default): identical per program to check__PYC_UNTAGGED_PERCS_1_PYC_ROUTENEWCS_0__0e53eb84+51d52b7d. |
 | `check__PYC_UNTAGGED_PERCS_1_PYC_ROUTENEWCS_0__0e53eb84+51d52b7d` | 2026-12-19 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=0 with_warnings=21 cs/shapes=3062/881=3.48 pratio=2.12 n=77 |

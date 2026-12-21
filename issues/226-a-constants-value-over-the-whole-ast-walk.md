@@ -238,3 +238,157 @@ besides None. After that, `check__default__479348ad+7b6a756e` is identical
 on every column for all 77 programs to the last default sweep
 (`check__default__0e53eb84+719f70a7`): no verdict, warning, or contour
 count changed.
+
+**shedskin with this fix (machine `b`, 2026-12-20, `ungated4`:
+`PYC_CSOWNER_DEFS1_UNGATED=1`, commit 5854641d).** Not converged: the
+pass cap stopped it at pass 103 after 2 h 27 min (13 GB), with 1,007 errors
+at 182 sites. Most are `illegal call argument (Constant Subscript)` into
+node `__init__`s called from `__pyc__.py:2673`. Read the trajectory, not
+the count:
+- Violations fell to 132 by passes 72-80 (`ungated3`: 146).
+- Stage 0 then went IDLE at pass 84, which `ungated3` never reached: it
+  was still making 1-10 EntrySet splits a pass when its stall guard
+  stopped it at pass 95. So `ungated3`'s 44 errors were a stall too, not a
+  converged result.
+- With stage 0 idle, the lower stages ran on shedskin for the first time:
+  route 4 at pass 84 (+41 EntrySets, +68 CreationSets) and self-support
+  splits at pass 86. Violations went 132 -> 248 -> 2,099 (pass 89), and
+  stage 0 resumed at 9,000-16,000 confluences a pass until the cap.
+Which split starts the cascade is not yet known. A run with
+`IFA_DBG_UNTAGGED` and the route 4 trace from pass 84 on would name it.
+
+**Temporary switches (2026-12-21, deleted the same day after the A/B and
+the histogram run):** `PYC_T226_NONAMED=1` turned off the by-CreationSet
+partition and `PYC_T226_NOANY=1` the isinstance-tuple narrowing, for three
+shedskin runs on `b`: A (`NONAMED`), B (`NOANY`), C (`PYC_SELFSUPPORT=0`).
+`fa.cc` is back to commit 5854641d on both machines.
+
+**A/B result (2026-12-21, `b`, all with `PYC_CSOWNER_DEFS1_UNGATED=1`, pass
+cap 103):**
+
+| run | off | errors / sites | end |
+| --- | --- | --- | --- |
+| ungated3 | (before this fix) | 44 / 20 | stall, 146 violations |
+| ungated4 | nothing | 1,007 / 182 | cascade from pass 89 |
+| abA | by-CreationSet partition | 813 / 60 | cascade from pass 89 |
+| abB | isinstance-tuple narrowing | 44 / 20 | stall, 146: identical to ungated3 |
+| abC | self-support | 408 / 65 | cascade from pass 89 |
+
+- The narrowing alone makes the difference. With it on, stage 0 converges
+  at pass 84; with it off, shedskin runs exactly as before.
+- The partition has no effect on shedskin by itself: abB, which has it
+  on, equals ungated3.
+- Self-support is not the trigger. Without it the cascade still comes
+  (smaller).
+
+So the narrowing did not cause the cascade. It removed the stall that had
+kept the lower stages from ever running on shedskin, and the cascade is in
+what they do on their first pass (pass 84: the untagged backtrack's splits,
+route 4's `__new__` / `append` splits, and the `set` backtracks).
+
+**Violation histogram (2026-12-21, `b`, run `vhist`: ungated4's settings
+plus `IFA_DBG_VIOLHIST`, `IFA_DBG_UNTAGGED`, `IFA_DBG_CSDEFSPLIT`).** It
+reproduced ungated4 pass for pass. The cascade has two steps, each caused
+by one pass's actions. Kinds: `SEND_ARGUMENT` (k1), `NOTYPE` (k5).
+
+| pass analysed | violations | change | caused by the previous pass's |
+| --- | --- | --- | --- |
+| 84 | 132 | | |
+| 85 | 248 | +115 `SEND_ARGUMENT` on CreationSet-level anonymous vars, +7 in `__deepcopy__` | lower stages, pass 84: untagged splits + route 4 (+41 ES, +68 CS) |
+| 86-88 | 266, 262, 262 | flat | self-support (+33 / +32 ES), route 4 |
+| 89 | 2,099 | `NOTYPE` 59 -> 1,231 (`visit`, `smart_lookup_var`, `__ne__`, `__eq__`, `local_assignments`, `__add__`), `SEND_ARGUMENT` 142 -> 764 | stage 0, pass 88: woke again, 235 EntrySet splits |
+
+- The first step is small and stays flat for three passes. The explosion
+  is stage 0's second round, and most of it is `NOTYPE`: variables left
+  with no type in the new contours. An EntrySet split by type should not
+  leave its own body untyped. That points at the split contours being
+  reached with a formal nothing feeds, which is a defect of its own and
+  the next thing to locate (`IFA_DBG_ESPERFUN` at pass 88-89 names the
+  functions; this run's per-function list is only the top 12, where
+  `__new__` gained 17).
+- **Local repros of the same family (2026-12-21).** Adding
+  `isinstance(node, ast.Constant)` (e2), or that and
+  `isinstance(node.value, int)` (e3), to the walk in the repro below
+  makes the analysis run past 900 s without finishing.
+
+**A regression from this fix, found and fixed (2026-12-21).** e2 and e3
+are 226's: on 479348ad, e2 compiles in 74 s and e3 stops in 70 s at the
+module-level `node.value` read (the refusal above). On 5854641d e2 ran to
+the 900 s limit at pass 34 with 1,116 violations.
+
+- The two builds' stage traces are identical up to pass 9, where the
+  route 4 slot split 25 EntrySets against 16. The extra 9 were the new
+  by-CreationSet partition, splitting `append`, `__setitem__` and
+  `__pyc_bind__` per Constant CreationSet ("2 named parts + rest of
+  ~194"). The demand was the untagged `__deepcopy__` over the Constant
+  clones. Its receiver is read out of a list element, and the formal walk
+  went on through that element into the contours that filled the list.
+- Splitting those contours cannot answer the demand: every part still
+  stores into the same list CreationSet, so the element union and the
+  demand return the next pass, and stage 0 then splits the new contours'
+  confluences. That is splitting on structure.
+- Fix: a contour is a candidate only if the walk reaches it without
+  crossing a CreationSet's content. Past a member or element the values
+  met in that CreationSet, which is the confluence (named by the first
+  test of `backtrack_untagged` when it can be partitioned). The walk still
+  continues through it to collect the feeders, so quameon's `self.charges`
+  and 226's `node.value`, whose formal is in the reading contour, are
+  unaffected. This applies to the one-class rule too, which had the same
+  reach.
+- With it: e2 compiles in 77 s and prints CPython's answer; e3 stops in
+  72 s at the same refusal as on 479348ad. `make test`: 680 passed, 15
+  known, 0 failed, 7 skew, both backends.
+- Corpus `check__default__5854641d+482711c5`: every verdict as in
+  `check__default__479348ad+7b6a756e`. othello3 and plcfrs were killed
+  by the memory reaper during the parallel compile (rc=137); alone they
+  compile (122 s at 5.3 GB, 18 s at 4.1 GB) and match CPython.
+- Regression test: `tests/ast_deepcopy_walk_isinstance.py` (e2,
+  permissive, 300 s timeout). Its `.check` holds the seven ifa/121
+  warnings; `test_pyc.py` now compares a library module's path as
+  `pyc_lib/<module>.py:N`, as it already did `__pyc__.py:N` (issues/111),
+  since the path is the checkout's and the line moves with any edit.
+- Diagnostic switch: `IFA_DBG_LOGFROM=N` holds the `-l` log tags off until
+  pass N.
+- Traced run `nfun` on `b` (before this fix, `-l s` from pass 88): stage
+  0's 235 pass-88 splits are `append` 45, `__deepcopy__` 31 (+34 ledger),
+  `__setitem__` 29, constructors and the iterator protocol. None of the
+  split contours were made at passes 84-87; they are older container
+  contours whose formals now see the CreationSets route 4 made at passes
+  84-85. The `NOTYPE` detail was not captured (`IFA_DBG_VIOL` does not
+  fire on these, `IFA_DBG_VIOLFUN` only in the final report). Run
+  `ungated5` on `b` measures shedskin with this fix.
+
+**A 7-line repro of a deepcopy refusal (2026-12-21).** This predates
+226's changes: it failed the same way with both temporary switches on.
+*Correction, same day:* the refusal is under `--strict` only. Without it
+the program compiles with seven ifa/121 warnings and prints exactly what
+CPython prints. So it is a precision gap in the same `__deepcopy__`
+calls, not the error shedskin's run ends in: that run is permissive, and
+its errors are `illegal call argument`.
+
+```python
+import ast
+import copy
+src = "x = 1\ny = x + 2.5\nz = [x, \"a\"]\n"
+tree = ast.parse(src)
+t2 = copy.deepcopy(tree)
+for node in ast.walk(t2):
+    print(type(node).__name__)
+```
+
+FA converges (pass 36, 0 violations); under `--strict`, codegen then refuses `ast.py:157`:
+`cannot resolve the call to '__deepcopy__'` over every expr class's
+`__deepcopy__`, with five `Constant.__deepcopy__` clones among them (ifa/121).
+
+- Each Constant CreationSet holds a differently typed `value`, so each has
+  its own `__deepcopy__` clone.
+- A field such as `comprehension.iter` holds several of those CreationSets
+  at once, and at run time they share one class tag. So
+  `self.iter.__deepcopy__()` must choose between clones that nothing at
+  run time tells apart.
+- The confluence is the CreationSet whose member holds two Constants. It
+  is the deepcopy's own copy (`P_prim_copy`, one creation point), so the
+  untagged backtrack does not partition it: the same structure as 196's
+  deepcopy item 1.
+- Deepcopy alone, or the walk alone, compiles. The walk is what reads every
+  copied field through one contour.
