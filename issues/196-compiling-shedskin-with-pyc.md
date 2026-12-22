@@ -1475,6 +1475,9 @@ the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
    still fires at pass 89 but drains: 226 violations at the last pass
    against 2,807, 116 error lines against 1,002. Still refused; details in
    226.
+   Routing late deepcopy copies (2026-12-21, `each2`) fixes 226's small
+   deepcopy repros and changes nothing here: the repair never fires on
+   shedskin, and the run is identical to `ungated5`.
 
 **Step 5 (optional): no CPython at run time.** pyc's own parser
 (`python.g`) emits the same serialization behind a primitive; the reader is

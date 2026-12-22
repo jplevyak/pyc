@@ -386,7 +386,8 @@ commit 534c3685: `PYC_CSOWNER_DEFS1_UNGATED=1` plus `IFA_DBG_VIOLHIST`,
   and `graph.py:1039`, and `getattr` with a computed name at
   `ast_utils.py:166`.
 
-**A 7-line repro of a deepcopy refusal (2026-12-21).** This predates
+**A 7-line repro of a deepcopy refusal (2026-12-21; fixed the same day,
+see "Routing a late copy" below).** This predates
 226's changes: it failed the same way with both temporary switches on.
 *Correction, same day:* the refusal is under `--strict` only. Without it
 the program compiles with seven ifa/121 warnings and prints exactly what
@@ -420,3 +421,50 @@ FA converges (pass 36, 0 violations); under `--strict`, codegen then refuses `as
   deepcopy item 1.
 - Deepcopy alone, or the walk alone, compiles. The walk is what reads every
   copied field through one contour.
+
+**Routing a late copy (2026-12-21).** The untagged backtrack splits
+`__deepcopy__` per receiver CreationSet in one step, and each part's filter
+names exactly one. A Constant copy made on a later pass fits no part, so its
+edge is unrouted and is reported as `illegal call argument type`.
+`repair_filtered_edge_coverage` was written for this case, but it was the
+first thing stage 5 did, and it put all the newcomers into one contour. Two
+changes in `fa.cc`:
+
+- The repair is now step 1a of the stage driver: after stage 1, only when
+  stage 1 did nothing, and before route 4. `PYC_DBG_STAGEDELTA` prints it as
+  `EDGE_REPAIR`.
+- When the contour's filter names one CreationSet and the newcomers are of
+  the same class, each newcomer gets its own part. One contour for all of
+  them makes fresh copies that carry their union.
+
+Both parts are needed. On a program that deep-copies and dumps a tree:
+repair at the start of every pass, lumped, 221 errors; after stage 1,
+lumped, 48; after stage 1, one part each, 0.
+
+Verified: the 7-line program above compiles under `--strict` on both
+backends and matches CPython. `tests/ast_deepcopy_walk_isinstance.py` is now
+`--strict` (its seven ifa/121 warnings are gone, and its `.check` with them),
+and `tests/ast_deepcopy_late_copies.py` is new. C suite 683 passed, 0
+failed; LLVM suite 690 passed, 1 compile timeout under load (the new test,
+which passes alone with its limit raised to 600 s). Corpus
+`check__default__efbd7b83+351dc657`: no program worse than in
+`check__default__5854641d+482711c5`.
+
+**It does nothing for shedskin (`b`, run `each2`, `ungated5`'s settings).**
+Every stage and violation-histogram line is identical to `ungated5`'s: 226
+violations, 116 error lines, still refused. `EDGE_REPAIR` never fired.
+
+- At pass 86 stage 1 is idle and the `SEND_ARGUMENT` violations are already
+  there (145, 131 of them on CreationSet-level anonymous vars), so the
+  repair ran and declined them all. Why is not yet known. Run `uncov1`
+  (a temporary probe that prints the filters of each edge at such a site,
+  passes 84 on) is to answer it.
+- From pass 87 to the cap, stage 1 acts on every pass, so the repair has no
+  turn. It is starved by stage 1 as it was by stage 5's gate.
+- Contrast run `repair0` (repair at the start of every pass, lumped): it
+  also found nothing at pass 86, then acted on every other pass from 87 to
+  101, and ended with 1,001 error lines. Running it ahead of stage 1 is not
+  the answer in that form.
+
+So shedskin's `illegal call argument ... Constant` has the same message as
+the repros, but the repros do not reproduce its cause.

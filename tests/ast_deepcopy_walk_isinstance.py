@@ -2,8 +2,8 @@
 # The untagged __deepcopy__ over the Constant clones reads its receiver out
 # of a list element; the backtrack once walked on through that element and
 # split append / __setitem__ / __pyc_bind__ per Constant every pass, and the
-# analysis never converged. Permissive: under --strict the deepcopy's
-# receiver dispatch is refused (ifa/121).
+# analysis never converged. Constant copies made after __deepcopy__ was split
+# per receiver now each get their own contour, so --strict accepts the call.
 import ast
 import copy
 
