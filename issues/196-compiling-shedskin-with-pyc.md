@@ -1053,8 +1053,11 @@ the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
   ([ifa/224](../ifa/issues/224-FA-equality-of-two-constant-strings-is-never-folded.md)).
   A frontend workaround (filed in 224, to be removed by it) folds a
   `__name__` comparison with a str literal and, as an `if`/`elif` test,
-  emits only the live branch; the fold alone left `main()` reachable,
-  because the analysis does not prune a constant-false branch either.
+  emits only the live branch; the fold alone left `main()` reachable.
+  (Corrected 2026-12-22: the analysis does prune a constant-false branch,
+  but the frontend passed the constant through the shared
+  `bool.__pyc_to_bool__`, which lost it. Fixed, and the branch half of the
+  workaround is deleted; see ifa/224.)
   `tests/module_name_main_guard.py`.
 
   With it (`PYC_BOUNDSITE=1 PYC_CONSTSITE=1`, `IFA_NONIMPROVE_LIMIT=200`):

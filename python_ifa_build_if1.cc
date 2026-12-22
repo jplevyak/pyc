@@ -50,16 +50,6 @@ static Sym *fold_module_name_compare(PyDAST *n, int op, PycAST *lv, PycAST *rv, 
   return (op == PY_CMP_EQ) == eq ? sym_true : sym_false;
 }
 
-// issues/196: an `if`/`elif` test that fold_module_name_compare folds. The
-// analysis does not prune a branch on a constant condition (the test goes
-// through the truth-value protocol in a shared contour), so the dead branch
-// is not emitted at all. Call after the condition is built.
-static Sym *folded_if_condition(PyDAST *cond, PycCompiler &ctx) {
-  if (!cond || cond->kind != PY_compare || cond->children.n != 3) return nullptr;
-  return fold_module_name_compare(cond, cond->children[1]->op, getAST(cond->children[0], ctx),
-                                  getAST(cond->children[2], ctx), ctx);
-}
-
 static int unify_seq_enabled() {
   static int e = -1;
   if (e < 0) {
@@ -2120,6 +2110,16 @@ static bool is_boolean_expr(PyDAST *n) {
   return false;
 }
 
+// Whether the built expression `n` holds a bool already, so a test on it needs
+// no `__pyc_to_bool__`: by its form, or because what built it said so
+// (ctx.bool_vals). The call is not only wasted. `bool.__pyc_to_bool__` is one
+// contour for the program until it splits per constant, so a test on the
+// constant False came back `bool`, and the body CPython never runs was
+// analysed for the first passes (ifa/224).
+static bool holds_bool(PyDAST *n, PycCompiler &ctx) {
+  return is_boolean_expr(n) || (n && ctx.bool_vals.set_in(getAST(n, ctx)->rval));
+}
+
 // Build list/set/dict comprehension for pyda path. `elts` holds the
 // expression(s) produced each iteration: one (the element) for list/set
 // comprehensions, two (key, value) for dict comprehensions. `accum_method`
@@ -2180,7 +2180,7 @@ static void build_list_comp_inner_pyda(PyDAST *iter_node, Vec<PyDAST *> &elts, P
     // `if line` where line is a str) is fed straight to if1_if_goto,
     // which requires a real bool.
     Sym *test_bool;
-    if (is_boolean_expr(iter_node->children[0])) {
+    if (holds_bool(iter_node->children[0], ctx)) {
       test_bool = test_ast->rval;
     } else {
       test_bool = new_sym(ast);
@@ -2398,7 +2398,7 @@ static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
     Code *elif_chain = 0;
     if1_gen(if1, &elif_chain, elif_cond_ast->code);
     Sym *elif_t;
-    if (is_boolean_expr(elif_cond)) {
+    if (holds_bool(elif_cond, ctx)) {
       elif_t = elif_cond_ast->rval;
     } else {
       elif_t = new_sym(elif_ast);
@@ -2408,11 +2408,6 @@ static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
     int elif_reuse = guard_reuse_begin(elif_cond, elif_suite, ctx);
     build_if1_suite_pyda(elif_suite, &elif_then, ctx);
     guard_reuse_end(elif_reuse, ctx);
-    if (Sym *k = folded_if_condition(elif_cond, ctx)) {
-      // the test has no side effects; keep only the live branch
-      chain = k == sym_true ? elif_then : chain;
-      continue;
-    }
     if1_if(if1, &elif_chain, 0, elif_t, elif_then, 0, chain, 0, 0, elif_ast);
     chain = elif_chain;
   }
@@ -2423,7 +2418,7 @@ static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
   PycAST *cond_ast = getAST(cond, ctx);
   if1_gen(if1, &ast->code, cond_ast->code);
   Sym *t;
-  if (is_boolean_expr(cond)) {
+  if (holds_bool(cond, ctx)) {
     t = cond_ast->rval;
   } else {
     t = new_sym(ast);
@@ -2433,11 +2428,6 @@ static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
   int reuse = guard_reuse_begin(cond, suite, ctx);
   build_if1_suite_pyda(suite, &then_code, ctx);
   guard_reuse_end(reuse, ctx);
-  if (Sym *k = folded_if_condition(cond, ctx)) {
-    // the test has no side effects; keep only the live branch
-    if1_gen(if1, &ast->code, k == sym_true ? then_code : chain);
-    return;
-  }
   if1_if(if1, &ast->code, 0, t, then_code, 0, chain, 0, 0, ast);
 }
 
@@ -2477,7 +2467,7 @@ static Sym *eval_case_guard(PyDAST *guard, Code **code, PycAST *case_ast, PycCom
   PycAST *cond_ast = getAST(cond, ctx);
   if1_gen(if1, code, cond_ast->code);
   Sym *guard_bool;
-  if (is_boolean_expr(cond)) {
+  if (holds_bool(cond, ctx)) {
     guard_bool = cond_ast->rval;
   } else {
     guard_bool = new_sym(case_ast);
@@ -4634,7 +4624,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       Code *cond_code = 0;
       if1_gen(if1, &cond_code, t->code);
       Sym *cond_bool;
-      if (is_boolean_expr(n->children[0])) {
+      if (holds_bool(n->children[0], ctx)) {
         cond_bool = t->rval;
       } else {
         cond_bool = new_sym(ast);
@@ -4823,13 +4813,13 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         }
         if1_gen(if1, &ast->code, v->code);
         Sym *t;
-        if (is_boolean_expr(n->children[i])) {
+        if (holds_bool(n->children[i], ctx)) {
           t = v->rval;
         } else {
           t = new_sym(ast);
           call_method(&ast->code, ast, v->rval, sym___pyc_to_bool__, t, 0);
         }
-        bool known_bool = !bool_ctx && (is_boolean_expr(n->children[i]) || ctx.bool_vals.set_in(v->rval));
+        bool known_bool = !bool_ctx && holds_bool(n->children[i], ctx);
         if (!known_bool) all_bool = false;
         if (known_bool && !const_label) const_label = if1_alloc_label(if1);
         if (!bool_ctx && !known_bool)
@@ -4850,7 +4840,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       if1_gen(if1, &ast->code, v->code);
       if (bool_ctx) {
         Sym *t;
-        if (is_boolean_expr(n->children[nc - 1])) {
+        if (holds_bool(n->children[nc - 1], ctx)) {
           t = v->rval;
         } else {
           t = new_sym(ast);
@@ -4867,7 +4857,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           if1_label(if1, &ast->code, ast, const_label);
           if1_move(if1, &ast->code, is_and ? sym_false : sym_true, ast->rval, ast);
         }
-        if (all_bool && (is_boolean_expr(n->children[nc - 1]) || ctx.bool_vals.set_in(v->rval)))
+        if (all_bool && holds_bool(n->children[nc - 1], ctx))
           ctx.bool_vals.set_add(ast->rval);
       }
       if1_label(if1, &ast->code, ast, end_label);
@@ -4934,6 +4924,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         bool op_is_ne_like = (op == PY_CMP_IS_NOT || op == PY_CMP_NE);
         if (folded_name_cmp) {
           if1_move(if1, &ast->code, folded_name_cmp, ast->rval, ast);
+          ctx.bool_vals.set_add(ast->rval);
         } else if ((op_is_eq_like || op_is_ne_like) &&
             (lv_is_none || rv_is_none) &&
             !(lv_is_none && rv_is_none)) {
@@ -5896,7 +5887,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       build_if1_pyda(n->children[1], ctx);  // cond
       build_if1_pyda(n->children[2], ctx);  // orelse
       gen_ifexpr(getAST(n->children[1], ctx), getAST(n->children[0], ctx), getAST(n->children[2], ctx), ast,
-                 is_boolean_expr(n->children[1]));
+                 holds_bool(n->children[1], ctx));
       return 0;
     }
 
@@ -6261,7 +6252,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       PycAST *cond_ast = getAST(n->children[0], ctx);
       if1_gen(if1, &ast->code, cond_ast->code);
       Sym *cond_bool;
-      if (is_boolean_expr(n->children[0])) {
+      if (holds_bool(n->children[0], ctx)) {
         cond_bool = cond_ast->rval;
       } else {
         cond_bool = new_sym(ast);

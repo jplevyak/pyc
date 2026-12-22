@@ -207,7 +207,7 @@ class PycCompiler : public PycCallbacks {
   // (fn->ret) or an int. Created before the body is walked, under exactly
   // the conditions that build a wrapper to fill it.
   Map<Sym *, Sym *> gen_retcell;
-  Vec<Sym *> bool_vals;  // expression results known to be a bool: `isinstance` tests (issues/226)
+  Vec<Sym *> bool_vals;  // expression results known to be a bool: `isinstance` tests (issues/226), folded comparisons (ifa/224)
   // The `*args` formal of every def that has one (ROADMAP 6.1).
   // finalize_function marks its Fun `is_varargs`; the matcher then routes
   // each call through rest_wrapper.
