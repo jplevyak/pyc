@@ -1,0 +1,4 @@
+Counter({'b': 1}) 2 0 Counter({'b': 1})
+2 0 {1: 2, 5: 0}
+[1] [] 2
+KeyError 7

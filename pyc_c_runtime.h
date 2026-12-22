@@ -827,6 +827,20 @@ inline int64 _CG_int_floordiv(int64 a, int64 b) {
   return q;
 }
 
+// pow(base, exp, mod) for exp >= 0, mod != 0; the result has mod's sign, as
+// Python's % does. Products are taken in 128 bits, so any int64 mod works.
+inline int64 _CG_int_powmod(int64 base, int64 exp, int64 mod) {
+  __int128 m = mod < 0 ? -(__int128)mod : (__int128)mod;
+  __int128 b = base % m, r = 1 % m;
+  if (b < 0) b += m;
+  for (; exp > 0; exp >>= 1) {
+    if (exp & 1) r = r * b % m;
+    b = b * b % m;
+  }
+  if (mod < 0 && r != 0) r -= m;
+  return (int64)r;
+}
+
 // float // float, CPython's float_floor_div (Objects/floatobject.c,
 // _float_div_mod): the floored quotient as a float, with a zero result
 // signed as a / b is (-1.0 // -2.5 is 0.0, not -0.0). Division by zero is

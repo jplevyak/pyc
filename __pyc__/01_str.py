@@ -2,6 +2,8 @@ class str:
   # os.fspath(s) and open(s): a str is its own path (00_runtime.py).
   def __pyc_fspath__(self):
     return self
+  def __pyc_translated__(self):  # a translate() table's value
+    return self
   def __add__(self, x):
     return __pyc_operator__(self, __pyc_symbol__("::"), x)
   def __iadd__(self, x):
@@ -172,35 +174,9 @@ class str:
         continue
       if i + 1 == n:
         raise ValueError("Single '{' encountered in format string")
-      j = i + 1
-      while j < n and self[j] != "}" and self[j] != "!" and self[j] != ":":
-        if self[j] == "{":
-          raise ValueError("unexpected '{' in field name")
-        j += 1
-      name = self[i + 1:j]
-      conv = ""
-      if j < n and self[j] == "!":
-        if j + 1 >= n:
-          raise ValueError("end of string while looking for conversion specifier")
-        conv = self[j + 1]
-        j += 2
-        if j < n and self[j] != ":" and self[j] != "}":
-          raise ValueError("expected ':' after conversion specifier")
-      spec = ""
-      if j < n and self[j] == ":":
-        k = j + 1
-        depth = 0
-        while k < n and (self[k] != "}" or depth):
-          if self[k] == "{":
-            depth += 1
-          elif self[k] == "}":
-            depth -= 1
-          k += 1
-        spec = self[j + 1:k]
-        j = k
-      if j >= n:
-        raise ValueError("expected '}' before end of string")
-      i = j + 1
+      name, conv, spec, i, err = self.__pyc_format_field__(i)
+      if err != "":
+        raise ValueError(err)
       if name == "":
         if numbering == 2:
           raise ValueError("cannot switch from manual field specification to automatic field numbering")
@@ -221,21 +197,90 @@ class str:
       if "{" in spec:
         raise ValueError("pyc: a nested field in the format spec of a non-literal format string is not supported")
       v = args[idx]
-      if conv == "":
-        if spec != "":
-          out.append(v.__format__(spec))
-        else:
-          out.append(v.__str__())
-        continue
-      if conv == "r" or conv == "a":
-        s = v.__repr__()
-      elif conv == "s":
-        s = v.__str__()
-      else:
+      if conv != "" and conv != "r" and conv != "s" and conv != "a":
         raise ValueError("Unknown conversion specifier " + conv)
-      if spec != "":
-        s = s.__format__(spec)
-      out.append(s)
+      t = __pyc_format_value__(v, conv, spec)
+      if __pyc_exc__ is not None:
+        return ""
+      out.append(t)
+    return "".join(out)
+  # One replacement field of format()/format_map(), whose "{" is at i:
+  # its name, conversion, spec, the position after its "}", and an error, or
+  # "". Returned, not raised: library code does not propagate an exception
+  # out of a call (emit_exc_check), so the caller raises it.
+  def __pyc_format_field__(self, i):
+    n = len(self)
+    j = i + 1
+    while j < n and self[j] != "}" and self[j] != "!" and self[j] != ":":
+      if self[j] == "{":
+        return ("", "", "", n, "unexpected '{' in field name")
+      j += 1
+    name = self[i + 1:j]
+    conv = ""
+    if j < n and self[j] == "!":
+      if j + 1 >= n:
+        return ("", "", "", n, "end of string while looking for conversion specifier")
+      conv = self[j + 1]
+      j += 2
+      if j < n and self[j] != ":" and self[j] != "}":
+        return ("", "", "", n, "expected ':' after conversion specifier")
+    spec = ""
+    if j < n and self[j] == ":":
+      k = j + 1
+      depth = 0
+      while k < n and (self[k] != "}" or depth):
+        if self[k] == "{":
+          depth += 1
+        elif self[k] == "}":
+          depth -= 1
+        k += 1
+      spec = self[j + 1:k]
+      j = k
+    if j >= n:
+      return ("", "", "", n, "expected '}' before end of string")
+    return (name, conv, spec, j + 1, "")
+  # Each field names a key of `mapping`; its values are of one type, as any
+  # dict's are.
+  def format_map(self, mapping):
+    out = []
+    n = len(self)
+    i = 0
+    while i < n:
+      c = self[i]
+      if c == "}":
+        if i + 1 < n and self[i + 1] == "}":
+          out.append("}")
+          i += 2
+          continue
+        raise ValueError("Single '}' encountered in format string")
+      if c != "{":
+        out.append(c)
+        i += 1
+        continue
+      if i + 1 < n and self[i + 1] == "{":
+        out.append("{")
+        i += 2
+        continue
+      if i + 1 == n:
+        raise ValueError("Single '{' encountered in format string")
+      name, conv, spec, i, err = self.__pyc_format_field__(i)
+      if err != "":
+        raise ValueError(err)
+      if name == "" or name.isdigit():
+        raise ValueError("Format string contains positional fields")
+      if "." in name or "[" in name:
+        raise ValueError("pyc: attribute or index access in a str.format field of a non-literal format string is not supported")
+      if "{" in spec:
+        raise ValueError("pyc: a nested field in the format spec of a non-literal format string is not supported")
+      v = mapping[name]
+      if __pyc_exc__ is not None:
+        return ""
+      if conv != "" and conv != "r" and conv != "s" and conv != "a":
+        raise ValueError("Unknown conversion specifier " + conv)
+      t = __pyc_format_value__(v, conv, spec)
+      if __pyc_exc__ is not None:
+        return ""
+      out.append(t)
     return "".join(out)
   def join(self, seq):
     # issues/050: collect once (`seq` may be a generator), then join in one
@@ -413,28 +458,132 @@ class str:
     r.append(self.__pyc_substr__(0, end))
     r.reverse()
     return r
-  def startswith(self, prefix):
-    n = len(self)
-    m = len(prefix)
-    if m > n:
+  def startswith(self, prefix, start=0, end=None):
+    # A tuple of prefixes is any of them. The tuple used to be compared with
+    # the string element by element, a silent False (issues/207).
+    if isinstance(prefix, tuple):
+      for p in prefix:
+        if self.__pyc_startswith__(p, start, end):
+          return True
       return False
-    i = 0
-    while i < m:
-      if self[i] != prefix[i]:
-        return False
-      i += 1
-    return True
-  def endswith(self, suffix):
+    return self.__pyc_startswith__(prefix, start, end)
+  def __pyc_startswith__(self, x, start, end):
+    if not isinstance(x, str):
+      raise TypeError("startswith first arg must be str or a tuple of str")
     n = len(self)
-    m = len(suffix)
-    if m > n:
+    i = start
+    if i < 0:
+      i += n
+      if i < 0:
+        i = 0
+    e = n
+    if end is not None:
+      e = end
+      if e < 0:
+        e += n
+      if e > n:
+        e = n
+    m = len(x)
+    if i + m > e:
       return False
+    return __pyc_c_call__(int, "_CG_str_find", str, self, str, x, int, i, int, i + m) >= 0
+  def endswith(self, prefix, start=0, end=None):
+    # A tuple of prefixes is any of them. The tuple used to be compared with
+    # the string element by element, a silent False (issues/207).
+    if isinstance(prefix, tuple):
+      for p in prefix:
+        if self.__pyc_endswith__(p, start, end):
+          return True
+      return False
+    return self.__pyc_endswith__(prefix, start, end)
+  def __pyc_endswith__(self, x, start, end):
+    if not isinstance(x, str):
+      raise TypeError("endswith first arg must be str or a tuple of str")
+    n = len(self)
+    i = start
+    if i < 0:
+      i += n
+      if i < 0:
+        i = 0
+    e = n
+    if end is not None:
+      e = end
+      if e < 0:
+        e += n
+      if e > n:
+        e = n
+    m = len(x)
+    if i + m > e:
+      return False
+    return __pyc_c_call__(int, "_CG_str_find", str, self, str, x, int, e - m, int, e) >= 0
+  def removeprefix(self, prefix):
+    if self.__pyc_startswith__(prefix, 0, None):
+      return self.__pyc_substr__(len(prefix), len(self))
+    return self
+  def removesuffix(self, suffix):
+    if self.__pyc_endswith__(suffix, 0, None):
+      return self.__pyc_substr__(0, len(self) - len(suffix))
+    return self
+  def partition(self, sep):
+    m = len(sep)
+    if m == 0:
+      raise ValueError("empty separator")
+    k = self.find(sep)
+    if k < 0:
+      return (self, "", "")
+    return (self.__pyc_substr__(0, k), sep, self.__pyc_substr__(k + m, len(self)))
+  def rpartition(self, sep):
+    m = len(sep)
+    if m == 0:
+      raise ValueError("empty separator")
+    k = self.rfind(sep)
+    if k < 0:
+      return ("", "", self)
+    return (self.__pyc_substr__(0, k), sep, self.__pyc_substr__(k + m, len(self)))
+  # ASCII, like every case method here: lower() and casefold() differ only
+  # on non-ASCII characters (issues/203).
+  def casefold(self):
+    return self.lower()
+  # Uppercase after an uncased character, lowercase after a cased one.
+  def title(self):
+    out = []
+    prev_cased = False
+    for c in self:
+      o = ord(c)
+      if (o >= 65 and o <= 90) or (o >= 97 and o <= 122):
+        if prev_cased:
+          out.append(c.lower())
+        else:
+          out.append(c.upper())
+        prev_cased = True
+      else:
+        out.append(c)
+        prev_cased = False
+    return "".join(out)
+  # The two-argument form, a table of code point -> code point as CPython's.
+  # The third argument's None values have no unboxed representation beside
+  # the ints, and the one-argument form copies a dict the caller can build.
+  @staticmethod
+  def maketrans(x, y):
+    if len(x) != len(y):
+      raise ValueError("the first two maketrans arguments must have equal length")
+    d = dict()
     i = 0
-    while i < m:
-      if self[n - m + i] != suffix[i]:
-        return False
+    while i < len(x):
+      d[ord(x[i])] = ord(y[i])
       i += 1
-    return True
+    return d
+  # A table value is a code point, a str, or None to delete the character:
+  # each type gives its own text, so no variable here holds all three.
+  def translate(self, table):
+    out = []
+    for c in self:
+      k = ord(c)
+      if k in table:
+        out.append(table[k].__pyc_translated__())
+      else:
+        out.append(c)
+    return "".join(out)
   def find(self, sub, start=0, end=None):
     # CPython's optional start/end, normalized like a slice (lz2's
     # `c.find(c[fr:to], 0, fr)` resolved to nothing without them, and
@@ -668,3 +817,18 @@ class str:
     right = pad - left
     return (fillchar * left) + self + (fillchar * right)
 
+# One str.format()/format_map() field's text.
+def __pyc_format_value__(v, conv, spec):
+  if conv == "":
+    if spec != "":
+      return v.__format__(spec)
+    return v.__str__()
+  if conv == "r":
+    s = v.__repr__()
+  elif conv == "a":
+    s = __pyc_fmt_ascii__(v.__repr__())
+  else:
+    s = v.__str__()
+  if spec != "":
+    s = s.__format__(spec)
+  return s

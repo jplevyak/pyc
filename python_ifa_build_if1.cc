@@ -875,13 +875,12 @@ static void scan_fstring_field(const char **pp, const char *end, int lineno,
 }
 
 // One replacement field, `{value!conv:spec}`, as a str: str() for no or
-// `!s` conversion, repr() for `!r` (and `!a`, which has no separate ASCII
-// escaping), and `__format__(spec)` for a non-empty spec, applied to the
+// `!s` conversion, repr() for `!r`, ascii() for `!a`, and `__format__(spec)` for a non-empty spec, applied to the
 // already-converted string when there is also a conversion, in CPython's
 // order. Shared by f-strings and a literal's str.format.
 static Sym *emit_format_field(PycAST *ast, Sym *value, char conv, cchar *spec) {
   Sym *str_piece = new_sym(ast);
-  cchar *method_name = (conv == 'r' || conv == 'a') ? "__repr__" : "__str__";
+  cchar *method_name = conv == 'r' ? "__repr__" : conv == 'a' ? "__pyc_ascii__" : "__str__";
   if (spec && *spec) {
     Sym *spec_sym = make_string(spec);
     if (conv) {
@@ -1396,6 +1395,25 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
         return 0;
       } else
         pos_args.add(arg);
+    }
+  }
+  // enumerate(x): pass `start`'s default here. A call that omits an argument
+  // goes through a default_wrapper, one contour layer more, which the
+  // splitter does not always split through (ifa/225: plcfrs did not compile
+  // under half of the id orders). The library's enumerate is the one found in
+  // an imported scope (level < 0), so a program's own is left alone.
+  if (f && pos_args.n == 1 && !kw_keys.n && !ctx.is_builtin()) {
+    int level = 0;
+    PycSymbol *e = find_PycSymbol(ctx, cannonicalize_string("enumerate"), &level);
+    if (e && level < 0 && f == e->sym) {
+      Code *send = if1_send1(if1, &ast->code, ast);
+      if1_add_send_arg(if1, send, f);
+      if1_add_send_arg(if1, send, getAST(pos_args[0], ctx)->rval);
+      if1_add_send_arg(if1, send, int64_constant(0));
+      ast->rval = new_sym(ast);
+      if1_add_send_result(if1, send, ast->rval);
+      emit_exc_check(&ast->code, ast, ctx);
+      return 1;
     }
   }
   // issues/020: str(x) -- unlike print/super/etc., `str` is a real class
@@ -5098,7 +5116,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
               argv.add(sv);
             } else if (convs[i] == 'r' || convs[i] == 'a') {
               Sym *sv = new_sym(ast);
-              call_method(&ast->code, ast, av, make_symbol("__repr__"), sv, 0);
+              call_method(&ast->code, ast, av, make_symbol(convs[i] == 'a' ? "__pyc_ascii__" : "__repr__"), sv, 0);
               argv.add(sv);
             } else {
               argv.add(av);
@@ -5147,7 +5165,8 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             call_method(&ast->code, ast, fargs, sym___getitem__, av, 1, int64_constant(i));
             if (convs[i] == 's' || convs[i] == 'r' || convs[i] == 'a') {
               Sym *sv = new_sym(ast);
-              call_method(&ast->code, ast, av, convs[i] == 's' ? sym___str__ : make_symbol("__repr__"), sv, 0);
+              call_method(&ast->code, ast, av, convs[i] == 's' ? sym___str__ : make_symbol(convs[i] == 'a' ? "__pyc_ascii__" : "__repr__"),
+                          sv, 0);
               argv.add(sv);
             } else
               argv.add(av);
@@ -5350,13 +5369,16 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // ever set on a class's own Sym (gen_class_pyda), never an
           // instance variable, so it discriminates literal class
           // references from values.
-          if (cur_val && cur_val->self && cur_val->type_kind == Type_RECORD) {
-            Sym *mfn = find_class_method_fn(cur_val, attr);
+          // A static method needs no instance, so it resolves on the builtins
+          // that are not records too: `str.maketrans`, `int.from_bytes`.
+          Sym *acls = unalias_type(cur_val);  // `int` names int64
+          if (acls && acls->self) {
+            Sym *mfn = find_class_method_fn(acls, attr);
             if (mfn && mfn->is_static_method) {
               cur_val = mfn;
               continue;
             }
-            if (mfn) {
+            if (mfn && cur_val->type_kind == Type_RECORD) {
               qual_cls = cur_val;
               qual_fn = mfn->is_class_method ? mfn : nullptr;
             }
@@ -5433,8 +5455,10 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             }
             if (Sym *fcls = float_array_class(callee, pos_args, ctx)) cur_val = fcls;
           }
-          // Check for builtin call (only for direct name invocations, no pending member)
-          if (!pending_member && build_builtin_call_pyda(atom_ast, trailer, ast, ctx)) {
+          // Check for builtin call: only a call of the name itself. A static
+          // method leaves no pending member, so `dict.fromkeys(x)` was
+          // compiled as `dict(x)` (issues/207).
+          if (i == 1 && !pending_member && build_builtin_call_pyda(atom_ast, trailer, ast, ctx)) {
             cur_val = ast->rval;
             continue;
           }

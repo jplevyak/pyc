@@ -1,0 +1,19 @@
+{108: 48, 111: 49} He001 W1r0d f11 HeLLLL WrLLd f
+abc
+the first two maketrans arguments must have equal length
+x-  yy|'x'{} 007
+KeyError 'b'
+ValueError Single '}' encountered in format string
+ValueError Single '{' encountered in format string
+ValueError expected '}' before end of string
+ValueError unexpected '{' in field name
+ValueError Unknown conversion specifier x
+ValueError expected ':' after conversion specifier
+IndexError Replacement index 5 out of range for positional args tuple
+KeyError 'name'
+ValueError Single '{' encountered in format string
+ValueError Format string contains positional fields
+ValueError Unknown conversion specifier x
+KeyError 'zz'
+ValueError expected '}' before end of string
+ValueError Format string contains positional fields

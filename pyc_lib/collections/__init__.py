@@ -208,7 +208,7 @@ class defaultdict(dict):
     # No factory: a missing key is a KeyError, as for a plain dict (it once
     # inserted None, silently).
     def __missing__(self, key):
-        if not self.default_factory:
+        if self.default_factory is None:
             raise KeyError(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
         v = self.default_factory()
         self[key] = v

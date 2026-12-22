@@ -1,0 +1,9 @@
+True False True False
+True False True True
+True False False True False
+True True False
+World foo Hello World foo Hello World Hello World foo a
+('Hello', ' ', 'World foo') ('Hello World', ' ', 'foo') ('abc', '', '') ('', '', 'abc')
+('a', '::', 'b::c') ('a::b', '::', 'c')
+They'Re Bill'S Friends 3Rd X Hello World abc
+empty separator

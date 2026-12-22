@@ -1595,7 +1595,12 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
         if (varargsl)
           for (auto c : varargsl->children.values())
             if (c->kind == PY_arg_default) build_syms_pyda(c->children[1], ctx);
-        bool marker_method = (marker_static || marker_class) && ctx.in_class() && ctx.cls()->type_kind == Type_RECORD;
+        // A static method of a builtin that is not a record (`str.maketrans`)
+        // is found through the class alone: it has no prototype field, since
+        // only a record's class body runs (gen_class_pyda).
+        bool record_cls = ctx.in_class() && ctx.cls()->type_kind == Type_RECORD;
+        bool marker_method = ((marker_static || marker_class) && record_cls) ||
+                             (marker_static && ctx.in_class() && ctx.is_builtin());
         if (marker_meta && !(ctx.in_class() && ctx.cls()->type_kind == Type_RECORD))
           fail("error line %d: @__pyc_metamethod__ is for a method of a class", n->line);
         // A metamethod is NOT a member of the class: its name is not bound in
@@ -1661,9 +1666,10 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
             def_ast->rval->alias = w;
             member_val = w;
           }
-          if1_send(if1, &def_ast->code, 5, 1, sym_operator, ctx.cls()->self, sym_setter,
-                   if1_make_symbol(if1, def_ast->rval->name), member_val, new_sym(def_ast))
-              ->ast = def_ast;
+          if (record_cls)
+            if1_send(if1, &def_ast->code, 5, 1, sym_operator, ctx.cls()->self, sym_setter,
+                     if1_make_symbol(if1, def_ast->rval->name), member_val, new_sym(def_ast))
+                ->ast = def_ast;
         } else {
           // issues/007: same split identity as the plain PY_funcdef
           // case -- the public name is a variable; the internal Sym

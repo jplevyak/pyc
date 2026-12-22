@@ -149,6 +149,7 @@ extern int64 _CG_frexp_e(double x);
 extern double _CG_modf_frac(double x);
 extern double _CG_modf_int(double x);
 extern int64 _CG_int_floordiv(int64 a, int64 b);
+extern int64 _CG_int_powmod(int64 base, int64 exp, int64 mod);
 extern double _CG_float_floordiv(double vx, double wx);
 extern double _CG_round_even(double x);
 extern double _CG_round_ndigits(double x, int64 nd);

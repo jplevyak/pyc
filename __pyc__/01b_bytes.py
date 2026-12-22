@@ -193,17 +193,62 @@ class bytes:
   def upper(self):
     # ASCII-only, like str.upper: same length-prefixed buffer layout.
     return __pyc_c_call__(bytes, "_CG_str_upper", bytes, self)
-  def startswith(self, prefix):
-    n = len(self)
-    m = len(prefix)
-    if m > n:
+  def startswith(self, prefix, start=0, end=None):
+    # As str's (01_str.py): a tuple of prefixes is any of them.
+    if isinstance(prefix, tuple):
+      for p in prefix:
+        if self.__pyc_startswith__(p, start, end):
+          return True
       return False
-    i = 0
-    while i < m:
-      if self[i] != prefix[i]:
-        return False
-      i += 1
-    return True
+    return self.__pyc_startswith__(prefix, start, end)
+  def __pyc_startswith__(self, x, start, end):
+    if not isinstance(x, bytes):
+      raise TypeError("startswith first arg must be bytes or a tuple of bytes")
+    n = len(self)
+    i = start
+    if i < 0:
+      i += n
+      if i < 0:
+        i = 0
+    e = n
+    if end is not None:
+      e = end
+      if e < 0:
+        e += n
+      if e > n:
+        e = n
+    m = len(x)
+    if i + m > e:
+      return False
+    return __pyc_c_call__(int, "_CG_str_find", bytes, self, bytes, x, int, i, int, i + m) >= 0
+  def endswith(self, prefix, start=0, end=None):
+    # As str's (01_str.py): a tuple of prefixes is any of them.
+    if isinstance(prefix, tuple):
+      for p in prefix:
+        if self.__pyc_endswith__(p, start, end):
+          return True
+      return False
+    return self.__pyc_endswith__(prefix, start, end)
+  def __pyc_endswith__(self, x, start, end):
+    if not isinstance(x, bytes):
+      raise TypeError("endswith first arg must be bytes or a tuple of bytes")
+    n = len(self)
+    i = start
+    if i < 0:
+      i += n
+      if i < 0:
+        i = 0
+    e = n
+    if end is not None:
+      e = end
+      if e < 0:
+        e += n
+      if e > n:
+        e = n
+    m = len(x)
+    if i + m > e:
+      return False
+    return __pyc_c_call__(int, "_CG_str_find", bytes, self, bytes, x, int, e - m, int, e) >= 0
   def __contains__(self, x):
     # Subsequence test (`b'F_SKY' in name`, doom). CPython also accepts an
     # int byte value here; only the bytes form is implemented.
@@ -273,6 +318,27 @@ class bytes:
   def hex(self):
     # CPython's bytes.hex() with no separator; hex(sep) is not provided.
     return __pyc_c_call__(str, "_CG_bytes_hex", bytes, self)
+  # ASCII whitespace may separate the pairs, not split one.
+  @staticmethod
+  def fromhex(string):
+    out = []
+    n = len(string)
+    i = 0
+    while i < n:
+      if string[i].isspace():
+        i += 1
+        continue
+      hi = __pyc_hex_digit__(string[i])
+      if hi < 0:
+        raise ValueError("non-hexadecimal number found in fromhex() arg at position " + str(i))
+      lo = -1
+      if i + 1 < n:
+        lo = __pyc_hex_digit__(string[i + 1])
+      if lo < 0:
+        raise ValueError("non-hexadecimal number found in fromhex() arg at position " + str(i + 1))
+      out.append(hi * 16 + lo)
+      i += 2
+    return out.__pyc_tobytes__()
   def decode(self, encoding="utf-8"):
     # ASCII/latin-1-safe byte-for-byte reinterpretation of the same
     # underlying buffer as str -- not real codec-aware decoding (no
@@ -345,3 +411,13 @@ class bytes:
     if ti < len(args):
       raise TypeError("not all arguments converted during bytes formatting")
     return bytes(parts)
+
+def __pyc_hex_digit__(c):
+  o = ord(c)
+  if o >= 48 and o <= 57:
+    return o - 48
+  if o >= 97 and o <= 102:
+    return o - 87
+  if o >= 65 and o <= 70:
+    return o - 55
+  return -1

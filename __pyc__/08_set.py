@@ -206,6 +206,32 @@ class set:
     return True
   def __ne__(self, other):
     return not self.__eq__(other)
+  # The methods take any iterable, the operators only a set.
+  def isdisjoint(self, other):
+    for item in other:
+      if self.__contains__(item):
+        return False
+    return True
+  def issuperset(self, other):
+    for item in other:
+      if not self.__contains__(item):
+        return False
+    return True
+  def issubset(self, other):
+    return self.__le__(__pyc_set_from_iterable__(set(), other))
+  def __le__(self, other):
+    if self._len > other._len:
+      return False
+    for item in self:
+      if not other.__contains__(item):
+        return False
+    return True
+  def __lt__(self, other):
+    return self._len < other._len and self.__le__(other)
+  def __ge__(self, other):
+    return other.__le__(self)
+  def __gt__(self, other):
+    return other.__lt__(self)
   def update(self, other):
     for item in other:
       self.add(item)
@@ -400,6 +426,32 @@ class frozenset:
     return True
   def __ne__(self, other):
     return not self.__eq__(other)
+  # The methods take any iterable, the operators only a set.
+  def isdisjoint(self, other):
+    for item in other:
+      if self.__contains__(item):
+        return False
+    return True
+  def issuperset(self, other):
+    for item in other:
+      if not self.__contains__(item):
+        return False
+    return True
+  def issubset(self, other):
+    return self.__le__(__pyc_set_from_iterable__(set(), other))
+  def __le__(self, other):
+    if self._len > other._len:
+      return False
+    for item in self:
+      if not other.__contains__(item):
+        return False
+    return True
+  def __lt__(self, other):
+    return self._len < other._len and self.__le__(other)
+  def __ge__(self, other):
+    return other.__le__(self)
+  def __gt__(self, other):
+    return other.__lt__(self)
   def difference(self, other):
     r = set()
     i = 0

@@ -143,3 +143,65 @@ changed verdict. compile_fail 0, run_fail 0, and stdout_differs 1
 (`othello2`, which differed before this batch too). CreationSets went from
 2791 to 3025 as shapes went from 812 to 872 with the larger library, so the
 count per shape moved only from 3.44 to 3.47.
+
+## The builtin types and functions, 2026-12-22
+
+A probe of 129 one-line programs against CPython found 59 that differed,
+most in the builtin types rather than the modules. Landed, on both backends
+and under `--strict` (`tests/str_affix_partition_title.py`,
+`str_translate_format_map`, `dict_set_methods_batch`,
+`number_bytes_methods_batch`, `builtin_functions_batch`,
+`counter_with_defaultdict`):
+
+- **Silent wrong answers fixed.** `str`/`bytes` `startswith` with a tuple
+  answered False. `min`/`max` of four or more values took the fourth as
+  `key` (`min(4, 3, 2, 1)` was 2). `list.remove` of a missing item did
+  nothing. `!a` and a literal `%a` did not escape. `dict.f(x)` for a
+  one-argument static method was compiled as `dict(x)`.
+- **str**: `removeprefix`, `removesuffix`, `partition`, `rpartition`,
+  `title`, `casefold`, `translate`, `maketrans` (two arguments),
+  `format_map`, `endswith`/`startswith` bounds. **dict**: `popitem`,
+  `fromkeys`, `pop` with a default, `|`, `|=`. **set**, **frozenset**:
+  `issubset`, `issuperset`, `isdisjoint` and the four orderings.
+- **int**: `bit_length`, `to_bytes`, `from_bytes`, `is_integer`,
+  `as_integer_ratio`, `conjugate`. **float**: `is_integer`, `hex`,
+  `as_integer_ratio`, `conjugate`. **bytes**: `fromhex`, `endswith`.
+- **functions**: `enumerate`'s `start`, `min`/`max` `default=`, `zip` of
+  three and four and `strict=`, three-argument `pow`, `iter(f, sentinel)`,
+  `format`, `ascii`.
+- A program using both `Counter` and `defaultdict(int)` did not build.
+
+**A static method of a builtin** (`str.maketrans`) resolves on the builtins
+that are not records. **Library code does not propagate an exception out of
+a call**, so a library function that uses the result of a call that can
+raise must test `__pyc_exc__` first: `format_map` read a missing key's
+undefined value and crashed.
+
+Not provided: `d.update(b=2)`, indexing by a `slice` object, `memoryview`,
+`complex` methods, `union` and the like with several arguments, `zip` of
+more than four, `min`/`max` of more than eight values (all compile errors),
+`bool.to_bytes` and `bool.bit_length`, one- and three-argument `maketrans`.
+`min`/`max` with `key=` and several values call `key` more than once per
+value, which only a `key` with side effects shows. Values past 64 bits
+raise OverflowError ([177](177-int64-overflow-at-run-time-is-silent.md)).
+
+Defects met on the way and not fixed:
+
+- [ifa/225](../ifa/issues/225-FA-a-default-argument-wrapper-is-not-always-split-through.md):
+  a call that omits a default argument is not always split like one that
+  passes it. `enumerate`'s `start` broke plcfrs until the frontend passed
+  the 0.
+- `*rest` in `min`'s signature made unrelated `key=` calls fail to match
+  (`l.sort(key=f)`: "next() got an unexpected keyword argument 'key'"). The
+  same signature in a user program is fine. `min` avoids it.
+- An earlier `format_map` met a list confluence that `IFA_DBG_ELEMCONF`
+  calls `SEPARABLE-UNRELATED` (int and str in one list CreationSet of seven
+  creation points: `out` lists and dict storage) and that no stage split; the
+  analysis stopped by itself at 42 violations. It formatted `mapping[name]`
+  inline, in a helper that raised. The landed version does not meet it, under
+  any of 16 id paddings, so there is no repro to file.
+
+Verified: both suites 695/0, the other gates green, and a corpus `check`
+sweep (`190bd743+19ab30bd`) with every verdict and warning count unchanged.
+The cost is +1.0% EntrySets and +2.5% CreationSets over the corpus, about 50
+CreationSets in every program, from the larger prelude.

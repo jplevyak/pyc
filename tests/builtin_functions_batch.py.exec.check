@@ -1,0 +1,23 @@
+[(1, 'a'), (2, 'b')] [(10, 5), (11, 6)] [(0, 7)]
+3 x
+4 y
+3 -1 2 1
+none None
+min() iterable argument is empty
+[(1, 'a', 0.5), (2, 'b', 1.5)] [(1, 4, 'x', True), (2, 5, 'y', False)]
+[(1, 2)] [(1, 'a', 3.0)]
+zip() argument 2 is shorter than argument 1
+zip() argument 2 is longer than argument 1
+zip() argument 3 is longer than arguments 1-2
+[1, 2] [4]
+a b ['c']
+1 2
+3.14 0xff 1,234,567   a 5 s
+'\xe9' "a\u4e16\U0001f600'" ['\xfc'] 'plain' '\xe9' '\xe9'
+True 3.5
+2
+1
+ran dry
+no repr
+1 9 a 2.5
+2 -5 2

@@ -247,14 +247,14 @@ class dict:
     # A missing key raises, as CPython's: this returned None and deleted
     # nothing (issues/205).
     raise KeyError(repr(key))
-  def pop(self, key):
+  def pop(self, key, *default):
     # shedskin_examples/sudoku5 (`cols.append(X.pop(j))`) needed this; the
     # class had none, so the call was unresolved. Removes and returns the
     # value, raising KeyError on a missing key as CPython does -- the
     # same contract str.index keeps with ValueError. The message is
     # repr(key) because that is what CPython's str(KeyError(key)) prints,
-    # and pyc's BaseException.args is a str. The two-argument
-    # `pop(key, default)` form is not provided.
+    # and pyc's BaseException.args is a str. `*default` rather than a
+    # sentinel, as next()'s: each call shape is its own contour.
     if self._mask:
       h = key.__hash__()
       m = self._mask
@@ -270,7 +270,40 @@ class dict:
           return v
         s = (s + 1) & m
         p = self._index[s]
+    if default:
+      return default[0]
     raise KeyError(repr(key))
+  # The last item inserted. No probe chain runs through its slot -- only a
+  # later insert could have probed past it -- so the slot is simply cleared.
+  def popitem(self):
+    n = self._len
+    if n == 0:
+      raise KeyError(repr("popitem(): dictionary is empty"))
+    k = self._keys[n - 1]
+    v = self._vals[n - 1]
+    h = k.__hash__()
+    m = self._mask
+    s = (h ^ (h >> 4) ^ (h >> 11)) & m
+    while self._index[s] != n:
+      s = (s + 1) & m
+    self._index[s] = 0
+    self._keys.__delitem__(n - 1)
+    self._vals.__delitem__(n - 1)
+    self._len = n - 1
+    return (k, v)
+  @staticmethod
+  def fromkeys(iterable, value=None):
+    d = dict()
+    for k in iterable:
+      d[k] = value
+    return d
+  def __or__(self, other):
+    r = self.copy()
+    r.update(other)
+    return r
+  def __ior__(self, other):
+    self.update(other)
+    return self
   def setdefault(self, key, default=None):
     if (self._len + 1) * 2 > self._mask:
       self.__pyc_rehash__()

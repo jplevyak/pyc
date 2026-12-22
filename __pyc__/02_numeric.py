@@ -12,6 +12,69 @@ class int:
   # The number of one bits in abs(self), as CPython (othello2's bitboards).
   def bit_count(self):
     return __pyc_c_call__(int, "_CG_int_bit_count", int, self)
+  def __pyc_translated__(self):  # a translate() table's value
+    return chr(self)
+  # Binary digits of abs(self): halving toward zero, so the most negative
+  # int64, whose negation overflows, counts right too.
+  def bit_length(self):
+    n = 0
+    x = self
+    while x != 0:
+      if x < 0:
+        x = -(x // 2 + x % 2)
+      else:
+        x = x >> 1
+      n += 1
+    return n
+  def is_integer(self):
+    return True
+  def as_integer_ratio(self):
+    return (self, 1)
+  def conjugate(self):
+    return self
+  def to_bytes(self, length=1, byteorder="big", signed=False):
+    if byteorder != "big" and byteorder != "little":
+      raise ValueError("byteorder must be either 'little' or 'big'")
+    if length < 0:
+      raise ValueError("length argument must be non-negative")
+    if self < 0 and not signed:
+      raise OverflowError("can't convert negative int to unsigned")
+    out = []
+    x = self
+    i = 0
+    while i < length:
+      out.append(x & 255)
+      x = x >> 8
+      i += 1
+    # What is left must be only the sign, and with signed the top bit too.
+    ok = x == 0
+    if signed:
+      if self < 0:
+        ok = x == -1 and (length == 0 or out[length - 1] >= 128)
+      elif ok and length > 0:
+        ok = out[length - 1] < 128
+    if not ok:
+      raise OverflowError("int too big to convert")
+    if byteorder == "big":
+      out.reverse()
+    return out.__pyc_tobytes__()
+  # An int is 64 bits here, so a value past that raises rather than wraps
+  # (issues/177).
+  @staticmethod
+  def from_bytes(data, byteorder="big", signed=False):
+    if byteorder != "big" and byteorder != "little":
+      raise ValueError("byteorder must be either 'little' or 'big'")
+    b = data.__pyc_tolist__()
+    if byteorder == "little":
+      b.reverse()
+    x = 0
+    if signed and len(b) > 0 and b[0] >= 128:
+      x = -1
+    for c in b:
+      if x > 36028797018963967 or x < -36028797018963968:
+        raise OverflowError("pyc: int.from_bytes: value does not fit in 64 bits")
+      x = x * 256 + c
+    return x
   # bytearray(n): n zero bytes (the frontend's bytearray(x) dispatch).
   def __pyc_tobytearray__(self):
     return bytearray(self)
@@ -189,6 +252,57 @@ class float:
     return __pyc_c_call__(int, "_CG_float_to_int64", float, self)
   def __pyc_float__(self):
     return self
+  def is_integer(self):
+    return self - self == 0.0 and self % 1.0 == 0.0
+  def conjugate(self):
+    return self
+  # Exact: doubling moves only the exponent. The pair is in lowest terms,
+  # since the doubling stops at the first integer.
+  def as_integer_ratio(self):
+    if self != self:
+      raise ValueError("cannot convert NaN to integer ratio")
+    if self - self != 0.0:
+      raise OverflowError("cannot convert Infinity to integer ratio")
+    x = self
+    d = 1
+    while x % 1.0 != 0.0:
+      if d >= 4611686018427387904:
+        raise OverflowError("pyc: float.as_integer_ratio: value does not fit in 64 bits")
+      x = x * 2.0
+      d = d * 2
+    if x >= 9223372036854775808.0 or x < -9223372036854775808.0:
+      raise OverflowError("pyc: float.as_integer_ratio: value does not fit in 64 bits")
+    return (int(x), d)
+  # CPython's float.hex(): every step scales by a power of two, so exact.
+  def hex(self):
+    if self - self != 0.0:
+      return str(self)
+    sign = ""
+    if str(self)[0] == "-":
+      sign = "-"
+    m = abs(self)
+    if m == 0.0:
+      return sign + "0x0.0p+0"
+    e = 0
+    while m >= 2.0:
+      m = m / 2.0
+      e += 1
+    while m < 1.0 and e > -1022:
+      m = m * 2.0
+      e -= 1
+    lead = int(m)
+    m = m - float(lead)
+    r = sign + "0x" + str(lead) + "."
+    i = 0
+    while i < 13:
+      m = m * 16.0
+      k = int(m)
+      m = m - float(k)
+      r = r + "0123456789abcdef"[k]
+      i += 1
+    if e < 0:
+      return r + "p" + str(e)
+    return r + "p+" + str(e)
   def __pyc_bytes_fmtarg__(self):
     return __pyc_bytes_fmtarg__(1, 0, self, b"")
   def __add__(self, x):

@@ -136,7 +136,8 @@ class list:
         self.__delitem__(i)
         return None
       i += 1
-    return None
+    # It returned None, silently (issues/207).
+    raise ValueError("list.remove(x): x not in list")
   def __iter__(self):
     return __list_iter__(self)
   def __contains__(self, item):

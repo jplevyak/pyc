@@ -271,9 +271,47 @@ def hash(x):
   # self-consistency within one run.
   return x.__hash__()
 
-def iter(x):
+def iter(x, *sentinel):
   # issue 025: functools.reduce (pisang) and voronoi2 call these.
+  # iter(f, sentinel) calls f until it returns the sentinel.
+  if sentinel:
+    return __callable_iter__(x, sentinel[0])
   return x.__iter__()
+
+class __callable_iter__:
+  def __init__(self, f, sentinel):
+    self.f = f
+    self.sentinel = sentinel
+    self.done = False
+    self.have = False
+  def __iter__(self):
+    return self
+  def __pyc_more__(self):
+    if self.have:
+      return True
+    if self.done:
+      return False
+    self.value = self.f()
+    # f raised: no more values, and the exception is pending for the caller
+    # (library code does not propagate it itself, emit_exc_check).
+    if __pyc_exc__ is not None:
+      self.done = True
+      return False
+    if self.value == self.sentinel:
+      self.done = True
+      return False
+    self.have = True
+    return True
+  def __next__(self):
+    if not self.__pyc_more__():
+      raise StopIteration()
+    self.have = False
+    return self.value
+  def __pyc_tolist__(self):
+    r = []
+    while self.__pyc_more__():
+      r.append(self.__next__())
+    return r
 
 def next(it, *default):
   # pyc iterators' __next__ self-advances (list/base/generator
@@ -302,18 +340,90 @@ def next(it, *default):
 # -- equivalent under iteration and list() unless the loop mutates the
 # sequence. enumerate is lazy (below) for exactly that reason.
 
-def zip(a, b):
-  # Any two iterables (a generator has no len()), pulled as CPython does:
-  # an item of `a`, then one of `b`, stopping at the first exhausted, so a
-  # shorter `a` leaves `b` untouched.
+# Any two to four iterables (a generator has no len()), pulled as CPython
+# does: an item of `a`, then one of `b`, stopping at the first exhausted, so
+# a shorter `a` leaves `b` untouched. One function per count, since the
+# tuples' arities differ; the `is None` tests fold per contour.
+def zip(a, b, c=None, d=None, strict=False):
+  if c is None:
+    return __pyc_zip2__(a, b, strict)
+  if d is None:
+    return __pyc_zip3__(a, b, c, strict)
+  return __pyc_zip4__(a, b, c, d, strict)
+
+def __pyc_zip2__(a, b, strict):
   r = []
   ia = a.__iter__()
   ib = b.__iter__()
   while ia.__pyc_more__():
-    x = ia.__next__()
+    xa = ia.__next__()
     if not ib.__pyc_more__():
-      break
-    r.append((x, ib.__next__()))
+      if strict:
+        raise ValueError("zip() argument 2 is shorter than argument 1")
+      return r
+    xb = ib.__next__()
+    r.append((xa, xb))
+  if strict:
+    if ib.__pyc_more__():
+      raise ValueError("zip() argument 2 is longer than argument 1")
+  return r
+
+def __pyc_zip3__(a, b, c, strict):
+  r = []
+  ia = a.__iter__()
+  ib = b.__iter__()
+  ic = c.__iter__()
+  while ia.__pyc_more__():
+    xa = ia.__next__()
+    if not ib.__pyc_more__():
+      if strict:
+        raise ValueError("zip() argument 2 is shorter than argument 1")
+      return r
+    xb = ib.__next__()
+    if not ic.__pyc_more__():
+      if strict:
+        raise ValueError("zip() argument 3 is shorter than arguments 1-2")
+      return r
+    xc = ic.__next__()
+    r.append((xa, xb, xc))
+  if strict:
+    if ib.__pyc_more__():
+      raise ValueError("zip() argument 2 is longer than argument 1")
+    if ic.__pyc_more__():
+      raise ValueError("zip() argument 3 is longer than arguments 1-2")
+  return r
+
+def __pyc_zip4__(a, b, c, d, strict):
+  r = []
+  ia = a.__iter__()
+  ib = b.__iter__()
+  ic = c.__iter__()
+  id = d.__iter__()
+  while ia.__pyc_more__():
+    xa = ia.__next__()
+    if not ib.__pyc_more__():
+      if strict:
+        raise ValueError("zip() argument 2 is shorter than argument 1")
+      return r
+    xb = ib.__next__()
+    if not ic.__pyc_more__():
+      if strict:
+        raise ValueError("zip() argument 3 is shorter than arguments 1-2")
+      return r
+    xc = ic.__next__()
+    if not id.__pyc_more__():
+      if strict:
+        raise ValueError("zip() argument 4 is shorter than arguments 1-3")
+      return r
+    xd = id.__next__()
+    r.append((xa, xb, xc, xd))
+  if strict:
+    if ib.__pyc_more__():
+      raise ValueError("zip() argument 2 is longer than argument 1")
+    if ic.__pyc_more__():
+      raise ValueError("zip() argument 3 is longer than arguments 1-2")
+    if id.__pyc_more__():
+      raise ValueError("zip() argument 4 is longer than arguments 1-3")
   return r
 
 # enumerate is LAZY, as in CPython: it wraps the sequence's own iterator,
@@ -328,9 +438,9 @@ def zip(a, b):
 class __enumerate_iter__:
   it = None
   i = 0
-  def __init__(self, it):
+  def __init__(self, it, start):
     self.it = __pyc_clone_constants__(it)
-    self.i = 0
+    self.i = start
   def __iter__(self):
     return self
   def __pyc_more__(self):
@@ -348,8 +458,8 @@ class __enumerate_iter__:
       r.append(self.__next__())
     return r
 
-def enumerate(seq):
-  return __enumerate_iter__(seq.__iter__())
+def enumerate(iterable, start=0):
+  return __enumerate_iter__(iterable.__iter__(), start)
 
 def sum(seq, start=0):
   # int seed + float elements resolves to float via the numeric
@@ -412,9 +522,10 @@ def __pyc_sum_floats__(f, it):
 # match, and the untyped result cascaded into a codegen assert).
 #
 # ifa/issues/092: `c=None` is a THIRD plain positional value, not a
-# fourth call form -- CPython's real min/max are variadic
-# (min(a, b, *rest, key=None)), which pyc can't express (no *args
-# support at all yet, confirmed separately). Without this, `max(r, g,
+# fourth call form; so are `d` to `h`, and `key` is keyword-only, as
+# CPython's (min(4, 3, 2, 1) took 1 as its key and answered 2, issues/207).
+# More than eight values are a compile error: `*rest` here made unrelated
+# calls with a `key=` fail to match (list.sort). Without `c`, `max(r, g,
 # b)` silently misbound its 3rd positional arg into `key` (b had no
 # third formal to land in), so `key` held a plain value instead of a
 # callable -- `key(b)` then tried to call that value, aborting at
@@ -422,11 +533,7 @@ def __pyc_sum_floats__(f, it):
 # rgb_to_hls/rgb_to_hsv, which call max(r, g, b)/min(r, g, b) exactly
 # like CPython's own source does). None is never a legal value to
 # compare (CPython's own `<`/`>` reject it), so it's a safe "not
-# provided" sentinel here exactly like it already is for `b`/`key`. No
-# key= support combined with a 3rd value -- not needed by any real
-# caller, and CPython's own variadic form keeps key keyword-only
-# regardless of positional count, so this doesn't diverge from real
-# usage.
+# provided" sentinel here exactly like it already is for `b`/`key`.
 #
 # `c is not None` is checked AFTER `b is None`, not before it -- an
 # earlier version checked it first and broke the UNRELATED 1-arg
@@ -440,7 +547,13 @@ def __pyc_sum_floats__(f, it):
 # this fix, keeps every pre-existing contour's entry path byte-
 # identical; the new 3-value contour only has to coexist with the
 # existing 2-arg/key branches below, not preempt them.
-def min(a, b=None, c=None, key=None):
+class __pyc_no_default_type__:
+  pass
+__pyc_no_default__ = __pyc_no_default_type__()
+
+# default=: isinstance folds per contour, so a call without one returns only
+# elements, and default=None is told apart from no default.
+def min(a, b=None, c=None, d=None, e=None, f=None, g=None, h=None, *, key=None, default=__pyc_no_default__):
   if b is None:
     # One pass over any iterable (a generator has no [0]); CPython's
     # ValueError when it is empty.
@@ -453,6 +566,8 @@ def min(a, b=None, c=None, key=None):
         elif x < m:
           m = x
       if first:
+        if not isinstance(default, __pyc_no_default_type__):
+          return default
         raise ValueError("min() iterable argument is empty")
       return m
     for x in a:
@@ -465,14 +580,22 @@ def min(a, b=None, c=None, key=None):
         m = x
         km = kx
     if first:
+      if not isinstance(default, __pyc_no_default_type__):
+        return default
       raise ValueError("min() iterable argument is empty")
     return m
   if c is not None:
-    m = a
-    if b < m:
-      m = b
-    if c < m:
-      m = c
+    m = min(min(a, b, key=key), c, key=key)
+    if d is not None:
+      m = min(m, d, key=key)
+      if e is not None:
+        m = min(m, e, key=key)
+        if f is not None:
+          m = min(m, f, key=key)
+          if g is not None:
+            m = min(m, g, key=key)
+            if h is not None:
+              m = min(m, h, key=key)
     return m
   if key is None:
     if b < a:
@@ -482,7 +605,7 @@ def min(a, b=None, c=None, key=None):
     return b
   return a
 
-def max(a, b=None, c=None, key=None):
+def max(a, b=None, c=None, d=None, e=None, f=None, g=None, h=None, *, key=None, default=__pyc_no_default__):
   if b is None:
     # One pass over any iterable (a generator has no [0]); CPython's
     # ValueError when it is empty.
@@ -495,6 +618,8 @@ def max(a, b=None, c=None, key=None):
         elif x > m:
           m = x
       if first:
+        if not isinstance(default, __pyc_no_default_type__):
+          return default
         raise ValueError("max() iterable argument is empty")
       return m
     for x in a:
@@ -507,14 +632,22 @@ def max(a, b=None, c=None, key=None):
         m = x
         km = kx
     if first:
+      if not isinstance(default, __pyc_no_default_type__):
+        return default
       raise ValueError("max() iterable argument is empty")
     return m
   if c is not None:
-    m = a
-    if b > m:
-      m = b
-    if c > m:
-      m = c
+    m = max(max(a, b, key=key), c, key=key)
+    if d is not None:
+      m = max(m, d, key=key)
+      if e is not None:
+        m = max(m, e, key=key)
+        if f is not None:
+          m = max(m, f, key=key)
+          if g is not None:
+            m = max(m, g, key=key)
+            if h is not None:
+              m = max(m, h, key=key)
     return m
   if key is None:
     if b > a:
@@ -531,8 +664,37 @@ def max(a, b=None, c=None, key=None):
 def reversed(seq):
   return seq.__pyc_reversed__()
 
-def pow(a, b):
-  return a ** b
+def pow(base, exp, mod=None):
+  if mod is None:
+    return base ** exp
+  return __pyc_powmod__(base, exp, mod)
+
+def __pyc_powmod__(base, exp, mod):
+  if mod == 0:
+    raise ValueError("pow() 3rd argument cannot be 0")
+  if exp < 0:
+    base = __pyc_modinv__(base, mod)
+    exp = -exp
+  return __pyc_c_call__(int, "_CG_int_powmod", int, base, int, exp, int, mod)
+
+# The inverse of a modulo m, by the extended Euclidean algorithm.
+def __pyc_modinv__(a, m):
+  n = abs(m)
+  r0 = n
+  r1 = a % n
+  t0 = 0
+  t1 = 1
+  while r1 != 0:
+    q = r0 // r1
+    r2 = r0 - q * r1
+    r0 = r1
+    r1 = r2
+    t2 = t0 - q * t1
+    t0 = t1
+    t1 = t2
+  if r0 != 1:
+    raise ValueError("base is not invertible for the given modulus")
+  return t0
 
 def divmod(a, b):
   # CPython returns (a // b, a % b) as a tuple, and Python's floor
@@ -611,9 +773,50 @@ def sorted(seq, key=None, reverse=False):
 def repr(x):
   return x.__repr__()
 
-# issues/199: %a is ascii(x), the repr with non-ASCII characters escaped.
-# pyc has no ascii(); a repr that is already ASCII is the same answer.
+def format(value, format_spec=""):
+  return value.__format__(format_spec)
+
+def ascii(x):
+  r = x.__repr__()
+  if __pyc_exc__ is not None:
+    return ""
+  return __pyc_fmt_ascii__(r)
+
+# A repr with its non-ASCII characters escaped: ascii(), %a and !a. A str
+# holds UTF-8 bytes (issues/203), decoded here to code points.
 def __pyc_fmt_ascii__(r):
   if __pyc_c_call__(int, "_CG_str_is_ascii", str, r):
     return r
-  raise NotImplementedError("pyc: %a of a value with non-ASCII characters is not implemented")
+  out = []
+  n = len(r)
+  i = 0
+  while i < n:
+    o = ord(r[i])
+    if o < 128:
+      out.append(r[i])
+      i += 1
+      continue
+    if o >= 240:
+      k = 3
+      cp = o & 7
+    elif o >= 224:
+      k = 2
+      cp = o & 15
+    else:
+      k = 1
+      cp = o & 31
+    i += 1
+    while k > 0 and i < n:
+      cp = cp * 64 + (ord(r[i]) & 63)
+      i += 1
+      k -= 1
+    if cp < 256:
+      out.append("\\x" + __pyc_hex_pad__(cp, 2))
+    elif cp < 65536:
+      out.append("\\u" + __pyc_hex_pad__(cp, 4))
+    else:
+      out.append("\\U" + __pyc_hex_pad__(cp, 8))
+  return "".join(out)
+
+def __pyc_hex_pad__(x, width):
+  return __hex(x).rjust(width, "0")

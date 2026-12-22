@@ -68,6 +68,9 @@ class __pyc_any_type__:
     # so tuple(iterable) inherits list()'s whole iterable surface.
     # `class list` overrides this with identity.
     return self.__pyc_tolist__()
+  # !a and %a of a literal format.
+  def __pyc_ascii__(self):
+    return __pyc_fmt_ascii__(self.__repr__())
   def __pyc_getslice__(self, i, j, s):
     return self.__getitem__(slice(i,j,s))
   def __repr__(self):
@@ -406,6 +409,8 @@ class __pyc_closure_type__:
                              __pyc_primitive__(__pyc_symbol__("index_object"), self, 0),
                              __pyc_primitive__(__pyc_symbol__("index_object"), self, 1).__pyc_deepcopy__())
 class __pyc_None_type__:
+  def __pyc_translated__(self):  # a translate() table's value: deleted
+    return ""
   def __bool__(self):
     return False
   def __eq__(self, x):
