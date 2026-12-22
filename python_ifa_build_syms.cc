@@ -2849,7 +2849,7 @@ void gen_lambda_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
 // `self.NAME = ...` (or augmented / tuple-unpacked) anywhere in a
 // class body's AST. Instance fields are NOT in cls->has at build time
 // -- FA promotes them lazily (promote_field) as accesses are analyzed
-// -- but the synthesized __deepcopy__ needs the field list BEFORE
+// -- but the synthesized __pyc_deepcopy__ needs the field list BEFORE
 // analysis, and for pyc's Python subset (no setattr) the stores are
 // fully visible syntactically. `self` by name: pyc code (and the
 // corpus) uses the conventional receiver name; a method receiver
@@ -3001,7 +3001,7 @@ static void collect_match_args(PyDAST *cdef, Vec<cchar *> &out) {
 
 // issue 068: synthesize one derived comparison method `opname` on record
 // `cls` -- the class side of the derive / field-fold framework, and the
-// binary generalization of the synthesized __deepcopy__. Skipped if the
+// binary generalization of the synthesized __pyc_deepcopy__. Skipped if the
 // class defines its own. Every method is built from ORDINARY sends
 // (period-gets + the field's own comparison + bool combinators), so field
 // comparison rides normal demand-driven dispatch -- no primitive, no
@@ -3009,7 +3009,7 @@ static void collect_match_args(PyDAST *cdef, Vec<cchar *> &out) {
 //   __eq__:  AND fold        r = True;  r = r & (self.f == other.f)
 //   __lt__:  lexicographic   r = False; r = (self.f < other.f) | ((self.f == other.f) & r)   [fields reversed]
 //   __ne__/__gt__/__le__/__ge__: delegate to derived __eq__/__lt__ (mirrors tuple's reflected ops)
-// Registration mirrors the synthesized __deepcopy__.
+// Registration mirrors the synthesized __pyc_deepcopy__.
 static void synthesize_derived_compare(PycCompiler &ctx, PyDAST *cdef, PycAST *ast, Sym *cls, Sym *fn,
                                        Code **classbody, cchar *opname) {
   if (ctx.scope_stack.last()->map.get(if1_cannonicalize_string(if1, opname))) return;  // user-defined
@@ -3031,7 +3031,7 @@ static void synthesize_derived_compare(PycCompiler &ctx, PyDAST *cdef, PycAST *a
   Sym *res = nullptr;
   bool eq = !strcmp(opname, "__eq__"), lt = !strcmp(opname, "__lt__");
   if (eq || lt) {
-    Vec<cchar *> fields;  // source order (same rationale as __deepcopy__)
+    Vec<cchar *> fields;  // source order (same rationale as __pyc_deepcopy__)
     collect_self_store_fields(cdef, fields);
     for (int i = 0; i < cls->has.n; i++) {
       Sym *m = cls->has[i];
@@ -3371,7 +3371,7 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
       if1_gen(if1, &body, getAST(body_node, ctx)->code);
     }
   }
-  // issues/029: synthesize a recursive __deepcopy__ for every record
+  // issues/029: synthesize a recursive __pyc_deepcopy__ for every record
   // class that doesn't define its own. The class's data layout is
   // fully known here (build_syms discovered every `self.x = ...`
   // member in pass 1), so the method is exactly what a user would
@@ -3379,8 +3379,8 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
   // member (methods -- has-entries whose alias is a fun, including
   // the prototype's method-pointer slots -- are skipped, same
   // discriminator as the `includes` copy loop above) at
-  // member.__deepcopy__(). Field recursion rides normal method
-  // dispatch: lists via list.__deepcopy__, nested records via THEIR
+  // member.__pyc_deepcopy__(). Field recursion rides normal method
+  // dispatch: lists via list.__pyc_deepcopy__, nested records via THEIR
   // synthesized method (each level gets a monomorphic contour via
   // recursive-ES splitting, issues/025 R1 item 5), scalars/strings/
   // tuples via __pyc_any_type__'s shallow fallback, None via
@@ -3397,7 +3397,15 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
   // cycles -- the corpus need (genetic2's genome TREES) is trees.
   // Inherited (includes) fields are shallow-cloned but not
   // deep-recursed (v1).
-  if (is_record && !ctx.scope_stack.last()->map.get(if1_cannonicalize_string(if1, "__deepcopy__"))) {
+  //
+  // issues/227: the copy protocol's hook has a private name, as
+  // copy.copy's __pyc_copy__ has. CPython never looks `__deepcopy__` up on
+  // a CLASS that is being copied, but `C.__deepcopy__` names the user's
+  // method, so the two cannot share it. A class that defines
+  // `__deepcopy__` gets a hook that calls it.
+  auto in_body = [&](cchar *name) { return ctx.scope_stack.last()->map.get(if1_cannonicalize_string(if1, name)); };
+  const bool user_deepcopy = in_body("__deepcopy__") != nullptr;
+  if ((is_record || user_deepcopy) && !in_body("__pyc_deepcopy__")) {
     // Field list = syntactic `self.NAME = ...` stores (instance
     // fields; NOT in cls->has until FA promotes them) plus the
     // build-time class-body data attributes already in has. Kept in
@@ -3432,19 +3440,23 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
     dcfn->self->must_implement_and_specialize(cls);
     dcfn->self->in = dcfn;
     Vec<Sym *> as;
-    as.add(new_sym(ast, "__deepcopy__"));
-    as[0]->must_implement_and_specialize(if1_make_symbol(if1, "__deepcopy__"));
+    as.add(new_sym(ast, "__pyc_deepcopy__"));
+    as[0]->must_implement_and_specialize(if1_make_symbol(if1, "__pyc_deepcopy__"));
     dcfn->name = as[0]->name;
     as.add(dcfn->self);
     Code *dcbody = 0;
     Sym *t = new_sym(ast);
-    if1_send(if1, &dcbody, 3, 1, sym_primitive, if1_make_symbol(if1, "copy"), dcfn->self, t)->ast = ast;
+    if (user_deepcopy) {
+      call_method(&dcbody, ast, dcfn->self, if1_make_symbol(if1, "__deepcopy__"), t, 0);
+      sorted_fields.clear();
+    } else
+      if1_send(if1, &dcbody, 3, 1, sym_primitive, if1_make_symbol(if1, "copy"), dcfn->self, t)->ast = ast;
     for (cchar *fname : sorted_fields) {
       Sym *nm = if1_make_symbol(if1, fname);
       Sym *fv = new_sym(ast);
       if1_send(if1, &dcbody, 4, 1, sym_operator, dcfn->self, sym_period, nm, fv)->ast = ast;
       Sym *dv = new_sym(ast);
-      call_method(&dcbody, ast, fv, if1_make_symbol(if1, "__deepcopy__"), dv, 0);
+      call_method(&dcbody, ast, fv, if1_make_symbol(if1, "__pyc_deepcopy__"), dv, 0);
       if1_send(if1, &dcbody, 5, 1, sym_operator, t, sym_setter, nm, dv, new_sym(ast))->ast = ast;
     }
     if1_move(if1, &dcbody, t, dcfn->ret);
@@ -3452,12 +3464,12 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
     if1_closure(if1, dcfn, dcbody, as.n, as.v);
     // Class-member registration + prototype install (same shapes as
     // the inherited-method branch of the includes loop above).
-    Sym *member = new_PycSymbol("__deepcopy__")->sym;
+    Sym *member = new_PycSymbol("__pyc_deepcopy__")->sym;
     member->var = new Var(member);
     member->alias = dcfn;
     member->in = cls;
     cls->has.add(member);
-    if1_send(if1, &body, 5, 1, sym_operator, fn->self, sym_setter, if1_make_symbol(if1, "__deepcopy__"), dcfn,
+    if1_send(if1, &body, 5, 1, sym_operator, fn->self, sym_setter, if1_make_symbol(if1, "__pyc_deepcopy__"), dcfn,
              new_sym(ast))
         ->ast = ast;
   }

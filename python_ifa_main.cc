@@ -29,6 +29,9 @@ static void build_environment(PycModule *mod, PycCompiler &ctx) {
   scope_sym(ctx, sym_nil);
   scope_sym(ctx, sym_nil_type);
   scope_sym(ctx, sym_any);
+  scope_sym(ctx, sym_anytype, "__pyc_class_type__");
+  scope_sym(ctx, sym_function, "__pyc_function_type__");
+  scope_sym(ctx, sym_closure, "__pyc_closure_type__");
   scope_sym(ctx, sym_unknown);
   scope_sym(ctx, sym_ellipsis);
   scope_sym(ctx, sym_object);
@@ -1244,29 +1247,29 @@ static void emit_tuple_arity_methods(FILE *f, std::vector<int> &arities, bool ca
   fputs("    raise ValueError(\"tuple.index(x): x not in tuple\")\n", f);
   specs.push_back(spec_for(none, 4));
 
-  // issues/110: an element-recursive __deepcopy__, CONSTRUCTED rather than
+  // issues/110: an element-recursive __pyc_deepcopy__, CONSTRUCTED rather than
   // copied and overwritten: copy-then-overwrite leaves each field the union
   // of the original element and its copy, and for a tuple element those are
   // two record CreationSets with no common C type (`deepcopy(((T(), 1), 2))`
   // segfaulted). One literal per arity; make_seq for a list-layout tuple,
   // the construction tuple.__add__ uses.
   for (int k : arities) {
-    fputs("  def __deepcopy__(self):\n", f);
+    fputs("  def __pyc_deepcopy__(self):\n", f);
     if (!k) {
       fputs("    return self\n", f);
     } else {
       fputs("    return (", f);
-      for (int i = 0; i < k; i++) fprintf(f, "%s__pyc_primitive__(__pyc_symbol__(\"index_object\"), self, %d).__deepcopy__()", i ? ", " : "", i);
+      for (int i = 0; i < k; i++) fprintf(f, "%s__pyc_primitive__(__pyc_symbol__(\"index_object\"), self, %d).__pyc_deepcopy__()", i ? ", " : "", i);
       fputs(k == 1 ? ",)\n" : ")\n", f);
     }
     specs.push_back(spec_for(self_k(k), 1));
   }
-  fputs("  def __deepcopy__(self):\n", f);
+  fputs("  def __pyc_deepcopy__(self):\n", f);
   fputs("    n = len(self)\n", f);
   fputs("    if n == 0: return self\n", f);
   fputs("    r = []\n", f);
   fputs("    for i in range(n):\n", f);
-  fputs("      r.append(self[i].__deepcopy__())\n", f);
+  fputs("      r.append(self[i].__pyc_deepcopy__())\n", f);
   fputs("    return __pyc_primitive__(__pyc_symbol__(\"make_seq\"), tuple, r)\n", f);
   specs.push_back(spec_for(none, 1));
 }

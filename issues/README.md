@@ -137,7 +137,6 @@ many libraries but are representation decisions, taken separately.
 | [201](201-list-layout-tuple-at-a-computed-format-segfaults.md) | a list-layout tuple (`tuple(list)`, a slice) as a computed format's operand is passed as one argument and segfaults. |
 | [188](188-static-ctypes-subset.md) | **foreign calls**: the static `ctypes` subset landed 2026-11-11; callbacks, out-parameters, arrays, unions and `--jit` are not done. |
 | [226](226-a-constants-value-over-the-whole-ast-walk.md) | a function reading a Constant's `value`, applied to every node `ast.walk` yields, does not compile: one call edge brings all ~120 node types, so the per-Constant split the demand asks for has nowhere to land. Not yet known to block shedskin. |
-| [227](227-copying-a-bound-method-or-a-class.md) | `copy.copy`/`copy.deepcopy` of a bound method or a class is refused; a bound method's deepcopy needs its own receiver, so the function's identity rule does not carry over. |
 | [196](196-compiling-shedskin-with-pyc.md) | **compiling shedskin itself**: `ast` (CPython's parser and node classes), `getattr` with a computed name, about 15 standard-library modules, `NamedTuple`. |
 | [025](025-shedskin-examples-coverage.md) | **the corpus**: all 77 compile since 2026-11-10 (othello3 in about 230 s, measured 2026-12-09 and unchanged by that day's commits; about 170 s on 2026-11-10, ifa/207 and ifa/186), 59 match, 17 unverifiable by the sweep and verified by hand, othello2 differs (177); the two edit candidates. |
 
@@ -163,6 +162,12 @@ many libraries but are representation decisions, taken separately.
 | [193](closed/193-zero-argument-super.md) | zero-argument `super()` works; it asserted in every method | |
 | [198](closed/198-base-method-call-through-a-wrapper-reaches-the-override.md) | `Base.m(self)` and `super().m()` needing a wrapper (a default, reordered keywords, `*args`, `f(*t)`) call the base method, not the receiver's override | |
 | [199](closed/199-percent-r-in-a-computed-format.md) | `%r` and `%a` in a computed format give the repr | `%a` of non-ASCII is refused (no `ascii()`) |
+
+### Closed on 2026-12-22
+
+| closed | why | residual now in |
+| --- | --- | --- |
+| [227](closed/227-copying-a-bound-method-or-a-class.md) | `copy.copy`/`copy.deepcopy` of a bound method or a class matches CPython: the library defines each type's copy behind a private hook, `__pyc_deepcopy__` | [226](226-a-constants-value-over-the-whole-ast-walk.md) |
 
 ### Closed on 2026-12-09
 

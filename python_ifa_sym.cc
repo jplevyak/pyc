@@ -67,7 +67,7 @@ Sym *new_base_instance(Sym *c, PycAST *ast) {
   if (c == sym_nil_type) return sym_nil;
   if (c == sym_list) return sym_empty_list;
   if (c == sym_tuple) return sym_empty_tuple;
-  if (c == sym_any) return NULL;
+  if (c == sym_any || c == sym_anytype || c == sym_function || c == sym_closure) return NULL;
   fail("no instance for type '%s' found", c->name);
   return 0;
 }

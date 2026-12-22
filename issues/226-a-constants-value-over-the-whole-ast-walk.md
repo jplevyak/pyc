@@ -709,7 +709,7 @@ copies gave it two defs. One copy did not crash, but called something with no
 captured function: `expression has no type`. In CPython a function's copy is
 the function, and codegen already compiled it so; the analysis now flows the
 source's CreationSet. Test: `tests/copy_function.py`. Bound methods and
-classes are a separate gap, refused as before: [227](227-copying-a-bound-method-or-a-class.md).
+classes were a separate gap: [227](closed/227-copying-a-bound-method-or-a-class.md), fixed the same day.
 
 That this was the copy shedskin crashed on is inferred, not observed: the
 log does not name the CreationSet. `gen200b` repeats the run with the fix and

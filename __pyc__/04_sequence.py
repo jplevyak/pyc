@@ -602,14 +602,14 @@ class list:
     for k in range(len(self)):
       r.append(self[k])
     return r
-  def __deepcopy__(self):
+  def __pyc_deepcopy__(self):
     # issues/029: element-recursive list copy. Elements dispatch
-    # their own __deepcopy__ (records: synthesized per-class;
+    # their own __pyc_deepcopy__ (records: synthesized per-class;
     # scalars/strings: the any-type shallow fallback; None:
     # identity). Index loop per house style.
     r = []
     for k in range(len(self)):
-      r.append(self[k].__deepcopy__())
+      r.append(self[k].__pyc_deepcopy__())
     return r
   def __pyc_to_bool__(self):
     return self.__len__() != 0

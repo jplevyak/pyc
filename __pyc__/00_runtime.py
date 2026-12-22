@@ -94,12 +94,12 @@ class __pyc_any_type__:
     # depends on it: legalMoves does `board2 = copy(board)` and then
     # mutates board2, which silently corrupted the caller's board.
     #
-    # Dispatched per type exactly as __deepcopy__ is, so each shape can
+    # Dispatched per type exactly as __pyc_deepcopy__ is, so each shape can
     # say what a shallow copy means for it. This one is the value-type
     # fallback: scalars, strings, tuples and closures, where the prim's
     # identity-or-struct-clone is right.
     return __pyc_primitive__(__pyc_symbol__("copy"), self)
-  def __deepcopy__(self):
+  def __pyc_deepcopy__(self):
     # issues/029 fallback: value types (scalars, strings) and shapes
     # with no per-field recursion (tuples, closures) deep-copy as a
     # shallow copy -- the copy prim is identity for scalars and a
@@ -381,6 +381,30 @@ class __pyc_iterator__(object):
     while self.__pyc_more__():
       r.append(self.__next__())
     return r
+# issues/227: copies of the values that are not objects with fields.
+class __pyc_class_type__:
+  # The receiver is a class. Its copy is itself, as in CPython; without this
+  # the class's own prototype answers `__pyc_deepcopy__`, with the method its
+  # INSTANCES use.
+  def __pyc_copy__(self):
+    return self
+  def __pyc_deepcopy__(self):
+    return self
+class __pyc_function_type__:
+  def __pyc_copy__(self):
+    return self
+  def __pyc_deepcopy__(self):
+    return self
+class __pyc_closure_type__:
+  # A bound method. Its copy is itself (nothing can change it); its deepcopy
+  # is the same function bound to a deepcopy of the receiver, CPython's
+  # copy._deepcopy_method. The parts are [function, receiver].
+  def __pyc_copy__(self):
+    return self
+  def __pyc_deepcopy__(self):
+    return __pyc_primitive__(__pyc_symbol__("make"), __pyc_closure_type__,
+                             __pyc_primitive__(__pyc_symbol__("index_object"), self, 0),
+                             __pyc_primitive__(__pyc_symbol__("index_object"), self, 1).__pyc_deepcopy__())
 class __pyc_None_type__:
   def __bool__(self):
     return False
@@ -405,10 +429,10 @@ class __pyc_None_type__:
   def __pyc_copy__(self):
     # None is immutable; a shallow copy is identity.
     return self
-  def __deepcopy__(self):
+  def __pyc_deepcopy__(self):
     # None is immutable; deepcopy is identity (also keeps the nil
     # member of Optional[T] fields typed through the synthesized
-    # per-class __deepcopy__ recursion, issues/029).
+    # per-class __pyc_deepcopy__ recursion, issues/029).
     return self
   # NB deliberately NO __getitem__ or __len__ stubs: every container
   # class-body field defaulting to None (__tuple_iter__.thetuple,
