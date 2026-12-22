@@ -474,3 +474,55 @@ switch: `when1` repairs also on a pass where stage 0 acted, `when2` on every
 pass ahead of stage 1, both with one part per newcomer. On the repros both
 give 0 errors and 0 warnings (`when2` takes more passes: 45 against 32, 31
 against 28).
+
+**Neither placement is enough: the copies never run out (2026-12-21).** Both
+runs end refused at the pass cap.
+
+| run | violations, last pass | error lines |
+| --- | --- | --- |
+| `each2` (committed placement) | 226 | 116 |
+| `when1` (also when stage 0 acted) | 227 | 117 |
+| `when2` (every pass, before stage 1) | 2,131 | 553 |
+
+The repair now does its job and is undone. In `when2` the unrouted sites go
+134, 8, 134, 7, 134, 7 over passes 86-91: the repair gives each newcomer a
+part, each part's `__deepcopy__` makes a copy, route 4 gives those copies
+CreationSets of their own (15 a round), and they come back as receivers that
+fit no part. The missing Constants are new ones each round (#53080..,
+#53219.., #53354.., #53467..). In `when1` the 2,000-violation jump at pass 88
+still comes although only 8 sites were unrouted at 87.
+
+**A one-second repro.** A copy that flows back into what is copied:
+
+```python
+import copy
+class K:
+    def __init__(self, v):
+        self.v = v
+class N:
+    def __init__(self, kids):
+        self.kids = kids
+t = N([K(1), K(2.5), K("a")])
+t = copy.deepcopy(t)
+for k in t.kids:
+    print(type(k).__name__)
+```
+
+`illegal call argument type ... K` at `class N`, permissive or strict. With
+`u = copy.deepcopy(t)`, or `u = copy.deepcopy(copy.deepcopy(t))`, or no copy
+at all, it compiles and matches CPython, so the feedback is the ingredient.
+In a loop (`for i in range(3)`) it also fails. It predates dd0a146a: efbd7b83
+refuses both, with different messages. The `ast` form (`tree =
+copy.deepcopy(tree)` twice, then a walk) gives shedskin's errors at the same
+`pyc_lib/ast.py` lines.
+
+(Printing `k.v` instead is not a repro: the list's union of int, float and
+str is refused with no copy in the program.)
+
+**What a fix has to do.** A copy of a `K` holding an int is a `K` holding an
+int. Route 4's partition should hand such a creation point to the
+CreationSet that already has those types, instead of making a new one; then
+the copies stop being new receivers and the chain closes after one round.
+That decides by the deduced types, not by where the copy was made. Not
+tried yet. To check when it is: a copy whose field is later written with
+another type must still be separable.
