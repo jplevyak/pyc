@@ -356,7 +356,35 @@ the 900 s limit at pass 34 with 1,116 violations.
   contours whose formals now see the CreationSets route 4 made at passes
   84-85. The `NOTYPE` detail was not captured (`IFA_DBG_VIOL` does not
   fire on these, `IFA_DBG_VIOLFUN` only in the final report). Run
-  `ungated5` on `b` measures shedskin with this fix.
+  `ungated5` on `b` measures shedskin with this fix (next).
+
+**shedskin with the formal-walk fix (2026-12-21, `b`, run `ungated5`,
+commit 534c3685: `PYC_CSOWNER_DEFS1_UNGATED=1` plus `IFA_DBG_VIOLHIST`,
+`IFA_DBG_UNTAGGED`).** Still refused (`program does not type`, pass 103,
+1 h 44 min), but with far less left. Counting log lines of the form
+`FILE.py:L:C: error` the same way in both runs:
+
+| | `ungated4` | `ungated5` |
+| --- | --- | --- |
+| violations, last pass | 2,807 | 226 |
+| error lines / distinct positions | 1,002 / 218 | 116 / 59 |
+
+- The two runs' violation counts are identical through pass 85 (132).
+- **The cascade still happens**: 132, 140, 262, 261, then 2,127 at pass 89
+  (`NOTYPE` 59 -> 1,271, `SEND_ARGUMENT` 144 -> 767; `visit`,
+  `smart_lookup_var`, `local_assignments`, `__ne__`). The formal walk was
+  not its cause.
+- **What changed is that it now drains**: 227 at pass 93, back to 2,049 at
+  94, 226 at 98, and 226 at 102 and 103. The same functions return at 94,
+  so the state is revisited rather than progressing.
+- The residue is mostly one shape: `illegal call argument type ...
+  Constant` (some `MatchSingleton`) at the AST class definitions in
+  `pyc_lib/ast.py`. It is the `SEND_ARGUMENT` on CreationSet-level
+  anonymous vars that first appears at passes 86-87 (13 -> 145) and never
+  leaves (136 at the end). Others: `python.py:591-593` (`p` and the
+  generator element untyped), the mixed `node.value` at `python.py:515-517`
+  and `graph.py:1039`, and `getattr` with a computed name at
+  `ast_utils.py:166`.
 
 **A 7-line repro of a deepcopy refusal (2026-12-21).** This predates
 226's changes: it failed the same way with both temporary switches on.

@@ -1471,6 +1471,10 @@ the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
    pass 89), and the run hit the pass cap at 103 with 1,007 errors. The
    measurements are in [226](226-a-constants-value-over-the-whole-ast-walk.md).
    `ungated3`'s 44 errors were a stall, not convergence.
+   With the formal-walk fix (2026-12-21, `ungated5`, 534c3685) the cascade
+   still fires at pass 89 but drains: 226 violations at the last pass
+   against 2,807, 116 error lines against 1,002. Still refused; details in
+   226.
 
 **Step 5 (optional): no CPython at run time.** pyc's own parser
 (`python.g`) emits the same serialization behind a primitive; the reader is
