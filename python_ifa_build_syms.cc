@@ -2613,24 +2613,12 @@ void gen_fun_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
     default_ret = new_sym(ast);
     if1_add_send_result(if1, placeholder_send, default_ret);
     placeholder_send->rvals.v[2]->is_fake = 1;
-    // issues/114: NO move into fn->ret here at all.
-    //
-    // `default_ret` must stay OPAQUE -- it is the condition of the
-    // never-taken branch below, and FA must not be able to fold that
-    // branch away, which is why it comes from a C call rather than a
-    // literal. That job is unchanged. But it used to be moved into
-    // fn->ret as well, and THAT pinned the generator's return type to
-    // int, which pinned __pyc_generator__'s whole value channel: a
-    // yielded tuple came back as a reinterpreted pointer.
-    //
-    // Nothing needs to be moved here now. fn->ret's type is the union
-    // of every LIVE def of it, and each `yield` moves its value in
-    // (build_if1) -- AVars accumulate per (Var, contour), not per
-    // path, so the branch reaching the reply "before the body runs"
-    // does not need its own def. Moving nil for that case merely put
-    // None back into the union, and a `{None, T}` receiver cannot
-    // dispatch a method even though it prints fine (measured:
-    // `None in gen()` aborted in __pyc_generator__::__contains__).
+    // The body returns the coroutine handle, an int. `default_ret` is what
+    // types it; it comes from a C call so that FA cannot fold it, here or as
+    // the condition of the never-taken branch below. What is YIELDED does
+    // not pass through fn->ret: each yield stores it in the generator
+    // object (gen_yield_store, issues/226).
+    if1_move(if1, &body, default_ret, fn->ret, ast);
     //
     // The reply's LIVENESS, which is the thing that genuinely
     // mattered, is still handled by the opaque branch below.

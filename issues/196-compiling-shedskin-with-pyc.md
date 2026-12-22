@@ -1478,6 +1478,17 @@ the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
    Routing late deepcopy copies (2026-12-21, `each2`) fixes 226's small
    deepcopy repros and changes nothing here: the repair never fires on
    shedskin, and the run is identical to `ungated5`.
+   Handing a copy back to its source's CreationSet (2026-12-22, `copysrc2`)
+   fixes 226's fed-back copy repros and leaves shedskin's 116 error lines as
+   they were; the pass cap ends the run before the repair gets a turn.
+   With `IFA_PASS_LIMIT=200` as well (`cap200`) the repair runs and every
+   Constant error goes: 101 violations, 23 error lines, 17 of them at
+   `python.py:591-593`. Still refused; details in 226.
+   The same cap without the hand-back (`cap200old`) ends at 3,439
+   violations and 517 error lines, so both are needed.
+   The errors at `python.py:591-593` come from a generator over an
+   always-empty list; fixed 2026-12-22 on a small repro (226), not yet
+   measured on shedskin.
 
 **Step 5 (optional): no CPython at run time.** pyc's own parser
 (`python.g`) emits the same serialization behind a primitive; the reader is

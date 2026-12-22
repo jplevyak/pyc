@@ -1568,12 +1568,14 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
           acc = r;
         }
         ast->rval = acc;
+        ctx.bool_vals.set_add(ast->rval);
         return 1;
       }
       PycAST *cls_ast = getAST(classes.n == 1 ? classes[0] : pos_args[1], ctx);
       ast->rval = new_sym(ast);
       if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("isinstance"), obj_ast->rval, cls_ast->rval,
                 ast->rval)->ast = ast;
+      ctx.bool_vals.set_add(ast->rval);
       return 1;
     }
   }
@@ -2717,59 +2719,25 @@ static void build_default_exprs(PyDAST *varargsl, PycCompiler &ctx) {
   ctx.scope_stack.add(inner);
 }
 
-// issues/114: contribute one yielded value's TYPE to the enclosing
-// generator's return type.
+// issues/226: a yield stores its value, and the fact that it was reached,
+// in the generator's own object (its hidden `retcell` formal, gen_retcell),
+// as `return X` stores `retval` and send(v) `sendval`. So the value channel
+// is typed by the yields that are live, per generator object. A generator
+// whose yields are all proven dead (it loops over an always-empty list)
+// leaves `yielded` the constant False, and __pyc_more__ folds with it.
 //
-// A plain `if1_move(yval, fn->ret)` does NOT work, and the reason is
-// worth stating: fn->ret is single-assignment-renamed, so sequential
-// yields KILL each other and the reply sees only the last def.
-// Measured -- a generator yielding (1,2), (3,4), (5,6) reported
-// `5 6` on all three iterations, and its emitted C returned one
-// record type rather than a union.
-//
-// Multiple `return` statements union correctly precisely because each
-// reaches the reply on its OWN path, so the join inserts a phi. Give
-// each yield the same shape: an opaque never-taken branch that moves
-// the value into fn->ret and jumps to the reply. The condition is the
-// generator's existing `_CG_generator_placeholder_return()` value
-// (build_syms), which FA cannot fold -- so both arms stay live and the
-// types union -- while at runtime it is always 0, so the branch is
-// never taken and the coroutine handle is never disturbed.
-static void gen_yield_type_contribution(Sym *yval, PycAST *ast, PycCompiler &ctx) {
+// Until 2026-12-22 the type travelled through the body's return type
+// (issues/114), which left the coroutine handle with no type at all in
+// that case. The body now returns the handle and nothing else.
+static void gen_yield_store(Sym *yval, PycAST *ast, PycCompiler &ctx) {
   if (!ctx.fun() || !ctx.fun()->is_generator) return;
-  Label *lret = ctx.lreturn();
-  if (!lret) return;
-  // Build this yield's OWN opaque value rather than reusing the single
-  // one gen_fun_pyda already makes per generator. That sharing looks
-  // free but cannot work: build_if1 is a POST-ORDER walk, so every
-  // yield in the body is visited before gen_fun_pyda runs on the
-  // enclosing PY_funcdef (python_ifa_build_if1.cc's PY_funcdef case
-  // recurses into the body, THEN calls it). Reading a value it stashes
-  // finds an empty map at every yield -- and since this whole function
-  // is the only thing that defines fn->ret for a generator now, that
-  // silently left the return type with ZERO reaching defs (bottom,
-  // reported as "expression has no type" and emitted as _CG_void_type).
-  PycSymbol *int_cls = make_PycSymbol(ctx, "int", PYC_USE);
-  Sym *type_arg = (int_cls && int_cls->sym) ? int_cls->sym : sym_int64;
-  Code *send = if1_send1(if1, &ast->code, ast);
-  if1_add_send_arg(if1, send, sym_primitive);
-  if1_add_send_arg(if1, send, sym___pyc_c_call__);
-  if1_add_send_arg(if1, send, type_arg);
-  if1_add_send_arg(if1, send, make_string("_CG_generator_placeholder_return"));
-  Sym *placeholder = new_sym(ast);
-  if1_add_send_result(if1, send, placeholder);
-  send->rvals.v[2]->is_fake = 1;
-  Sym *cond = new_sym(ast);
-  call_method(&ast->code, ast, placeholder, sym___pyc_to_bool__, cond, 0);
-  Code *ifc = if1_if_goto(if1, &ast->code, cond, ast);
-  Label *Lcontrib = if1_alloc_label(if1);
-  Label *Lfollow = if1_alloc_label(if1);
-  if1_if_label_true(if1, ifc, Lcontrib, ast);
-  if1_if_label_false(if1, ifc, Lfollow, ast);
-  if1_label(if1, &ast->code, ast, Lcontrib);
-  if1_move(if1, &ast->code, yval, ctx.fun()->ret, ast);
-  if1_goto(if1, &ast->code, lret)->ast = ast;
-  if1_label(if1, &ast->code, ast, Lfollow);
+  Sym *cell = ctx.gen_retcell.get(ctx.fun());
+  if (!cell)
+    fail("error line %d, internal: a yield has no generator object to store its value in (issues/226)", ctx.lineno);
+  if1_send(if1, &ast->code, 5, 1, sym_operator, cell, sym_setter, if1_make_symbol(if1, "nextval"), yval,
+           new_sym(ast))->ast = ast;
+  if1_send(if1, &ast->code, 5, 1, sym_operator, cell, sym_setter, if1_make_symbol(if1, "yielded"), sym_true,
+           new_sym(ast))->ast = ast;
 }
 
 // Read `obj.attr`'s value -- the exact "period" operator send
@@ -3872,8 +3840,7 @@ static void build_generator_wrapper(Sym *wrapper, Sym *body_fn, Sym *dispatch0, 
   // is created, because the body receives it (its hidden `retcell`
   // formal, gen_retcell) to store its return value in. Creating the
   // coroutine runs none of the body, so nothing reads it early; the
-  // handle and the yield-type sample are bound once the body call has
-  // produced them (__pyc_bind__).
+  // handle is bound once the body call has produced it (__pyc_bind__).
   Sym *retcell = ctx.gen_retcell.get(body_fn);
   if (!retcell) fail("error line %d, internal: generator has no return cell (issues/171)", ctx.lineno);
   Code *wbody = 0;
@@ -3912,17 +3879,8 @@ static void build_generator_wrapper(Sym *wrapper, Sym *body_fn, Sym *dispatch0, 
   }
   Sym *handle_result = new_sym(ast);
   if1_add_send_result(if1, call_send, handle_result);
-  // issues/114: `handle_result` does two unrelated jobs. Its runtime
-  // VALUE is the coroutine handle; its FA TYPE is the union of
-  // everything the body yields (gen_yield_type_contribution moves each
-  // yielded value into fn->ret), which is what tells __pyc_generator__
-  // what its value channel carries. Keeping both on one Sym breaks as
-  // soon as the type is a singleton constant -- `yield 1` and nothing
-  // else makes FA certain the call returns 1, so the caller inlines the
-  // literal and the handle is destroyed (see _CG_generator_handle,
-  // pyc_c_runtime.h). Split them: the handle travels through the opaque
-  // identity call below, typed `int`, and handle_result is passed on
-  // purely as a type sample.
+  // The body's return value is the coroutine handle. It passes through an
+  // opaque C call so that no constant can stand in for it (issues/114).
   int int_lvl = 0;
   PycSymbol *int_cls_ps = find_PycSymbol(ctx, cannonicalize_string("int"), &int_lvl);
   Sym *int_type = (int_cls_ps && int_cls_ps->sym) ? int_cls_ps->sym : sym_int64;
@@ -3938,7 +3896,7 @@ static void build_generator_wrapper(Sym *wrapper, Sym *body_fn, Sym *dispatch0, 
   hsend->rvals.v[2]->is_fake = 1;
   hsend->rvals.v[4]->is_fake = 1;
   Sym *bind_result = new_sym(ast);
-  call_method(&wbody, ast, gen_inst, make_symbol("__pyc_bind__"), bind_result, 2, opaque_handle, handle_result);
+  call_method(&wbody, ast, gen_inst, make_symbol("__pyc_bind__"), bind_result, 1, opaque_handle);
   if1_move(if1, &wbody, gen_inst, wrapper->ret, ast);
   if1_send(if1, &wbody, 4, 0, sym_primitive, sym_reply, wrapper->cont, wrapper->ret)->ast = ast;
   Vec<Sym *> was;
@@ -4841,6 +4799,15 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       ast->rval = new_sym(ast);
       Label *short_circuit_label = bool_ctx ? if1_alloc_label(if1) : nullptr;
       Label *end_label = ast->label[0];
+      // issues/226: outside a boolean context, an operand known to be a bool
+      // (is_boolean_expr, or an `isinstance` test, ctx.bool_vals) still has
+      // one possible value where it ends the expression: False for `and`,
+      // True for `or`. Moving that constant instead of the operand keeps
+      // `return isinstance(n, C) and isinstance(n.value, str)` False, not
+      // bool, in a contour where the first test is undecided and the second
+      // is False, so the caller's branch on it folds.
+      Label *const_label = nullptr;
+      bool all_bool = true;
       // ifa/216: a later operand runs only after this one, on its false edge
       // for `or` and its true edge for `and`, so it reuses this operand's
       // loads of a module variable as an `if`'s branch reuses its guard's
@@ -4862,10 +4829,13 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           t = new_sym(ast);
           call_method(&ast->code, ast, v->rval, sym___pyc_to_bool__, t, 0);
         }
-        if (!bool_ctx)
+        bool known_bool = !bool_ctx && (is_boolean_expr(n->children[i]) || ctx.bool_vals.set_in(v->rval));
+        if (!known_bool) all_bool = false;
+        if (known_bool && !const_label) const_label = if1_alloc_label(if1);
+        if (!bool_ctx && !known_bool)
           if1_move(if1, &ast->code, v->rval, ast->rval);
         Code *ifcode = if1_if_goto(if1, &ast->code, t, ast);
-        Label *target = bool_ctx ? short_circuit_label : end_label;
+        Label *target = bool_ctx ? short_circuit_label : known_bool ? const_label : end_label;
         if (is_and) {
           if1_if_label_false(if1, ifcode, target);
           if1_if_label_true(if1, ifcode, if1_label(if1, &ast->code, ast));
@@ -4892,6 +4862,13 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         if1_move(if1, &ast->code, is_and ? sym_false : sym_true, ast->rval, ast);
       } else {
         if1_move(if1, &ast->code, v->rval, ast->rval, ast);
+        if (const_label) {
+          if1_goto(if1, &ast->code, end_label);
+          if1_label(if1, &ast->code, ast, const_label);
+          if1_move(if1, &ast->code, is_and ? sym_false : sym_true, ast->rval, ast);
+        }
+        if (all_bool && (is_boolean_expr(n->children[nc - 1]) || ctx.bool_vals.set_in(v->rval)))
+          ctx.bool_vals.set_add(ast->rval);
       }
       if1_label(if1, &ast->code, ast, end_label);
       return 0;
@@ -5969,7 +5946,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         if1_gen(if1, &ast->code, val_ast->code);
         yval = val_ast->rval;
       }
-      gen_yield_type_contribution(yval, ast, ctx);
+      gen_yield_store(yval, ast, ctx);
       Sym *unused = new_sym(ast);
       Code *send = if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("yield"), yval, unused);
       send->ast = ast;
@@ -6464,7 +6441,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         if1_gen(if1, &ast->code, val_ast->code);
         yval = val_ast->rval;
       }
-      gen_yield_type_contribution(yval, ast, ctx);
+      gen_yield_store(yval, ast, ctx);
       Sym *yval_result = new_sym(ast);
       Code *send = if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("yield"), yval, yval_result);
       send->ast = ast;
@@ -6552,15 +6529,25 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       emit_exc_check(&ast->code, ast, ctx);
       ctx.try_stack.n--;
       if1_label(if1, &ast->code, ast, Lyield);
+      // issues/226: always true here at run time (next/send returned, so the
+      // sub-generator yielded). Where none of its yields is live the field is
+      // the constant False, and then neither is this re-yield.
+      Sym *sub_yielded = new_sym(ast);
+      if1_send(if1, &ast->code, 4, 1, sym_operator, sub, sym_period, if1_make_symbol(if1, "yielded"), sub_yielded)
+          ->ast = ast;
+      Code *yifc = if1_if_goto(if1, &ast->code, sub_yielded, ast);
+      Label *Lreyield = if1_alloc_label(if1);
+      if1_if_label_true(if1, yifc, Lreyield, ast);
+      if1_if_label_false(if1, yifc, Ldispatch, ast);
+      if1_label(if1, &ast->code, ast, Lreyield);
 
       // Fallthrough: .send() returned normally (no exception pending)
       // -- yield the delegated value out to OUR OWN caller, then feed
       // whatever THEY send back into the sub-generator next iteration.
       Sym *new_sent = new_sym(ast);
-      // issues/114: `yield from` re-yields the sub-generator's values,
-      // so it contributes exactly like a direct yield. Without it a
-      // generator whose only yields are delegated types as nothing.
-      gen_yield_type_contribution(val, ast, ctx);
+      // `yield from` re-yields the sub-generator's values, so it stores
+      // them exactly like a direct yield.
+      gen_yield_store(val, ast, ctx);
       Code *yfsend = if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("yield"), val, new_sent);
       yfsend->ast = ast;
       // issues/172: what our caller sent arrives in our own cell, as for a

@@ -519,10 +519,160 @@ copy.deepcopy(tree)` twice, then a walk) gives shedskin's errors at the same
 (Printing `k.v` instead is not a repro: the list's union of int, float and
 str is refused with no copy in the program.)
 
-**What a fix has to do.** A copy of a `K` holding an int is a `K` holding an
-int. Route 4's partition should hand such a creation point to the
-CreationSet that already has those types, instead of making a new one; then
-the copies stop being new receivers and the chain closes after one round.
-That decides by the deduced types, not by where the copy was made. Not
-tried yet. To check when it is: a copy whose field is later written with
-another type must still be separable.
+**Fix (2026-12-21, `copy_source_cs` in `fa.cc`).** A copy of a `K` holding an
+int is a `K` holding an int. When route 4's partition (`split_css_by_defs`)
+would give a group of creation points a new CreationSet, and each of them is
+a `P_prim_copy` whose operand holds one CreationSet of that sym, the group
+goes to that source CreationSet instead. Conditions, each found by a failure:
+
+- *Everything the copying contour stores in a field is already in that field
+  of the source*, compared without constants, and untagged values by sym.
+  Without this every `BinOp` whose children were copied went back to its
+  source, merging two trees the program keeps apart: `late_copies` and
+  `walk_isinstance` went from about 85 s to past their 600 s and 300 s
+  limits. Leaves go back first, parents once their children match.
+- *If only untagged values disagree and a higher stage acted, wait.* A new
+  `__deepcopy__` contour still reads the contour all scalars' copies share.
+  Deciding then made a new CreationSet, hence a new contour, whose scalars
+  were unsettled in turn.
+- *A CreationSet that took a copy back is not partitioned on that pass.* Its
+  types do not describe the newcomer yet, and it was put straight out again.
+
+This is not the deleted `PYC_CSDEFREUSE` (join any CreationSet with equal
+content; it broke sudoku5 and sunfish): only a copy, only to its own source.
+Nor the sharing that `fa_prims.cc` warns of at `P_prim_copy`: that one was
+done while types were flowing, this one at the split stage.
+
+A source CreationSet that must later be split from its copies is the one
+being partitioned then, and the copy is not handed back to it. No test shows
+this: three programs written for it (a copy whose field is then assigned
+another type, or appended to) are refused with and without the fix.
+
+| | before | after |
+| --- | --- | --- |
+| the program above | refused | 11 passes |
+| the same in a loop | refused | 16 passes |
+| `ast`, `tree = copy.deepcopy(tree)` once / twice, then a walk | refused | 43 / 42 passes |
+
+All `--strict` and as CPython. Tests: `tests/deepcopy_fed_back.py`,
+`tests/deepcopy_fed_back_loop.py`. C suite 684 passed, LLVM suite 692
+passed, 0 failed in both; corpus `check__default__e7fa3662+1d532daa` is
+identical in every column to `check__default__efbd7b83+351dc657`.
+
+**On shedskin it changes no error (`b`, run `copysrc2`, `each2`'s settings).**
+226 violations at the last pass and the same 116 error lines as `each2`,
+still refused. The stages are identical through pass 84. After that:
+
+- Route 4 hands back 2 groups of copies at pass 85 (one Constant, one
+  MatchSingleton) and 9 at pass 88 (5 and 4), and still makes 4 new
+  CreationSets for such copies at pass 85.
+- The five Constants handed back at pass 88 are taken out again at pass 89:
+  each source CreationSet is itself partitioned, its two creation points on
+  different assign sets (`cs=31344 KEY defs=2 groups=2`), and the copy gets a
+  new CreationSet after all. `took_copy` protects one pass only. Not
+  explained yet: which assign sets differ.
+- Route 4 makes no Constant or MatchSingleton CreationSet after pass 89.
+- `EDGE_REPAIR` never fires. Stage 1 acts on every pass from 87, with fewer
+  new EntrySets each time (191 at pass 87, 27 at 95, 1 at 100, 0 at 101), and
+  the pass cap ends the run at 103. The repair runs only when stage 1 is
+  idle, so it never had a turn.
+
+**With the pass cap raised, shedskin's Constant errors are gone (2026-12-22,
+`cap200`: `copysrc2` with `IFA_PASS_LIMIT=200`).** Still refused, 2 h 13 min.
+
+| | `copysrc2`, cap 100 | `cap200` |
+| --- | --- | --- |
+| violations, last pass | 226 | 101 |
+| error lines | 116 | 23 |
+| of them on Constant / MatchSingleton | 88 / 5 | 0 / 0 |
+
+- `EDGE_REPAIR` acts at passes 103, 108, 111 and 114, with 19, 12, 7 and 13
+  new EntrySets. Violations are 226 before each and 101 from pass 117 on.
+- Copies are still partitioned out until pass 116, so the copying did not
+  stop at pass 89 as `copysrc2` suggested. It stops after 116.
+- From pass 146 route 4 reports work on every pass and makes no contour,
+  until the loop stops at 159. That is churn, not convergence.
+
+**`copy_source_cs` is needed for it (control run `cap200old`, `each2`'s
+compiler, without it, at the same cap).**
+
+| cap 200 | without (`cap200old`) | with (`cap200`) |
+| --- | --- | --- |
+| `EDGE_REPAIR` passes | 103, 108, 111, 123, 136 | 103, 108, 111, 114 |
+| new EntrySets each | 23, 23, 23, 23, 23 | 19, 12, 7, 13 |
+| violations, last pass | 3,439 (pass 141) | 101 (pass 159) |
+| error lines | 517 | 23 |
+
+Without it every repair makes the same 23 EntrySets, route 4 gives the new
+copies 15 to 17 CreationSets on the next pass, and the violations are back
+at 226 when the repair next runs. Neither run reached the cap. The higher
+cap alone makes shedskin worse (116 to 517 error lines), and the fix alone
+changes nothing there: it takes both.
+
+The 23 error lines left are not this issue's shape:
+
+- 17 at shedskin's `python.py:591-593`: `element`, `p` and the generator's
+  `nextval` have no type, and int64 and closure are illegal arguments there;
+- `ast_utils.py:166` (2): a `getattr` name not known at compile time
+  (issues/219);
+- `python.py:515`, `:517` and `graph.py:1039`: a node mixed with the scalars;
+- `infer.py:2272`: no type.
+
+The default cap is 200 since 2026-12-22 (it was 100). Raising it
+changes nothing in the corpus: `check__IFA_PASS_LIMIT_200__e7fa3662+069bea86`
+is identical to the default arm in every column on 77 programs, and took as
+long (364 s against 360 s). What it costs is a slower refusal for a program
+that never converges.
+
+## The 17 errors at `python.py:591-593`: a generator that never yields (2026-12-22)
+
+```python
+if any(name in vars for vars in mv.current_with_vars if vars):
+```
+
+Only `cpp.py` appends to `current_with_vars`, and `phase1.py` never runs it,
+so the list is always empty and the generator never yields. Five lines
+reproduce it in a second: a `yield` in a loop over a list nothing is added
+to, and a `for` over the generator.
+
+**Mechanism.** For a list, the consumer's loop is dead, because
+`__list_iter__.__pyc_more__` folds on `len` being the constant 0 (ifa/175). A
+generator's `__pyc_more__` was `has_next`, a run-time bool, so its loop stayed
+live and read a value with no type. The coroutine handle had no type either:
+the body's return type doubled as the sample of what it yields.
+
+**Fix.** Each yield stores its value and `yielded = True` in the generator's
+own object (`gen_yield_store`), as `return X` stores `retval`. With no live
+yield, `yielded` stays the constant False and `__pyc_more__` folds. The body
+now returns the handle and nothing else, so the never-taken branch per yield
+and the type sample are gone. Test: `tests/generator_never_yields.py`.
+
+`:591` and `:592` read `mv.exc_names`, a dict, and `infer.py:2272` writes it.
+A never-written dict alone compiles, so whether those errors were a cascade
+of the generator's is not known until shedskin is run again.
+
+**Two older defects this exposed.** `tests/constant_value_isinstance.py`,
+which has no generator, began to fail. The committed compiler refused it too
+under 7 of 12 harmless paddings of the library (unused classes added, which
+only shift ids):
+
+- *A list asked as a set.* The untagged backtrack's `seed` filled `amb` with
+  `add`, and `n_amb` asked it `set_in`. Past a few members that is a hash
+  probe, so which `Constant`s counted as feeders followed `id % n`. It is a
+  set now, and all 12 paddings take the same path.
+- *`isinstance(n, C) and <False>` was `bool`.* That path was refused every
+  time: the value that ends an `and` at an undecided bool operand can only be
+  False, but the operand itself was moved. Outside a boolean context, an
+  operand known to be a bool now moves the constant (True for `or`). Test:
+  `tests/and_or_known_bool_value.py`.
+
+With both, the 12 paddings pass in 7 passes each, against 11 to 13 for the
+ones that passed before.
+
+**Measured.** Every `make test` gate passes. The warning text of
+`and_or_mixed_numeric_value` changed: it had named the line before the one
+that makes the bool. Corpus `check__default__e7fa3662+5024f187` against
+`+1d532daa`: every verdict, warning count and output identical on 77
+programs, +37 EntrySets, +228 CreationSets. A first sweep at the default
+`-j 16` lost sunfish, plcfrs and othello3 to rc 137 on the 29 GB box; alone
+each compiles as before, so it was redone at `-j 8`.
