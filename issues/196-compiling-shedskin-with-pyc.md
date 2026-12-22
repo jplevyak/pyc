@@ -1487,8 +1487,10 @@ the patch: `ast.unparse` (one `logger.debug` call in `infer.py`;
    The same cap without the hand-back (`cap200old`) ends at 3,439
    violations and 517 error lines, so both are needed.
    The errors at `python.py:591-593` come from a generator over an
-   always-empty list; fixed 2026-12-22 on a small repro (226), not yet
-   measured on shedskin.
+   always-empty list; fixed 2026-12-22 (226). On shedskin (`gen200`)
+   the generator's violations go (101 to 77 at pass 147), then the run
+   aborts at pass 149. The assertion reproduces with two copies of one
+   function, fixed the same day; `gen200b` repeats the run.
 
 **Step 5 (optional): no CPython at run time.** pyc's own parser
 (`python.g`) emits the same serialization behind a primitive; the reader is

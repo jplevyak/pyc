@@ -676,3 +676,44 @@ that makes the bool. Corpus `check__default__e7fa3662+5024f187` against
 programs, +37 EntrySets, +228 CreationSets. A first sweep at the default
 `-j 16` lost sunfish, plcfrs and othello3 to rc 137 on the 29 GB box; alone
 each compiles as before, so it was redone at `-j 8`.
+
+## On shedskin: the generator's errors go, then a crash (2026-12-22, `gen200`)
+
+Same environment and cap as `cap200`, with the generator fix. The run
+aborted at pass 149 on `partial_application`'s `cs->defs.n == 1`, so it has no
+error lines to compare. Its violations do compare, at pass 147:
+
+| | `cap200` | `gen200` |
+| --- | --- | --- |
+| violations | 101 | 77 |
+| `nextval`, `<genexpr>`, `any`, `__next__`, `__pyc_advance__` | 22 | 0 |
+| `visit` | 51 | 51 |
+| `__contains__` | 20 | 20 |
+
+So the generator's own violations are gone. `cap200`'s endless route 4 tail is
+too: route 4 is idle at pass 146, and the VIOLATION stage, which never ran in
+`cap200`, gets its first turn. It makes 58 EntrySets, violations go
+77, 154, 220, and the crash follows.
+
+**The crash.** Five lines reproduce the assertion:
+
+```python
+f = copy.deepcopy(g)     # g is a plain function
+h = copy.copy(g)
+print(f(1), h(2))
+```
+
+`P_prim_copy` made its result a creation point of the function's own sym.
+`application` takes a function CreationSet with defs for a closure, and two
+copies gave it two defs. One copy did not crash, but called something with no
+captured function: `expression has no type`. In CPython a function's copy is
+the function, and codegen already compiled it so; the analysis now flows the
+source's CreationSet. Test: `tests/copy_function.py`. Bound methods and
+classes are a separate gap, refused as before: [227](227-copying-a-bound-method-or-a-class.md).
+
+That this was the copy shedskin crashed on is inferred, not observed: the
+log does not name the CreationSet. `gen200b` repeats the run with the fix and
+prints it if the assertion fails again.
+
+Every `make test` gate passes. Corpus `check__default__d6a1895b+e5f76047`
+against `+5024f187`: identical in every column on 77 programs.
