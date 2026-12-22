@@ -454,17 +454,23 @@ which passes alone with its limit raised to 600 s). Corpus
 Every stage and violation-histogram line is identical to `ungated5`'s: 226
 violations, 116 error lines, still refused. `EDGE_REPAIR` never fired.
 
-- At pass 86 stage 1 is idle and the `SEND_ARGUMENT` violations are already
-  there (145, 131 of them on CreationSet-level anonymous vars), so the
-  repair ran and declined them all. Why is not yet known. Run `uncov1`
-  (a temporary probe that prints the filters of each edge at such a site,
-  passes 84 on) is to answer it.
+- *Corrected the same day by the probe run `uncov1`:* the repair never got a
+  turn at passes 85-86. Stage 0 (`reroute_uncovered_edges`) acted there,
+  which skips stage 1 and the repair with it (no `TYPE_CONFL` line is
+  printed for those passes). Route 4 runs all the same, because
+  `PYC_CSOWNER_DEFS1_UNGATED=1` ungates it, and it adds CreationSets.
+- The sites are the repair's case. At pass 86, 134 sites, nearly all the
+  element call in `list.__deepcopy__`: the match's filter admits the missing
+  Constants (or MatchSingletons), and the parts' one-CreationSet filters
+  leave them out. 12 sites at pass 85, 134 at 86, 133 at 87 and 88.
 - From pass 87 to the cap, stage 1 acts on every pass, so the repair has no
   turn. It is starved by stage 1 as it was by stage 5's gate.
-- Contrast run `repair0` (repair at the start of every pass, lumped): it
-  also found nothing at pass 86, then acted on every other pass from 87 to
-  101, and ended with 1,001 error lines. Running it ahead of stage 1 is not
-  the answer in that form.
+- Contrast run `repair0` (repair ahead of stage 1, lumped): first acted at
+  pass 87, then on every other pass to 101, and ended with 1,001 error lines.
 
-So shedskin's `illegal call argument ... Constant` has the same message as
-the repros, but the repros do not reproduce its cause.
+So the cause is the repros' and the schedule is not: on the repros stage 0
+never acts. Two placements are being measured on shedskin with a temporary
+switch: `when1` repairs also on a pass where stage 0 acted, `when2` on every
+pass ahead of stage 1, both with one part per newcomer. On the repros both
+give 0 errors and 0 warnings (`when2` takes more passes: 45 against 32, 31
+against 28).
