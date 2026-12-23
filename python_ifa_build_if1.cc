@@ -1560,6 +1560,18 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       return 1;
     }
   }
+  // issues/234: issubclass, one send per site for the same reason.
+  if (f && pos_args.n == 2 && f->name && !strcmp(f->name, "issubclass")) {
+    PycSymbol *issubclass_sym = make_PycSymbol(ctx, "issubclass", PYC_USE);
+    if (issubclass_sym && f == issubclass_sym->sym) {
+      PycAST *c_ast = getAST(pos_args[0], ctx);
+      ast->rval = new_sym(ast);
+      if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("issubclass"), c_ast->rval,
+               getAST(pos_args[1], ctx)->rval, ast->rval)->ast = ast;
+      ctx.bool_vals.set_add(ast->rval);
+      return 1;
+    }
+  }
   if (f && pos_args.n == 2 && f->name && !strcmp(f->name, "isinstance")) {
     PycSymbol *isinstance_sym = make_PycSymbol(ctx, "isinstance", PYC_USE);
     if (isinstance_sym && f == isinstance_sym->sym) {
@@ -2873,6 +2885,36 @@ static void gen_yield_store(Sym *yval, PycAST *ast, PycCompiler &ctx) {
            new_sym(ast))->ast = ast;
 }
 
+// Suspend at a yield, and on resuming raise what `throw(e)` left in the
+// generator's object, if it did. That field is typed per generator, as
+// `sendval` is: one nothing is thrown into has the constant None there, and
+// the test and the raise fold away. A `yield from` passes *thrown and raises
+// nothing itself: the exception goes to its sub-generator first.
+static void gen_suspend(Sym *yval, PycAST *ast, PycCompiler &ctx, Sym **thrown = nullptr, Label **Lthrown = nullptr) {
+  if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("yield"), yval, new_sym(ast))->ast = ast;
+  Sym *cell = ctx.fun() && ctx.fun()->is_generator ? ctx.gen_retcell.get(ctx.fun()) : nullptr;
+  if (!cell) return;
+  Sym *t = new_sym(ast), *none = new_sym(ast);
+  if1_send(if1, &ast->code, 4, 1, sym_operator, cell, sym_period, if1_make_symbol(if1, "thrown"), t)->ast = ast;
+  if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("isinstance"), t, sym_nil_type, none)->ast = ast;
+  Code *ifc = if1_if_goto(if1, &ast->code, none, ast);
+  Label *Lraise = if1_alloc_label(if1), *Lresume = if1_alloc_label(if1);
+  if1_if_label_true(if1, ifc, Lresume, ast);
+  if1_if_label_false(if1, ifc, Lraise, ast);
+  if1_label(if1, &ast->code, ast, Lraise);
+  if1_send(if1, &ast->code, 5, 1, sym_operator, cell, sym_setter, if1_make_symbol(if1, "thrown"), sym_nil,
+           new_sym(ast))->ast = ast;
+  if (thrown) {
+    *thrown = t;
+    *Lthrown = if1_alloc_label(if1);
+    if1_goto(if1, &ast->code, *Lthrown)->ast = ast;
+  } else {
+    if1_move(if1, &ast->code, t, exc_slot(ctx), ast);
+    goto_exc_target(&ast->code, ast, ctx, exc_transfer_target(ctx));
+  }
+  if1_label(if1, &ast->code, ast, Lresume);
+}
+
 // Read `obj.attr`'s value -- the exact "period" operator send
 // PY_power's own PY_attribute trailer handling emits when flushing a
 // pending member access (see build_if1_pyda's PY_power case), just
@@ -3821,6 +3863,89 @@ static void build_if1_assign_target(PyDAST *tgt, PycAST *v, PycAST *ast, PycComp
   emit_assign_to_target(tgt, v->rval, &ast->code, ast, ctx);
 }
 
+// `cm.__exit__(type(exc), exc, None)`, or with three Nones when no exception
+// is pending, and the check that an exception from __exit__ itself needs.
+// The traceback is always None: pyc has no traceback objects.
+static void emit_with_exit(Code **code, PycAST *ast, PycCompiler &ctx, Sym *cm, Sym *exc, Sym *result) {
+  Sym *type = sym_nil;
+  if (exc) {
+    type = new_sym(ast);
+    if1_send(if1, code, 3, 1, sym_primitive, make_symbol("typeof"), exc, type)->ast = ast;
+  }
+  call_method(code, ast, cm, make_symbol("__exit__"), result, 3, type, exc ? exc : sym_nil, sym_nil);
+  emit_exc_check(code, ast, ctx);
+}
+
+// `return`, `break` and `continue` leave the `with` and `try ... finally`
+// statements they are in, the innermost first: those of this function, and
+// for the last two only those inside the loop. An exception from one __exit__
+// is raised in what encloses that `with`. A `finally` suite is one piece of
+// code whatever way it is reached, so the rest of the leaving waits on its
+// far side (emit_finally), and `how` says that it is due.
+enum { LEAVE_RETURN, LEAVE_BREAK, LEAVE_CONTINUE };
+static cchar *leave_class[] = {"__pyc_leave_return__", "__pyc_leave_break__", "__pyc_leave_continue__"};
+static cchar *leave_value[] = {"__pyc_leaving_return__", "__pyc_leaving_break__", "__pyc_leaving_continue__"};
+
+static void emit_leave(Code **code, PycAST *ast, PycCompiler &ctx, int kind, Label *target) {
+  int tries = ctx.try_stack.n;
+  for (int i = ctx.with_stack.n - 1; i >= 0; i--) {
+    WithCleanup &w = ctx.with_stack[i];
+    if (w.fun != ctx.fun() || (kind != LEAVE_RETURN && w.loop_depth < ctx.loop_depth)) break;
+    ctx.try_stack.n = w.try_depth;
+    if (w.finally) {
+      w.leave_to[kind] = target;
+      Sym *value = new_sym(ast);
+      Code *send = if1_send1(if1, code, ast);
+      if1_add_send_arg(if1, send, resolve_global_class(leave_value[kind], ctx));
+      if1_add_send_result(if1, send, value);
+      if1_move(if1, code, value, w.how, ast);
+      target = w.finally;
+      break;
+    }
+    emit_with_exit(code, ast, ctx, w.cm_rval, nullptr, new_sym(ast));
+  }
+  ctx.try_stack.n = tries;
+  if1_goto(if1, code, target)->ast = ast;
+}
+
+// A `finally` suite and what follows it. `w.how` is None when the statement
+// ended normally, else the exception passing through or the value for the
+// `return`, `break` or `continue`. It is one variable, told apart by class, so
+// the analysis sees which of them happen: after `try: return f()` the code
+// below the statement is dead, and does not add a None to the result.
+//
+// The suite runs with no exception pending. One left in the slot was taken
+// by the check after the suite's first call that can raise for the call's own,
+// and the rest of the suite did not run. An exception, `return`, `break` or
+// `continue` of the suite's own replaces what was due, as in CPython.
+static void emit_finally(PyDAST *suite, PycAST *ast, PycCompiler &ctx, WithCleanup &w, Label *outer) {
+  if1_label(if1, &ast->code, ast, w.finally);
+  build_if1_pyda(suite, ctx);
+  if1_gen(if1, &ast->code, getAST(suite, ctx)->code);
+  auto test = [&](Sym *cls, Label *yes) {
+    Sym *is = new_sym(ast);
+    if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("isinstance"), w.how, cls, is)->ast = ast;
+    Code *ifc = if1_if_goto(if1, &ast->code, is, ast);
+    Label *no = if1_alloc_label(if1);
+    if1_if_label_true(if1, ifc, yes, ast);
+    if1_if_label_false(if1, ifc, no, ast);
+    return no;
+  };
+  for (int k = 0; k < 3; k++) {
+    if (!w.leave_to[k]) continue;
+    Label *yes = if1_alloc_label(if1), *no = test(resolve_global_class(leave_class[k], ctx), yes);
+    if1_label(if1, &ast->code, ast, yes);
+    emit_leave(&ast->code, ast, ctx, k, w.leave_to[k]);
+    if1_label(if1, &ast->code, ast, no);
+  }
+  if (!outer) return;
+  Label *Ldone = if1_alloc_label(if1), *Lraise = test(sym_nil_type, Ldone);
+  if1_label(if1, &ast->code, ast, Lraise);
+  if1_move(if1, &ast->code, w.how, exc_slot(ctx), ast);
+  goto_exc_target(&ast->code, ast, ctx, outer);
+  if1_label(if1, &ast->code, ast, Ldone);
+}
+
 static void build_if1_with_items(PyDAST *stmt_node, int item_idx, PycCompiler &ctx, PycAST *ast) {
   if (item_idx == stmt_node->children.n - 1) {
     PyDAST *body_node = stmt_node->children[item_idx];
@@ -3839,6 +3964,7 @@ static void build_if1_with_items(PyDAST *stmt_node, int item_idx, PycCompiler &c
   
   Sym *enter_val = new_sym(ast);
   call_method(&ast->code, ast, cm->rval, make_symbol("__enter__"), enter_val, 0);
+  emit_exc_check(&ast->code, ast, ctx);
   
   if (item_node->children.n == 2) {
     PyDAST *tgt = item_node->children[1];
@@ -3862,41 +3988,41 @@ static void build_if1_with_items(PyDAST *stmt_node, int item_idx, PycCompiler &c
   //   try:
   //     BODY
   //   except BaseException as e:
-  //     if not EXPR.__exit__(None, e, None): raise
+  //     if not EXPR.__exit__(type(e), e, None): raise
   //   else:
   //     EXPR.__exit__(None, None, None)
   // -- built directly via IF1 primitives rather than literal AST
   // synthesis (this codebase has no AST-to-AST desugaring precedent;
   // issue 014's `yield from` established the same direct-construction
   // pattern for an equivalent try/except-shaped desugaring).
-  // Deliberately out of scope: `type`/`traceback` are always sym_nil
-  // (pyc's exception model has no type()-of-instance or traceback
-  // object to pass -- only `value` carries the real exception, the
-  // one piece every practical `__exit__` actually inspects); and
-  // __exit__ itself raising is not specially chained here, same as
-  // the pre-existing normal-completion call just below never checked
-  // that either.
   Label *Ldispatch = if1_alloc_label(if1);
   Label *Ldone = if1_alloc_label(if1);
 
-  ctx.with_stack.add(WithCleanup{cm->rval, ctx.loop_depth});
+  ctx.with_stack.add(WithCleanup{cm->rval, ctx.loop_depth, ctx.fun(), ctx.try_stack.n});
   ctx.try_stack.add(PycTryFrame{Ldispatch, ctx.fun()});
   build_if1_with_items(stmt_node, item_idx + 1, ctx, ast);
   ctx.try_stack.n--;
   ctx.with_stack.n--;
 
   // Normal completion (body/nested items ran with no exception
-  // pending) -- the original unconditional __exit__ call, unchanged.
-  Sym *exit_val = new_sym(ast);
-  call_method(&ast->code, ast, cm->rval, make_symbol("__exit__"), exit_val, 3, sym_nil, sym_nil, sym_nil);
+  // pending).
+  emit_with_exit(&ast->code, ast, ctx, cm->rval, nullptr, new_sym(ast));
   if1_goto(if1, &ast->code, Ldone)->ast = ast;
 
   if1_label(if1, &ast->code, ast, Ldispatch);
   Sym *exc = new_sym(ast);
   if1_move(if1, &ast->code, exc_slot(ctx), exc, ast);
   if1_move(if1, &ast->code, sym_nil, exc_slot(ctx), ast);
+  // Always so. The test is for the analysis: the slot's type has None in
+  // it, and None has no class for type(exc) to give.
+  Sym *is_exc = build_isinstance_call(exc, resolve_global_class("BaseException", ctx), &ast->code, ast, ctx);
+  Code *pending = if1_if_goto(if1, &ast->code, is_exc, ast);
+  Label *Lpending = if1_alloc_label(if1);
+  if1_if_label_true(if1, pending, Lpending, ast);
+  if1_if_label_false(if1, pending, Ldone, ast);
+  if1_label(if1, &ast->code, ast, Lpending);
   Sym *suppress_raw = new_sym(ast);
-  call_method(&ast->code, ast, cm->rval, make_symbol("__exit__"), suppress_raw, 3, sym_nil, exc, sym_nil);
+  emit_with_exit(&ast->code, ast, ctx, cm->rval, exc, suppress_raw);
   Sym *suppress_bool = new_sym(ast);
   call_method(&ast->code, ast, suppress_raw, sym___pyc_to_bool__, suppress_bool, 0);
   Label *Lpropagate = if1_alloc_label(if1);
@@ -4549,13 +4675,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // The return VALUE does not travel through fn->ret at all for a
       // wrapped generator (issues/171 #7): see gen_retcell above.
       
-      // Emit cleanups for all active with statements in this function
-      for (int i = ctx.with_stack.n - 1; i >= 0; i--) {
-        Sym *exit_val = new_sym(ast);
-        call_method(&ast->code, ast, ctx.with_stack[i].cm_rval, make_symbol("__exit__"), exit_val, 3, sym_nil, sym_nil, sym_nil);
-      }
-      
-      if1_goto(if1, &ast->code, ast->label[0])->ast = ast;
+      emit_leave(&ast->code, ast, ctx, LEAVE_RETURN, ast->label[0]);
       return 0;
     }
 
@@ -4865,13 +4985,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
 
     case PY_break_stmt:
     case PY_continue_stmt: {
-      // Emit cleanups for active with statements within this loop
-      for (int i = ctx.with_stack.n - 1; i >= 0; i--) {
-        if (ctx.with_stack[i].loop_depth < ctx.loop_depth) break; // Exited the loop's bounds
-        Sym *exit_val = new_sym(ast);
-        call_method(&ast->code, ast, ctx.with_stack[i].cm_rval, make_symbol("__exit__"), exit_val, 3, sym_nil, sym_nil, sym_nil);
-      }
-      if1_goto(if1, &ast->code, ast->label[0])->ast = ast;
+      emit_leave(&ast->code, ast, ctx, n->kind == PY_break_stmt ? LEAVE_BREAK : LEAVE_CONTINUE, ast->label[0]);
       return 0;
     }
 
@@ -6088,9 +6202,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         yval = val_ast->rval;
       }
       gen_yield_store(yval, ast, ctx);
-      Sym *unused = new_sym(ast);
-      Code *send = if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("yield"), yval, unused);
-      send->ast = ast;
+      gen_suspend(yval, ast, ctx);
       return 0;
     }
 
@@ -6236,7 +6348,22 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // normal-completion exit at all.
       bool has_finally = finallyc && finallyc->children.n;
       Label *Lresume = if1_alloc_label(if1);
-      Label *Ldispatch = handlers.n ? if1_alloc_label(if1) : Lresume;
+      // With a finally, an exception nothing here catches goes to Lunwind,
+      // which hands it to the suite at Lresume (emit_finally).
+      Label *Lunwind = has_finally ? if1_alloc_label(if1) : nullptr;
+      Label *finally_outer = has_finally && !ctx.is_builtin() && pyc_program_has_raise ? exc_transfer_target(ctx) : nullptr;
+      Sym *how = has_finally ? new_sym(ast) : nullptr;
+      auto resume = [&]() {
+        if (how) if1_move(if1, &ast->code, sym_nil, how, ast);
+        if1_goto(if1, &ast->code, Lresume);
+      };
+      if (has_finally) {
+        WithCleanup w{nullptr, ctx.loop_depth, ctx.fun(), ctx.try_stack.n};
+        w.finally = Lresume;
+        w.how = how;
+        ctx.with_stack.add(w);
+      }
+      Label *Ldispatch = handlers.n ? if1_alloc_label(if1) : has_finally ? Lunwind : Lresume;
       ctx.try_stack.add(PycTryFrame{Ldispatch, ctx.fun()});
       build_if1_pyda(body, ctx);
       ctx.try_stack.n--;
@@ -6258,7 +6385,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // here, so it can't be skipped the way the dead-in-practice
       // unmatched-dispatch edge can.
       Label *escape = has_finally ? nullptr : exc_transfer_target(ctx);
-      Label *raise_in_clause_target = has_finally || !escape ? Lresume : escape;
+      Label *raise_in_clause_target = has_finally ? Lunwind : escape ? escape : Lresume;
       if (elsec && elsec->children.n) {
         PyDAST *blk = elsec->children.last();
         ctx.try_stack.add(PycTryFrame{raise_in_clause_target, ctx.fun()});
@@ -6268,7 +6395,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       }
       bool ended_bare = false;
       if (handlers.n) {
-        if1_goto(if1, &ast->code, Lresume);
+        resume();
         if1_label(if1, &ast->code, ast, Ldispatch);
         Sym *t = new_sym(ast);
         if1_move(if1, &ast->code, exc_slot(ctx), t, ast);
@@ -6330,7 +6457,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           build_if1_pyda(hbody, ctx);
           ctx.try_stack.n--;
           if1_gen(if1, &ast->code, getAST(hbody, ctx)->code);
-          if1_goto(if1, &ast->code, Lresume);
+          resume();
           if (Lnext) if1_label(if1, &ast->code, ast, Lnext);
           if (bare) { ended_bare = true; break; }  // matches everything; later clauses dead
         }
@@ -6343,13 +6470,38 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         // slot still set, which is exactly what the post-finally
         // check below is for).
         if (!ended_bare && escape) goto_exc_target(&ast->code, ast, ctx, escape);
+        if (!ended_bare && has_finally) if1_goto(if1, &ast->code, Lunwind);
+      }
+      if (has_finally) {
+        if (!handlers.n) resume();
+        if1_label(if1, &ast->code, ast, Lunwind);
+        if (finally_outer) {
+          // Always an exception. The test is for the analysis: the slot's
+          // type has None in it, which `how` must have only when the
+          // statement ended normally.
+          Sym *exc = new_sym(ast);
+          if1_move(if1, &ast->code, exc_slot(ctx), exc, ast);
+          Sym *is = new_sym(ast);
+          if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("isinstance"), exc,
+                   resolve_global_class("BaseException", ctx), is)->ast = ast;
+          Code *ifc = if1_if_goto(if1, &ast->code, is, ast);
+          Label *yes = if1_alloc_label(if1), *no = if1_alloc_label(if1);
+          if1_if_label_true(if1, ifc, yes, ast);
+          if1_if_label_false(if1, ifc, no, ast);
+          if1_label(if1, &ast->code, ast, no);
+          goto_exc_target(&ast->code, ast, ctx, finally_outer);
+          if1_label(if1, &ast->code, ast, yes);
+          if1_move(if1, &ast->code, sym_nil, exc_slot(ctx), ast);
+          if1_move(if1, &ast->code, exc, how, ast);
+          if1_goto(if1, &ast->code, Lresume);
+        } else
+          resume();
+        WithCleanup w = ctx.with_stack.last();
+        ctx.with_stack.n--;
+        emit_finally(finallyc->children.last(), ast, ctx, w, finally_outer);
+        return 0;
       }
       if1_label(if1, &ast->code, ast, Lresume);
-      if (has_finally) {
-        PyDAST *blk = finallyc->children.last();
-        build_if1_pyda(blk, ctx);  // finally's own exceptions -> outer
-        if1_gen(if1, &ast->code, getAST(blk, ctx)->code);
-      }
       // NOT skippable just because the unmatched-dispatch edge was
       // rerouted above: a handler body (or else-clause) can ITSELF
       // raise -- including a bare re-raise, which targets exactly
@@ -6577,10 +6729,8 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         yval = val_ast->rval;
       }
       gen_yield_store(yval, ast, ctx);
+      gen_suspend(yval, ast, ctx);
       Sym *yval_result = new_sym(ast);
-      Code *send = if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("yield"), yval, yval_result);
-      send->ast = ast;
-      yval_result = new_sym(ast);
       if1_send(if1, &ast->code, 4, 1, sym_operator, sendcell, sym_period, if1_make_symbol(if1, "sendval"), yval_result)
           ->ast = ast;
       ast->rval = yval_result;
@@ -6679,19 +6829,30 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // Fallthrough: .send() returned normally (no exception pending)
       // -- yield the delegated value out to OUR OWN caller, then feed
       // whatever THEY send back into the sub-generator next iteration.
-      Sym *new_sent = new_sym(ast);
       // `yield from` re-yields the sub-generator's values, so it stores
       // them exactly like a direct yield.
       gen_yield_store(val, ast, ctx);
-      Code *yfsend = if1_send(if1, &ast->code, 3, 1, sym_primitive, make_symbol("yield"), val, new_sent);
-      yfsend->ast = ast;
+      Sym *thrown = nullptr;
+      Label *Lthrown = nullptr;
+      gen_suspend(val, ast, ctx, &thrown, &Lthrown);
       // issues/172: what our caller sent arrives in our own cell, as for a
       // plain `x = yield v` (PY_yield_expr).
-      new_sent = new_sym(ast);
+      Sym *new_sent = new_sym(ast);
       if1_send(if1, &ast->code, 4, 1, sym_operator, sendcell, sym_period, if1_make_symbol(if1, "sendval"), new_sent)
           ->ast = ast;
       if1_move(if1, &ast->code, new_sent, sent, ast);
       if1_goto(if1, &ast->code, Lloop)->ast = ast;
+
+      // What is thrown into this generator while it delegates is thrown into
+      // the sub-generator, which may yield again, return or raise.
+      if (Lthrown) {
+        if1_label(if1, &ast->code, ast, Lthrown);
+        ctx.try_stack.add(PycTryFrame{Ldispatch, ctx.fun()});
+        call_method(&ast->code, ast, sub, make_symbol("__pyc_delegate_throw__"), val, 1, thrown);
+        emit_exc_check(&ast->code, ast, ctx);
+        ctx.try_stack.n--;
+        if1_goto(if1, &ast->code, Lyield)->ast = ast;
+      }
 
       if1_label(if1, &ast->code, ast, Ldispatch);
       Sym *exc = new_sym(ast);

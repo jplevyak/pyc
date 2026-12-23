@@ -1,0 +1,11 @@
+True True False False
+False False True True
+False False True True
+True False
+False True True False
+True False True False
+True True True False
+False True False True True
+False True False ValueError
+True True True KeyError
+True True False IndexError

@@ -51,6 +51,26 @@ class SystemExit(BaseException):
 class KeyboardInterrupt(BaseException):
   pass
 
+class GeneratorExit(BaseException):
+  # What a generator's close() raises at the yield it is paused at.
+  pass
+
+# What a `finally` suite is reached with when a `return`, `break` or `continue`
+# is leaving the statement (emit_leave, python_ifa_build_if1.cc): one variable
+# holds one of these, the exception passing through, or None. Never raised.
+class __pyc_leave_return__(BaseException):
+  pass
+class __pyc_leave_break__(BaseException):
+  pass
+class __pyc_leave_continue__(BaseException):
+  pass
+def __pyc_leaving_return__():
+  return __pyc_leave_return__()
+def __pyc_leaving_break__():
+  return __pyc_leave_break__()
+def __pyc_leaving_continue__():
+  return __pyc_leave_continue__()
+
 class StopIteration(Exception):
   # issues/014: carries a generator's `return value`. issues/171 #7:
   # None by default, as in CPython -- a bare/fall-through generator exit

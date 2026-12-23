@@ -66,8 +66,16 @@ bool pyc_record_send_none_cells();
 // -- PycCompiler: combines PycCallbacks + former PycContext state --
 
 struct WithCleanup {
-  Sym *cm_rval;
+  Sym *cm_rval;  // null for a `try` with a `finally`
   int loop_depth;
+  Sym *fun;       // the function the statement is in: a def in its body is not
+  int try_depth;  // try_stack.n outside the statement
+  // A `finally`: where its suite is, the variable that says how the
+  // statement is being left (python_ifa_build_if1.cc, emit_leave), and where
+  // the `return`, `break` or `continue` that leaves it goes on to.
+  Label *finally = nullptr;
+  Sym *how = nullptr;
+  Label *leave_to[3] = {nullptr, nullptr, nullptr};
 };
 
 // issue 011 (exception handling, option C): a lexically-enclosing

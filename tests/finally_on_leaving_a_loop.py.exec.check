@@ -1,0 +1,23 @@
+fin 3
+7
+[0, 0, 100, -1, 100, 5, -5, 100, 100]
+exit True
+mid
+exit True
+exit True
+mid
+exit True
+early late
+k 12
+k zz
+11
+m2
+broke
+gf 0
+gf 1
+gf 2
+gen end
+[0, 2]
+n 1
+e 1
+e 2

@@ -77,6 +77,13 @@ class __pyc_generator__:
   # would read a value nobody yields is dead. The same job `n != 0` does in
   # __list_iter__ (ifa/175).
   yielded = False
+  # What throw(e) raises at the yield the body is paused at: the body reads
+  # it when it resumes (gen_suspend, python_ifa_build_if1.cc) and sets it
+  # back to None. Nothing else writes it, so for a generator nothing throws
+  # into it is the constant None and the body has no test.
+  thrown = None
+  # close(), or throw() before the first next(): the body never runs again.
+  closed = False
   def __init__(self):
     # issues/171 #7: nothing to do yet. The wrapper creates this object
     # BEFORE the coroutine body, which receives it to store into; the
@@ -100,6 +107,8 @@ class __pyc_generator__:
     # issues/172: a resume by next() delivers None to the paused yield
     # (__pyc_resume_none__, python_ifa_main.cc, for why it is not a plain
     # None: the priming next() delivers nothing).
+    if self.closed:
+      return
     self.sendval = __pyc_primitive__(__pyc_symbol__("__pyc_resume_none__"), self, self.sendval)
     self.has_next = __pyc_c_call__(bool, "_CG_generator_advance", int, self.handle)
   def __pyc_more__(self):
@@ -149,7 +158,38 @@ class __pyc_generator__:
     # issues/172: the paused `x = yield` reads `value` from this object's
     # `sendval` (PY_yield_expr, python_ifa_build_if1.cc), so it is typed
     # per generator rather than carried through the coroutine as an int.
-    self.sendval = value
-    self.has_next = __pyc_c_call__(bool, "_CG_generator_advance", int, self.handle)
     self.primed = False
+    if not self.closed:
+      self.sendval = value
+      self.has_next = __pyc_c_call__(bool, "_CG_generator_advance", int, self.handle)
     return self.__pyc_take__()
+  def throw(self, e):
+    # has_next: paused at a yield. If it is not, the body has not started or
+    # has ended, and e is raised here.
+    self.primed = False
+    if not self.has_next:
+      self.closed = True
+      raise e
+    self.thrown = e
+    self.has_next = __pyc_c_call__(bool, "_CG_generator_advance", int, self.handle)
+    return self.__pyc_take__()
+  def close(self):
+    global __pyc_exc__
+    self.primed = False
+    if self.has_next:
+      self.thrown = GeneratorExit()
+      self.has_next = __pyc_c_call__(bool, "_CG_generator_advance", int, self.handle)
+      if self.has_next:
+        raise RuntimeError("generator ignored GeneratorExit")
+      if __pyc_exc__ is not None:
+        if not isinstance(__pyc_exc__, (GeneratorExit, StopIteration)):
+          raise __pyc_exc__
+        __pyc_exc__ = None
+    self.closed = True
+  def __pyc_delegate_throw__(self, e):
+    # What is thrown into a generator paused at `yield from self`.
+    if isinstance(e, GeneratorExit):
+      self.close()
+      if __pyc_exc__ is None:
+        raise e
+    return self.throw(e)

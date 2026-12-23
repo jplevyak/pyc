@@ -1,0 +1,3 @@
+['begin 1', 'work', 'commit', 'begin 2', 'rollback', 'seen']
+4 5
+['begin 1', 'work', 'commit', 'begin 2', 'rollback', 'seen', 'begin 4', 'begin 5', 'commit', 'commit']

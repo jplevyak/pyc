@@ -1,0 +1,15 @@
+in 1
+1
+out 1 KeyError
+after with
+in 2
+2
+out 2 GeneratorExit
+in 1
+1
+out 1 True
+after with
+in 2
+2
+out 2 True
+3

@@ -1,0 +1,22 @@
+enter 1
+enter 2
+exit 2 None
+enter 2
+exit 2 None
+exit 1 None
+6
+enter 3
+enter 9
+exit 9 None
+exit 3 nine
+K nine
+enter 4
+enter 9
+exit 9 None
+exit 4 nine
+K nine
+enter 5
+enter 9
+exit 9 lost
+exit 5 nine
+K nine

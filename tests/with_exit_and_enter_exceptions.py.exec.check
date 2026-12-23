@@ -1,0 +1,20 @@
+body 0
+commit None
+after 0
+body 0
+rollback RuntimeError body
+caught R body
+caught V enter
+caught V enter
+body 2
+commit None
+caught K exit
+body 2
+rollback RuntimeError body
+caught K exit
+body 3
+commit None
+after 3
+body 3
+rollback RuntimeError body
+after 3

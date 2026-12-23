@@ -74,7 +74,7 @@ struct Binds {
 
 struct Env {
   cchar *filename = nullptr;
-  Binds typing, dc, en, ft, op, co, tf, os, abc;
+  Binds typing, dc, en, ft, op, co, tf, os, abc, cl, sys;
 };
 
 [[noreturn]] void err(PyDAST *at, const char *f, ...) __attribute__((format(printf, 2, 3)));
@@ -1502,6 +1502,8 @@ Env module_env(PyDAST *mod, cchar *filename) {
       scan_import(env.tf, "tempfile", st);
       scan_import(env.os, "os", st);
       scan_import(env.abc, "abc", st);
+      scan_import(env.cl, "contextlib", st);
+      scan_import(env.sys, "sys", st);
     }
   return env;
 }
@@ -1750,6 +1752,21 @@ void lower_abc(Env &env, PyDAST *n) {
   for (PyDAST *c : n->children) lower_abc(env, c);
 }
 
+// Put generated statements at the top of a module.
+void prepend_statements(PyDAST *mod, const std::string &text, cchar *filename) {
+  PyDAST *g = dparse_python_buf_to_ast("<generated>", text.c_str(), (int)text.size());
+  if (!g) fail("internal error: generated code does not parse (%s)", filename);
+  set_origin(g, filename, 1);
+  Vec<PyDAST *> all;
+  for (PyDAST *c : g->children) all.add(c);
+  for (PyDAST *c : mod->children) all.add(c);
+  mod->children.clear();
+  for (PyDAST *c : all) {
+    mod->add(c);
+    c->parent = mod;
+  }
+}
+
 // A file is text or binary by its mode, which decides the type `read`
 // returns, so the mode must be known here, as open()'s is
 // (python_ifa_build_if1.cc's open_binary). A call of one of these with a
@@ -1799,14 +1816,227 @@ void lower_mode_calls(Env &env, PyDAST *mod) {
   if (imports.empty()) return;
   std::string text;
   for (const std::string &i : imports) text += i;
-  PyDAST *g = dparse_python_buf_to_ast("<mode>", text.c_str(), (int)text.size());
-  if (!g) fail("internal error: generated code does not parse (%s)", env.filename);
-  set_origin(g, env.filename, 1);
-  Vec<PyDAST *> all;
-  for (PyDAST *c : g->children) all.add(c);
-  for (PyDAST *c : mod->children) all.add(c);
-  mod->children.clear();
-  for (PyDAST *c : all) mod->add(c);
+  prepend_statements(mod, text, env.filename);
+}
+
+// ----------------------------------------------------------- contextlib
+//
+// issues/207. `@contextmanager` on a def:
+//
+//   @contextmanager              def __pyc_cm_N_f(a, b, c, k): BODY
+//   def f(a, *b, c=2, **k):  ->  def f(a, *b, c=2, **k):
+//       BODY                         return _GeneratorContextManager(__pyc_cm_N_f(a, b, c, k))
+//
+// A decorator taking `*args, **kwds` could not be typed per function; this is
+// a call like any other. In a class the hidden def is a method, named apart
+// from any other class's so a subclass's f does not replace its base's body.
+
+int cm_counter = 0;
+
+bool lower_contextmanager(Env &env, PyDAST *n, bool in_class) {
+  bool any = false;
+  for (int i = 0; i < n->children.n; i++) {
+    PyDAST *st = n->children[i];
+    PyDAST *def = st->kind == PY_decorated ? st->children.last() : nullptr;
+    int at = -1;
+    Vec<PyDAST *> decs;
+    if (def && def->kind == PY_funcdef) {
+      for (PyDAST *d : decorators_of(st)) decs.add(d);
+      for (int j = 0; j < decs.n; j++)
+        if (decs[j]->children.n == 1 &&
+            member_of_text(env.cl, trimmed(decs[j]->children[0]->str_val)) == "contextmanager")
+          at = j;
+    }
+    if (at < 0) {
+      any |= lower_contextmanager(env, st, st->kind == PY_classdef || (in_class && st->kind == PY_suite));
+      continue;
+    }
+    if (at != decs.n - 1)
+      err(st, "contextlib.contextmanager over another decorator is not supported (issues/207)");
+    if (in_class && decs.n > 1)
+      err(st, "a decorator over contextlib.contextmanager on a method is not supported (issues/207)");
+    std::string name = trimmed(def->children[0]->str_val), hidden = fmt("__pyc_cm_%d_%s", cm_counter++, name.c_str());
+    std::string formals, actuals, self;
+    PyDAST *params = def->children[1];
+    Vec<PyDAST *> ps;
+    if (params->children.n && params->children[0]->kind == PY_varargslist)
+      for (PyDAST *p : params->children[0]->children) ps.add(p);
+    else
+      for (PyDAST *p : params->children) ps.add(p);
+    for (PyDAST *p : ps) {
+      PyDAST *nm = p;
+      while (nm->children.n) nm = nm->children[0];  // under a default, an annotation, a star
+      std::string v = nm->kind == PY_name && nm->str_val ? trimmed(nm->str_val) : "";
+      if (v.empty() && p->kind == PY_star_arg) continue;  // the bare `*`
+      if (v.empty()) err(st, "this parameter of a contextmanager is not supported (issues/207)");
+      formals += (formals.empty() ? "" : ", ") + v;
+      if (in_class && self.empty()) {
+        self = v;
+        continue;
+      }
+      actuals += (actuals.empty() ? "" : ", ") + v;
+    }
+    if (in_class && self.empty()) err(st, "a contextmanager method needs a self parameter (issues/207)");
+    std::string text = fmt("def %s(%s):\n    pass\ndef %s():\n    return __pyc_contextlib__._GeneratorContextManager(%s%s(%s))\n",
+                           hidden.c_str(), formals.c_str(), name.c_str(), in_class ? (self + ".").c_str() : "",
+                           hidden.c_str(), actuals.c_str());
+    PyDAST *g = dparse_python_buf_to_ast("<contextlib>", text.c_str(), (int)text.size());
+    if (!g || g->children.n != 2) fail("internal error: generated code does not parse (%s:%d)", st->filename, st->line);
+    set_origin(g, def->filename, def->line);
+    PyDAST *body = g->children[0], *wrap = g->children[1];
+    // The body moves to the hidden def; the original keeps its signature and
+    // any decorators over this one, and gets the call.
+    PyDAST *user = def->children.pop(), *stub = body->children.pop(), *call = wrap->children.last();
+    (void)stub;
+    body->add(user);
+    user->parent = body;
+    def->add(call);
+    call->parent = def;
+    lower_contextmanager(env, user, false);
+    PyDAST *kept = def;
+    if (decs.n > 1) {
+      PyDAST *ds = new_node(PY_suite, st);
+      for (int j = 0; j < decs.n - 1; j++) ds->add(decs[j]);
+      st->children.v[0] = ds;
+      ds->parent = st;
+      kept = st;
+    }
+    Vec<PyDAST *> all;
+    for (int j = 0; j < n->children.n; j++) {
+      if (j == i) {
+        all.add(body);
+        all.add(kept);
+      } else
+        all.add(n->children[j]);
+    }
+    n->children.clear();
+    for (PyDAST *c : all) {
+      n->children.add(c);
+      c->parent = n;
+    }
+    i++;
+    any = true;
+  }
+  return any;
+}
+
+// `suppress(A, m.B)`: which classes it suppresses is what its __exit__ tests, so
+// each call site is a class of its own, like operator.attrgetter's, whose
+// __exit__ names them. A call with other arguments (`suppress(*classes)`)
+// keeps the library's class, which tests its tuple.
+void lower_suppress(Env &env, PyDAST *n, std::string &classes) {
+  int head;
+  if (op_call(env.cl, n, head) == "suppress") {
+    std::string names;
+    bool plain = true;
+    for (PyDAST *a : call_args(n->children[head - 1])) {
+      std::string name = a->kind == PY_name && a->str_val ? trimmed(a->str_val) : "";
+      if (a->kind == PY_power && a->children[0]->kind == PY_name) {
+        name = trimmed(a->children[0]->str_val);
+        for (int i = 1; i < a->children.n; i++) {
+          if (a->children[i]->kind != PY_attribute) plain = false;
+          else name += std::string(".") + a->children[i]->children[0]->str_val;
+        }
+      }
+      if (name.empty()) plain = false;
+      names += name + ", ";
+    }
+    if (plain && !names.empty()) {
+      static int counter = 0;
+      std::string cls = fmt("__pyc_suppress_%d__", counter++);
+      classes += fmt("class %s(__pyc_contextlib__.suppress):\n"
+                     "    def __exit__(self, exctype, excinst, exctb):\n"
+                     "        return exctype is not None and issubclass(exctype, (%s))\n",
+                     cls.c_str(), names.c_str());
+      std::vector<PyDAST *> none;
+      splice_head(n, head, parse_expr(cls + "()", n, none));
+    }
+  }
+  for (PyDAST *c : n->children) lower_suppress(env, c, classes);
+}
+
+// ---------------------------------------------------------- sys.stdout
+//
+// issues/236. print() writes to whatever sys.stdout is at the call. pyc
+// writes to file descriptor 1 directly, which is the same thing until the
+// program stores to sys.stdout, itself or through redirect_stdout. In such a
+// program each print() with no file= gets `file=sys.stdout`.
+
+// The first use of the module's `name` under n, or null.
+PyDAST *names_member(Binds &b, PyDAST *n, cchar *name) {
+  if (n->kind == PY_import_name || n->kind == PY_import_from) return nullptr;
+  if (member_of(b, n) == name) return n;
+  if (n->kind == PY_power)  // `redirect_stdout(f)`: the call's head
+    if (int head; op_call(b, n, head) == name) return n;
+  for (PyDAST *c : n->children)
+    if (PyDAST *use = names_member(b, c, name)) return use;
+  return nullptr;
+}
+
+bool stores_stdout(Env &env, PyDAST *n) {
+  auto is_stdout = [&](PyDAST *t) { return t && t->kind == PY_power && t->children.n == 2 && member_of(env.sys, t) == "stdout"; };
+  std::function<bool(PyDAST *)> target = [&](PyDAST *t) {
+    if (is_stdout(t)) return true;
+    if (t->kind == PY_power) return false;  // `x[sys.stdout] = ...` reads it
+    for (PyDAST *c : t->children)
+      if (target(c)) return true;
+    return false;
+  };
+  if (n->kind == PY_assign)
+    for (int i = 0; i < n->children.n - 1; i++)
+      if (target(n->children[i])) return true;
+  if ((n->kind == PY_for_stmt || n->kind == PY_with_item) && n->children.n &&
+      target(n->kind == PY_for_stmt ? n->children[0] : n->children.last()))
+    return true;
+  for (PyDAST *c : n->children)
+    if (stores_stdout(env, c)) return true;
+  return false;
+}
+
+void lower_print_target(PyDAST *mod, cchar *filename) {
+  bool any = false;
+  std::function<void(PyDAST *)> walk = [&](PyDAST *n) {
+    if (n->kind == PY_power && n->children.n > 1 && n->children[0]->kind == PY_name && n->children[0]->str_val &&
+        trimmed(n->children[0]->str_val) == "print" && n->children[1]->kind == PY_call) {
+      bool has = false;
+      for (PyDAST *a : call_args(n->children[1]))
+        if (a->kind == PY_keyword_arg && trimmed(a->children[0]->str_val) == "file") has = true;
+      if (!has) {
+        std::vector<PyDAST *> none;
+        PyDAST *g = parse_expr("print(file=__pyc_sys__.stdout)", n, none);
+        PyDAST *kw = call_args(g->children[1])[0], *call = n->children[1];
+        Vec<PyDAST *> items = call_args(call);
+        items.add(kw);
+        PyDAST *al = new_node(PY_arglist, call);
+        for (PyDAST *a : items) {
+          al->add(a);
+          a->parent = al;
+        }
+        call->children.clear();
+        call->add(al);
+        al->parent = call;
+        any = true;
+      }
+    }
+    for (PyDAST *c : n->children) walk(c);
+  };
+  walk(mod);
+  if (any) prepend_statements(mod, "import sys as __pyc_sys__\n", filename);
+}
+
+void lower_print_targets(Vec<PyDAST *> &program) {
+  // contextlib's own store is redirect_stdout's, dead unless a module names it.
+  bool replaced = false;
+  for (PyDAST *m : program) {
+    if (!m || m->kind != PY_module) continue;
+    Env env = module_env(m, m->filename);
+    cchar *base = m->filename ? strrchr(m->filename, '/') : nullptr;
+    if (!(base && !strcmp(base, "/contextlib.py"))) replaced |= stores_stdout(env, m);
+    replaced |= names_member(env.cl, m, "redirect_stdout") != nullptr;
+  }
+  if (replaced)
+    for (PyDAST *m : program)
+      if (m && m->kind == PY_module) lower_print_target(m, m->filename ? m->filename : "<imported module>");
 }
 
 void scan_module_uses(PyDAST *mod, cchar *filename) {
@@ -1825,6 +2055,15 @@ void lower_module(PyDAST *mod, cchar *filename) {
         err(st, "`from %s import *` is not supported; import the names (issues/195)", m);
       }
   lower_abc(env, mod);
+  if (env.cl.mods.size() || env.cl.names.size()) {
+    std::string classes;
+    bool used = lower_contextmanager(env, mod, false);
+    if (PyDAST *use = names_member(env.cl, mod, "contextmanager"))
+      err(use, "contextlib.contextmanager is supported as a decorator only (issues/207)");
+    lower_suppress(env, mod, classes);
+    if (used || !classes.empty())
+      prepend_statements(mod, "import contextlib as __pyc_contextlib__\n" + classes, filename);
+  }
   if (env.typing.mods.size() || env.typing.names.size()) lower_typing(env, mod);
   if (env.typing.mods.size() || env.typing.names.size() || env.co.mods.size() || env.co.names.size())
     lower_namedtuples(env, mod);
@@ -1890,6 +2129,10 @@ void lower_typing_and_dataclasses(Vec<PycModule *> &mods, Vec<PyDAST *> &importe
   for (PyDAST *a : imported) scan(a, a && a->filename ? a->filename : "<imported module>");
   for (int i = 1; i < mods.n; i++) lower_module(mods[i]->pymod, mods[i]->filename);
   for (PyDAST *a : imported) lower_module(a, a && a->filename ? a->filename : "<imported module>");
+  Vec<PyDAST *> program;
+  for (int i = 1; i < mods.n; i++) program.add(mods[i]->pymod);
+  for (PyDAST *a : imported) program.add(a);
+  lower_print_targets(program);
 }
 
 // The abstract methods `cls` still has, sorted: its __abstractmethods__.

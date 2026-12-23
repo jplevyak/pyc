@@ -324,3 +324,32 @@ Verified: 736 tests on each backend, the other gates, and a corpus `check`
 sweep (`4e573f8a+34c03f4b`) with every verdict and warning count unchanged.
 Every program has about 5 more CreationSets, the `OSError` attributes, and one
 that opens a file about 23.
+
+## Batch 6 (2026-12-23): contextlib
+
+- **contextlib**: `contextmanager`, `closing`, `suppress`, `nullcontext`,
+  `redirect_stdout`, `redirect_stderr`, `chdir`, `AbstractContextManager`. Not
+  provided: `contextmanager` called as a function, a context manager as a
+  decorator, `ExitStack`, the async ones.
+- `@contextmanager` is lowered at the def (`lower_contextmanager`): the
+  generator moves to a hidden name, and the function, with its own signature,
+  returns a manager over it. Each `suppress(A, B)` call is a class of its own.
+- **Generators** have `throw(e)` and `close()`, also through `yield from`, and
+  `GeneratorExit` exists. The exception goes through the generator's own
+  object, as a sent value does, so a generator nobody throws into has no test
+  after its yields. CPython also closes a generator when it is collected; pyc
+  does not, so a `finally` in one abandoned half way does not run.
+
+Found and fixed, four of them silent wrong answers:
+[233](closed/233-with-passes-no-exception-type.md) (`__exit__` got no exception
+type), [234](closed/234-issubclass-at-run-time.md),
+[235](closed/235-isinstance-tuple-of-a-global-loses-a-branch.md),
+[236](closed/236-print-ignores-a-replaced-sys-stdout.md) and
+[237](closed/237-finally-is-skipped.md) (`finally` skipped by `return`).
+
+Found, not fixed: [ifa/230](../ifa/issues/230-FA-two-save-lists-share-a-creation-set.md),
+a compile error. `str(KeyError("x"))` is `x`, where CPython prints `'x'`: an
+exception's `args` is a string here, not a tuple.
+
+Verified: 757 tests on each backend, the other gates, and a corpus `check`
+sweep (`fbda5163+44aa345c`) with every verdict and warning count unchanged.
