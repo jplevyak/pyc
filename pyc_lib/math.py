@@ -371,11 +371,57 @@ def dist(p, q):
     return sqrt(t)
 
 
-def sumprod(p, q):
-    t = 0
+# sumprod: ints exactly, floats as CPython (mathmodule.c) does, in triple
+# length arithmetic: Algorithm 5.10, SumKVert with K=3. It was a plain sum of
+# rounded products (issues/207).
+def _fma(x, y, z): return __pyc_c_call__(float, "fma", float, x, float, y, float, z)
+
+def _sumprod_float(p, q):
+    hi = 0.0
+    lo = 0.0
+    tiny = 0.0
     for i in range(len(p)):
+        x = float(p[i])
+        y = float(q[i])
+        z = x * y
+        zz = _fma(x, y, -z)
+        sm = hi + z
+        t = sm - hi
+        sm_lo = (hi - (sm - t)) + (z - t)
+        r1 = lo + zz
+        t = r1 - lo
+        r1_lo = (lo - (r1 - t)) + (zz - t)
+        r2 = r1 + sm_lo
+        t = r2 - r1
+        r2_lo = (r1 - (r2 - t)) + (sm_lo - t)
+        hi = sm
+        lo = r2
+        tiny = tiny + r1_lo + r2_lo
+    if not isfinite(hi):
+        t = 0.0
+        for i in range(len(p)):
+            t += float(p[i]) * float(q[i])
+        return t
+    last = lo + hi
+    t = last - lo
+    last_lo = (lo - (last - t)) + (hi - t)
+    return tiny + last_lo + last
+
+def sumprod(p, q):
+    n = len(p)
+    if len(q) != n:
+        raise ValueError("Inputs are not the same length")
+    if isinstance(_first(p), float) or isinstance(_first(q), float):
+        return _sumprod_float(p, q)
+    t = 0
+    for i in range(n):
         t += p[i] * q[i]
     return t
+
+# An element of `p`, for its type: which sum applies is known at compile time.
+def _first(p):
+    for x in p:
+        return x
 
 
 # fsum: CPython's (mathmodule.c), Shewchuk's exact partials with its final

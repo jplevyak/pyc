@@ -460,3 +460,185 @@ class OrderedDict(dict):
         if not self:
             return "OrderedDict()"
         return "OrderedDict(" + super().__repr__() + ")"
+
+
+# ChainMap, as CPython's: a list of mappings searched in order; writes go to
+# the first. keys(), values() and items() are live views, as the mixins of
+# collections.abc.MutableMapping return.
+class _ChainKeys:
+    def __init__(self, m):
+        self._mapping = m
+
+    def __len__(self):
+        return len(self._mapping)
+
+    def __iter__(self):
+        return iter(self._mapping)
+
+    def __contains__(self, key):
+        return key in self._mapping
+
+    def __repr__(self):
+        return "KeysView(" + repr(self._mapping) + ")"
+
+
+class _ChainValues:
+    def __init__(self, m):
+        self._mapping = m
+
+    def __len__(self):
+        return len(self._mapping)
+
+    def __iter__(self):
+        for k in self._mapping:
+            yield self._mapping[k]
+
+    def __repr__(self):
+        return "ValuesView(" + repr(self._mapping) + ")"
+
+
+class _ChainItems:
+    def __init__(self, m):
+        self._mapping = m
+
+    def __len__(self):
+        return len(self._mapping)
+
+    def __iter__(self):
+        for k in self._mapping:
+            yield (k, self._mapping[k])
+
+    def __repr__(self):
+        return "ItemsView(" + repr(self._mapping) + ")"
+
+
+class ChainMap:
+    def __init__(self, *maps):
+        self.maps = list(maps) or [{}]
+
+    def __missing__(self, key):
+        raise KeyError(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
+
+    def __getitem__(self, key):
+        for m in self.maps:
+            try:
+                return m[key]  # not `key in m`: a defaultdict supplies one
+            except KeyError:
+                pass
+        return self.__missing__(key)
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+    # The key order is CPython's: the last mapping's keys come first.
+    def _key_dict(self):
+        d = {}
+        for m in reversed(self.maps):
+            for k in m:
+                d[k] = True
+        return d
+
+    def __len__(self):
+        return len(self._key_dict())
+
+    def __iter__(self):
+        return iter(self._key_dict())
+
+    def __contains__(self, key):
+        for m in self.maps:
+            if key in m:
+                return True
+        return False
+
+    def __bool__(self):
+        for m in self.maps:
+            if m:
+                return True
+        return False
+
+    def __repr__(self):
+        return "ChainMap(" + ", ".join([repr(m) for m in self.maps]) + ")"
+
+    def keys(self):
+        return _ChainKeys(self)
+
+    def values(self):
+        return _ChainValues(self)
+
+    def items(self):
+        return _ChainItems(self)
+
+    def copy(self):
+        return _chain([self.maps[0].copy()] + self.maps[1:])
+
+    def __copy__(self):
+        return self.copy()
+
+    def new_child(self, m=None, **kwargs):
+        first = {} if m is None else m
+        for k in kwargs:
+            first[k] = kwargs[k]
+        return _chain([first] + self.maps)
+
+    @property
+    def parents(self):
+        return _chain(self.maps[1:])
+
+    def __setitem__(self, key, value):
+        self.maps[0][key] = value
+
+    def __delitem__(self, key):
+        if key not in self.maps[0]:
+            raise KeyError(repr("Key not found in the first mapping: " + repr(key)))
+        del self.maps[0][key]
+
+    def setdefault(self, key, default=None):
+        if key in self:
+            return self[key]
+        self[key] = default
+        return default
+
+    def update(self, other):
+        for k in other:
+            self.maps[0][k] = other[k]
+
+    def popitem(self):
+        if not self.maps[0]:
+            raise KeyError(repr("No keys found in the first mapping."))
+        return self.maps[0].popitem()
+
+    def pop(self, key, *args):
+        if key not in self.maps[0] and len(args) == 0:
+            raise KeyError(repr("Key not found in the first mapping: " + repr(key)))
+        return self.maps[0].pop(key, *args)
+
+    def clear(self):
+        self.maps[0].clear()
+
+    def __eq__(self, other):
+        if len(self) != len(other):
+            return False
+        for k in self:
+            if k not in other or not (self[k] == other[k]):
+                return False
+        return True
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    def __ior__(self, other):
+        self.update(other)
+        return self
+
+    def __or__(self, other):
+        c = self.copy()
+        c.update(other)
+        return c
+
+
+# A ChainMap over an existing list of maps.
+def _chain(maps):
+    c = ChainMap()
+    if maps:
+        c.maps = maps
+    return c

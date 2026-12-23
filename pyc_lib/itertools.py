@@ -421,3 +421,41 @@ def combinations_with_replacement(iterable, r):
         for j in range(i, r):
             indices[j] = v
         yield tuple([pool[k] for k in indices])
+
+
+# tee: each iterator has its own queue of values the others have already
+# read, as CPython's documented equivalent.
+class _TeeState:
+    def __init__(self, it, n):
+        self.it = it
+        self.queues = [[] for _ in range(n)]
+        self.heads = [0] * n
+
+
+def _tee(st, k):
+    while True:
+        q = st.queues[k]
+        if st.heads[k] == len(q):
+            got = False
+            for x in st.it:
+                for other in st.queues:
+                    other.append(x)
+                got = True
+                break
+            if not got:
+                return
+        v = q[st.heads[k]]
+        st.heads[k] += 1
+        if st.heads[k] >= 64 and st.heads[k] * 2 >= len(q):
+            del q[:st.heads[k]]
+            st.heads[k] = 0
+        yield v
+
+
+def tee(iterable, n=2):
+    if n < 0:
+        raise ValueError("n must be >= 0")
+    st = _TeeState(iter(iterable), n)
+    if n == 2:
+        return (_tee(st, 0), _tee(st, 1))
+    return tuple([_tee(st, k) for k in range(n)])

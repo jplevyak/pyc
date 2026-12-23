@@ -1,0 +1,21 @@
+ChainMap({'user': 'admin'}, {'color': 'red', 'user': 'guest'}) 2 ['color', 'user'] True False True
+admin red None none admin
+{'user': 'admin', 'color': 'blue'} {'color': 'red', 'user': 'guest'}
+red [{'user': 'admin'}, {'color': 'red', 'user': 'guest'}]
+KeyError "Key not found in the first mapping: 'color'"
+KeyError 'missing'
+[('color', 'red'), ('user', 'admin')] ['color', 'user'] ['admin', 'red']
+KeysView(ChainMap({'user': 'admin'}, {'color': 'red', 'user': 'guest'})) ItemsView(ChainMap({'user': 'admin'}, {'color': 'red', 'user': 'guest'})) ValuesView(ChainMap({'user': 'admin'}, {'color': 'red', 'user': 'guest'}))
+ChainMap({'user': 'root'}, {'user': 'admin'}, {'color': 'red', 'user': 'guest'}) root admin True False
+ChainMap({'k': 'v'}, {'user': 'admin'}, {'color': 'red', 'user': 'guest'}) ChainMap({'k': 'w'}, {'user': 'admin'}, {'color': 'red', 'user': 'guest'})
+admin other
+admin gone guest
+KeyError "Key not found in the first mapping: 'user'"
+KeyError 'No keys found in the first mapping.'
+red y ChainMap({'new': 'y'}, {'color': 'red', 'user': 'guest'})
+ChainMap({'new': 'y', 'a': '1', 'b': '2'}, {'color': 'red', 'user': 'guest'}) ChainMap({'new': 'y', 'a': '1', 'b': '2', 'z': '9'}, {'color': 'red', 'user': 'guest'})
+ChainMap({}, {'color': 'red', 'user': 'guest'}) {'color': 'red', 'user': 'guest'}
+3 3 ['b', 'a']
+b 2
+a 1
+0 1

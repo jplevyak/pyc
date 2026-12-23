@@ -190,9 +190,9 @@ raise OverflowError ([177](177-int64-overflow-at-run-time-is-silent.md)).
 
 Defects met on the way and not fixed:
 
-- `*rest` in `min`'s signature made unrelated `key=` calls fail to match
-  (`l.sort(key=f)`: "next() got an unexpected keyword argument 'key'"). The
-  same signature in a user program is fine. `min` avoids it.
+- ~~`*rest` in `min`'s signature made unrelated `key=` calls fail to match~~
+  (`l.sort(key=f)`: "next() got an unexpected keyword argument 'key'"). Fixed
+  2026-12-23, [ifa/226](../ifa/issues/closed/226-FA-a-keyword-call-tests-candidates-at-each-others-positions.md).
 - An earlier `format_map` met a list confluence that `IFA_DBG_ELEMCONF`
   calls `SEPARABLE-UNRELATED` (int and str in one list CreationSet of seven
   creation points: `out` lists and dict storage) and that no stage split; the
@@ -204,3 +204,41 @@ Verified: both suites 695/0, the other gates green, and a corpus `check`
 sweep (`190bd743+19ab30bd`) with every verdict and warning count unchanged.
 The cost is +1.0% EntrySets and +2.5% CreationSets over the corpus, about 50
 CreationSets in every program, from the larger prelude.
+
+## Batch 3 (2026-12-23): heapq, tee, ChainMap, statistics, base64, binascii, shlex
+
+Compared with CPython 3.12.8's sources; the local CPython is 3.13, so where
+the two versions differ the tests leave the case out.
+
+- **heapq**: `merge` (lazy, stable, `key`, `reverse`), `nlargest`,
+  `nsmallest`. A `merge` whose inputs are all empty literals has no element
+  type and is refused (ifa/072).
+- **itertools**: `tee`.
+- **collections**: `ChainMap`, with live `keys()`/`values()`/`items()`.
+- **statistics** (new): `mean`, `fmean`, `geometric_mean`, `median` and its
+  `_low`, `_high`, `_grouped`, `mode`, `multimode`, `variance`, `pvariance`,
+  `stdev`, `pstdev`, `quantiles`, `covariance`, `correlation`,
+  `linear_regression`. CPython computes with Fractions and rounds once. Here
+  the same exact sums are lists of floats, rounded once by testing the
+  candidate result against the half-way point, so results agree to the last
+  bit (60 random data sets in the test). `mean`, `median`, `variance` and
+  `pvariance` of ints are an int or a float by value in CPython: widened to
+  float with a warning, refused under `--strict`. Not provided:
+  `harmonic_mean`, `NormalDist`.
+- **base64** (new): b64, urlsafe, b32, b32hex, b16, b85, `encodebytes`,
+  `decodebytes`. Not provided: ascii85, the file functions.
+- **binascii** (new): `b2a_base64`, `a2b_base64`, hex both ways, `crc32`.
+- **shlex** (new): `split`, `quote`, `join`. Not provided: the lexer class.
+- shlex agreed with CPython on 12,000 random strings, base64 on 15,000,
+  except for strict-mode messages that 3.13 changed.
+
+Found and fixed: ifa/226 above; **`not x` of a float did not compile**
+(`float.__not__` used an int-only primitive); **`math.sumprod` of floats was
+a plain sum**, not CPython's triple-length one.
+
+Found, not fixed (all compile errors): indexing a list literal that mixes
+ints and floats (`x = [1.0, 2]; x[k]`); calling a union of two functions
+whose parameters are in different orders by keyword.
+
+Verified: 708 tests on each backend, the other gates, and a corpus `check`
+sweep (`fdf27b91+81129c80`) with every verdict and warning count unchanged.

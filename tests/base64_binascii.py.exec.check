@@ -1,0 +1,67 @@
+[b'', b'', b'', b'', b'', b'', b'', b'']
+True True True True True True True
+[b'+Q==', b'7E======', b'F9', b'`2', b'V4======', b'-Q==', b'@Q==', b'`2YX_']
+True True True True True True True
+[b'+Pk=', b'7D4Q====', b'F8F9', b'`1t', b'V3SG====', b'-Pk=', b'@Pk=', b'`1t?;']
+True True True True True True True
+[b'9/j5', b'674PS===', b'F7F8F9', b'_xSk', b'UVSFI===', b'9_j5', b'9$j5', b'_xSk$']
+True True True True True True True
+[b'9vf4+Q==', b'6337R6I=', b'F6F7F8F9', b'_V@Vt', b'URRVHU8=', b'9vf4-Q==', b'9vf4@Q==', b'_V@Vt']
+True True True True True True True
+[b'9fb3+Pk=', b'6X3PP6HZ', b'F5F6F7F8F9', b'_4fDp`2', b'UNRFFU7P', b'9fb3-Pk=', b'9fb3@Pk=', b'_4fDp`2YX_']
+True True True True True True True
+[b'9PX29/j5', b'6T27N57Y7E======', b'F4F5F6F7F8F9', b'^!4`l`1t', b'UJQVDTVOV4======', b'9PX29_j5', b'9PX29$j5', b'^!4`l`1t?;']
+True True True True True True True
+[b'8/T19vf4+Q==', b'6P2PL5XX7D4Q====', b'F3F4F5F6F7F8F9', b'^Yr!h_xSk', b'UFQFBTNNV3SG====', b'8_T19vf4-Q==', b'8$T19vf4@Q==', b'^Yr!h_xSk$']
+True True True True True True True
+[b'8vP09fb3+Pk=', b'6LZ7J5PW674PS===', b'F2F3F4F5F6F7F8F9', b'^7Hid_V@Vt', b'UBPV9TFMUVSFI===', b'8vP09fb3-Pk=', b'8vP09fb3@Pk=', b'^7Hid_V@Vt']
+True True True True True True True
+[b'8fLz9PX29/j5', b'6HZPH5HV6337R6I=', b'F1F2F3F4F5F6F7F8F9', b'@$&QZ_4fDp`2', b'U7PF7T7LURRVHU8=', b'8fLz9PX29_j5', b'8fLz9PX29$j5', b'@$&QZ_4fDp`2YX_']
+True True True True True True True
+[b'8PHy8/T19vf4+Q==', b'6DY7F47U6X3PP6HZ', b'F0F1F2F3F4F5F6F7F8F9', b'@bU8V^!4`l`1t', b'U3OV5SVKUNRFFU7P', b'8PHy8_T19vf4-Q==', b'8PHy8$T19vf4@Q==', b'@bU8V^!4`l`1t?;']
+True True True True True True True
+[b'7/Dx8vP09fb3+Pk=', b'57YPD4XT6T27N57Y7E======', b'EFF0F1F2F3F4F5F6F7F8F9', b'@9^>R^Yr!h_xSk', b'TVOF3SNJUJQVDTVOV4======', b'7_Dx8vP09fb3-Pk=', b'7$Dx8vP09fb3@Pk=', b'@9^>R^Yr!h_xSk$']
+True True True True True True True
+b'hello' b'aGk=' b'hi'
+b'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4\nOTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiYw==\n' b'hello'
+b'foo' b'p\x16' b'\xff\n'
+'a' False Error Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4
+'a' True Error Invalid base64-encoded string: number of data characters (1) cannot be 1 more than a multiple of 4
+'ab' False Error Incorrect padding
+'ab' True Error Incorrect padding
+'abc' False Error Incorrect padding
+'abc' True Error Incorrect padding
+'ab=c' False Error Incorrect padding
+'ab=c' True Error Discontinuous padding not allowed
+'ab==' False b'i'
+'ab==' True b'i'
+'abcd=' False b'i\xb7\x1d'
+'abcd=' True Error Excess padding not allowed
+'=abc' False Error Incorrect padding
+'=abc' True Error Leading padding not allowed
+'ab=' False Error Incorrect padding
+'ab=' True Error Incorrect padding
+'a!b=c=' False b'i\xb7'
+'a!b=c=' True Error Only base64 data is allowed
+'abcde' False Error Invalid base64-encoded string: number of data characters (5) cannot be 1 more than a multiple of 4
+'abcde' True Error Invalid base64-encoded string: number of data characters (5) cannot be 1 more than a multiple of 4
+'' False b''
+'' True b''
+'====' False b''
+'====' True Error Leading padding not allowed
+'ab=\n=' False b'i'
+'ab=\n=' True Error Only base64 data is allowed
+A Error Incorrect padding
+AAAAAAA1 Error Non-base32 digit found
+A======= Error Incorrect padding
+AA====== b'\x00'
+AAA===== Error Incorrect padding
+~~~~~ ValueError base85 overflow in hunk starting at byte 0
+ab"cd ValueError bad base85 character at position 2
+0 b''
+0 Error Odd-length string
+0g Error Non-hexadecimal digit found
+0aFF b'\n\xff'
+ValueError Non-base16 digit found
+b'00ff' b'617a' b'eA==\n' b'eA=='
+907060870 907060870 0

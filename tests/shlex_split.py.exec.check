@@ -1,0 +1,46 @@
+'a b  c' ['a', 'b', 'c'] ['a', 'b', 'c']
+   ['a', 'b', 'c']
+"a 'b c' d" ['a', 'b c', 'd'] ['a', 'b c', 'd']
+   ['a', "'b c'", 'd']
+'a "b \\" c" d\\ e' ['a', 'b " c', 'd e'] ['a', 'b " c', 'd e']
+   ['a', '"b \\"', 'c"', 'd\\', 'e']
+"''" [''] ['']
+   ["''"]
+"a '' b" ['a', '', 'b'] ['a', '', 'b']
+   ['a', "''", 'b']
+"a''b" ['ab'] ['ab']
+   ["a''b"]
+'x="1 2" y' ['x=1 2', 'y'] ['x=1 2', 'y']
+   ['x="1', '2"', 'y']
+'  lead trail  ' ['lead', 'trail'] ['lead', 'trail']
+   ['lead', 'trail']
+'' [] []
+   []
+'# c' ['#', 'c'] []
+   ['#', 'c']
+'a # b\nc' ['a', '#', 'b', 'c'] ['a', 'c']
+   ['a', '#', 'b', 'c']
+'a#b c' ['a#b', 'c'] ['a']
+   ['a#b', 'c']
+"\\'q" ["'q"] ["'q"]
+'"a\\b" "a\\\\b" \'a\\b\'' ['a\\b', 'a\\b', 'a\\b'] ['a\\b', 'a\\b', 'a\\b']
+   ['"a\\b"', '"a\\\\b"', "'a\\b'"]
+'tab\tnew\nline' ['tab', 'new', 'line'] ['tab', 'new', 'line']
+   ['tab', 'new', 'line']
+'a;b|c>d' ['a;b|c>d'] ['a;b|c>d']
+   ['a;b|c>d']
+'é ü' ['é', 'ü'] ['é', 'ü']
+   ['é', 'ü']
+ValueError No closing quotation
+ValueError No closing quotation
+ValueError No escaped character
+''
+abc
+'a b'
+'it'"'"'s'
+a/b.c:d,e=f+g%h@i-j_k
+'$x'
+'é'
+'a
+b'
+echo 'hello world' 'it'"'"'s' '' True

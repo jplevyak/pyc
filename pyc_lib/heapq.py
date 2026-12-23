@@ -78,3 +78,93 @@ def heapify(heap):
     while i >= 0:
         _siftup(heap, i)
         i -= 1
+
+
+# nlargest and nsmallest are defined by CPython's documentation as the slice
+# of a sort, ties in input order; its heap only saves comparisons.
+def nlargest(n, iterable, key=None):
+    out = sorted(iterable, key=key, reverse=True)
+    return out[:n] if n > 0 else out[:0]
+
+
+def nsmallest(n, iterable, key=None):
+    out = sorted(iterable, key=key)
+    return out[:n] if n > 0 else out[:0]
+
+
+# The heads of merge()'s inputs, a heap of stream numbers. The numbers are
+# ordered by each stream's current key, then by position, so merging is
+# stable, in reverse too.
+class _MergeState:
+    def __init__(self, reverse):
+        self.reverse = reverse
+        self.its = []
+        self.vals = []
+        self.keys = []
+        self.heap = []
+
+    def before(self, i, j):
+        a = self.keys[i]
+        b = self.keys[j]
+        if self.reverse:
+            if b < a:
+                return True
+            if a < b:
+                return False
+        else:
+            if a < b:
+                return True
+            if b < a:
+                return False
+        return i < j
+
+    def sift(self, pos):
+        h = self.heap
+        n = len(h)
+        item = h[pos]
+        while True:
+            c = 2 * pos + 1
+            if c >= n:
+                break
+            if c + 1 < n and self.before(h[c + 1], h[c]):
+                c += 1
+            if not self.before(h[c], item):
+                break
+            h[pos] = h[c]
+            pos = c
+        h[pos] = item
+
+    def heapify(self):
+        for i in range(len(self.heap) // 2 - 1, -1, -1):
+            self.sift(i)
+
+
+def merge(*iterables, key=None, reverse=False):
+    st = _MergeState(reverse)
+    for x in iterables:
+        it = iter(x)
+        for v in it:
+            st.heap.append(len(st.its))
+            st.its.append(it)
+            st.vals.append(v)
+            st.keys.append(v if key is None else key(v))
+            break
+    st.heapify()
+    while st.heap:
+        i = st.heap[0]
+        yield st.vals[i]
+        more = False
+        for v in st.its[i]:
+            st.vals[i] = v
+            # With one input left there is nothing to compare: CPython stops
+            # calling key.
+            if len(st.heap) > 1:
+                st.keys[i] = v if key is None else key(v)
+            more = True
+            break
+        if not more:
+            last = st.heap.pop()
+            if st.heap:
+                st.heap[0] = last
+        if st.heap:
+            st.sift(0)

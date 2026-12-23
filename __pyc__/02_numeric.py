@@ -354,7 +354,8 @@ class float:
   def __abs__(self):
     return __pyc_c_call__(float, "fabs", float, self)
   def __not__(self):
-    return __pyc_operator__(__pyc_symbol__("!"), self)
+    # The "!" primitive takes ints only: `not 1.5` did not compile.
+    return self == 0.0
   def __eq__(self, x):
     # A number never equals a non-number; see int.__eq__.
     if x is None:
