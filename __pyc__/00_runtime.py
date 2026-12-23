@@ -207,9 +207,11 @@ class object:
   # fallback for a receiver whose class defines no __add__, as object's
   # __gt__ -> __lt__ is for ordering. A class with its own __add__ overrides
   # it; one with neither leaves __radd__ unresolved, a compile error where
-  # CPython raises TypeError. Not modelled: a forward method that returns
-  # NotImplemented, and CPython's rule that a right operand whose type is a
-  # SUBCLASS of the left's is asked first.
+  # CPython raises TypeError. Not modelled: CPython's rule that a right
+  # operand whose type is a SUBCLASS of the left's is asked first. In a
+  # program that mentions NotImplemented, these and __gt__ / __ge__ below
+  # return it instead and the operator itself reflects
+  # (inject_notimplemented, python_ifa_main.cc; issues/228).
   #
   # On `object`, not __pyc_any_type__: None reaches the latter, and `None + 5`
   # must stay the run-time TypeError of a None receiver (ifa/165), not become
@@ -290,7 +292,9 @@ class object:
     # compare with no override).
     return __pyc_primitive__(__pyc_symbol__("is"), self, x)
   def __ne__(self, x):
-    return not self.__eq__(x)
+    # `==`, not self.__eq__(x): the operator handles an __eq__ that returns
+    # NotImplemented (issues/228).
+    return not (self == x)
   def __pyc_tolist__(self):
     # `list(x)` -- the same missing-fallback shape as issues/125.
     #

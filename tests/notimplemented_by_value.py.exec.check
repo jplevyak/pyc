@@ -1,0 +1,6 @@
+6
+unsupported operand type(s) for +: 'A' and 'int'
+or 3
+unsupported operand type(s) for |=: 'A' and 'int'
+1 2 0 gt
+True False True False True True

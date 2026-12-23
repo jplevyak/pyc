@@ -1348,11 +1348,11 @@ void scan_uses(Env &env, PyDAST *n) {
 // decorator adds: of `__lt__ __le__ __gt__ __ge__`, the ROOT is the greatest
 // name the class defines or inherits (max() over the strings, so __lt__
 // first), and each of the others it does not have is CPython's formula over
-// the root (functools._convert). CPython's `if op_result is NotImplemented`
-// step is left out: pyc has no NotImplemented value, so a root cannot
-// return one. Inherited operations come from base classes defined earlier in
-// the same module; a base pyc cannot see here (imported) is refused, since
-// it may define one. Any other use of the name is refused.
+// the root (functools._convert), with its `if op_result is NotImplemented`
+// step where the program mentions that name (issues/228). Inherited
+// operations come from base classes defined earlier in the same module; a
+// base pyc cannot see here (imported) is refused, since it may define one.
+// Any other use of the name is refused.
 
 const char *const ordering_ops[] = {"__lt__", "__le__", "__gt__", "__ge__"};
 
@@ -1437,7 +1437,8 @@ void lower_total_ordering(Env &env, PyDAST *mod) {
         std::string gen;
         for (const char *op : ordering_ops)
           if (!o.ops.count(op))
-            gen += fmt("  def %s(self, other):\n    r = self.%s(other)\n    return %s\n", op, root.c_str(),
+            gen += fmt("  def %s(self, other):\n    r = self.%s(other)\n%s    return %s\n", op, root.c_str(),
+                       pyc_uses_notimplemented() ? "    if r is NotImplemented:\n      return NotImplemented\n" : "",
                        ordering_formula(root, op));
         std::vector<PyDAST *> none;
         if (!gen.empty())

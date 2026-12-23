@@ -3147,7 +3147,13 @@ static void synthesize_default_iop(PycCompiler &ctx, PycAST *ast, Sym *cls, Sym 
   as.add(other);
   Code *b = 0;
   Sym *res = new_sym(ast);
-  call_method(&b, ast, mfn->self, if1_make_symbol(if1, opname), res, 1, other);  // return self.__<op>__(other)
+  // issues/228: where the operator itself goes on to `__<op>__`, "no
+  // __i<op>__" is what NotImplemented says, and calling __<op>__ here would
+  // run it twice when it returns NotImplemented too.
+  if (pyc_uses_notimplemented())
+    if1_move(if1, &b, pyc_notimplemented_value(ctx), res, ast);
+  else
+    call_method(&b, ast, mfn->self, if1_make_symbol(if1, opname), res, 1, other);  // return self.__<op>__(other)
   if1_move(if1, &b, res, mfn->ret);
   if1_send(if1, &b, 4, 0, sym_primitive, sym_reply, mfn->cont, mfn->ret)->ast = ast;
   if1_closure(if1, mfn, b, as.n, as.v);
@@ -3270,7 +3276,8 @@ static void synthesize_class_name(PycCompiler &ctx, PycAST *ast, Sym *cls, Sym *
   c3_mro(cls, mro);
   for (int i = 1; i < mro.n && !inherited; i++)
     for (Sym *m : mro[i]->has)
-      if (m && m->name && m->in == mro[i] && !strcmp(m->name, name)) {
+      // Not `object`'s, which answers for every class already (issues/228).
+      if (m && m->name && mro[i] != sym_object && m->in == mro[i] && !strcmp(m->name, name)) {
         inherited = true;
         break;
       }

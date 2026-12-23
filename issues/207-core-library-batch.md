@@ -273,8 +273,8 @@ sweep (`fdf27b91+81129c80`) with every verdict and warning count unchanged.
 Found and fixed: ifa
 [227](../ifa/issues/closed/227-a-none-or-several-lists-receiver-is-refused.md),
 and [228](../ifa/issues/closed/228-a-dispatch-whose-targets-return-different-c-types.md),
-which printed wrong values with no warning. Found, still open:
-[228](228-return-notimplemented.md), `return NotImplemented`.
+which printed wrong values with no warning; and
+[228](closed/228-return-notimplemented.md), `return NotImplemented`.
 
 Found, not fixed (compile errors): calling a method only a subclass has on
 the result of `type(self)(...)`, in a program where the base class makes that

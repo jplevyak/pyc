@@ -317,13 +317,49 @@ static Sym *map_pyop_to_cmp(int op) {
   }
 }
 
+// `__add__` -> `__pyc_r_add__`: the right operand's side of an operator
+// (inject_notimplemented, python_ifa_main.cc).
+static Sym *reflected_hook(cchar *method) {
+  char buf[64];
+  snprintf(buf, sizeof(buf), "__pyc_r_%s", method + 2);
+  return make_symbol(cannonicalize_string(buf));
+}
+
+// `x ** y`: a PY_power whose last child is the exponent, not a trailer.
+static bool has_power_operand(PyDAST *n) {
+  if (n->kind != PY_power) return false;
+  for (int i = 1; i < n->children.n; i++) {
+    PyASTKind k = n->children[i]->kind;
+    if (k != PY_call && k != PY_attribute && k != PY_subscript) return true;
+  }
+  return false;
+}
+
 void pyc_operator_method_names(PyDAST *n, Vec<cchar *> &out) {
+  // issues/228: what emit_operator calls when a method returns NotImplemented.
+  if (pyc_uses_notimplemented()) {
+    Vec<cchar *> ops;
+    if (n->kind == PY_binop) ops.add(map_pyop_to_operator(n->op)->name);
+    if (has_power_operand(n)) ops.add(cannonicalize_string("__pow__"));
+    if (n->kind == PY_augassign && n->children.n >= 3) ops.add(map_pyop_to_operator(n->children[1]->op)->name);
+    if (n->kind == PY_compare)
+      for (int i = 1; i + 1 < n->children.n; i += 2)
+        if (n->children[i]->op <= PY_CMP_GE && n->children[i]->op != PY_CMP_IS) ops.add(map_pyop_to_cmp(n->children[i]->op)->name);
+    for (cchar *m : ops) out.add(reflected_hook(m)->name);
+    if (ops.n) {
+      out.add(cannonicalize_string("__pyc_unsupported_operands__"));
+      out.add(cannonicalize_string("__pyc_unordered_operands__"));
+    }
+  }
   switch (n->kind) {
     case PY_binop:
       out.add(map_pyop_to_operator(n->op)->name);
       break;
     case PY_unaryop:
       out.add(map_pyop_to_unary(n->op)->name);
+      break;
+    case PY_power:
+      if (has_power_operand(n)) out.add(cannonicalize_string("__pow__"));
       break;
     case PY_augassign:
       if (n->children.n >= 3) {
@@ -2706,6 +2742,96 @@ static void emit_exc_check(Code **code, PycAST *ast, PycCompiler &ctx, Sym *know
   if1_label(if1, code, ast, Lfollow);
 }
 
+// issues/228: the builtin module's NotImplemented, its class, and the two
+// functions that raise CPython's TypeError. Found once, while the builtin
+// module (which has operators of its own) is built, so a program's variable
+// of the same name is not taken for it.
+struct NotImplementedSyms {
+  Sym *value = nullptr, *type = nullptr, *unsupported = nullptr, *unordered = nullptr;
+};
+static NotImplementedSyms &notimplemented_syms(PycCompiler &ctx) {
+  static NotImplementedSyms s;
+  if (!s.value) {
+    s.value = resolve_global_class("NotImplemented", ctx);
+    s.type = resolve_global_class("__pyc_NotImplementedType__", ctx);
+    s.unsupported = resolve_global_class("__pyc_unsupported_operands__", ctx);
+    s.unordered = resolve_global_class("__pyc_unordered_operands__", ctx);
+  }
+  return s;
+}
+
+Sym *pyc_notimplemented_value(PycCompiler &ctx) { return notimplemented_syms(ctx).value; }
+
+static void emit_is_notimplemented(Code **code, PycAST *ast, PycCompiler &ctx, Sym *v, Sym *result) {
+  if1_send(if1, code, 4, 1, sym_primitive, make_symbol("isinstance"), v, notimplemented_syms(ctx).type, result)->ast = ast;
+}
+
+static cchar *operator_text(cchar *method, bool in_place) {
+  static const struct { cchar *method, *text, *aug; } t[] = {
+      {"__add__", "+", "+="}, {"__sub__", "-", "-="}, {"__mul__", "*", "*="}, {"__truediv__", "/", "/="},
+      {"__floordiv__", "//", "//="}, {"__mod__", "%", "%="}, {"__pow__", "** or pow()", "**="},
+      {"__lshift__", "<<", "<<="}, {"__rshift__", ">>", ">>="}, {"__and__", "&", "&="}, {"__or__", "|", "|="},
+      {"__xor__", "^", "^="}, {"__lt__", "<", ""}, {"__le__", "<=", ""}, {"__gt__", ">", ""}, {"__ge__", ">=", ""}};
+  for (auto &e : t)
+    if (!strcmp(e.method, method)) return in_place ? e.aug : e.text;
+  return nullptr;  // `==` and `!=`, which never raise
+}
+
+// `l OP r` into `result`, with its exception check. Where the program
+// mentions NotImplemented, the method's result is tested for it, then the
+// right operand's reflected method's; `==` and `!=` end with an identity
+// test and the others with a TypeError. The tests fold away where the
+// analysis knows the method returns a value.
+static void emit_operator(Code **code, PycAST *ast, PycCompiler &ctx, Sym *method, Sym *l, Sym *r, Sym *result,
+                          bool in_place = false) {
+  if (!pyc_uses_notimplemented()) {
+    if1_send(if1, code, 3, 1, method, l, r, result)->ast = ast;
+    emit_exc_check(code, ast, ctx);  // issues/175: an operator method can raise
+    return;
+  }
+  Sym *t = new_sym(ast), *t_ni = new_sym(ast), *u = new_sym(ast), *u_ni = new_sym(ast);
+  if1_send(if1, code, 3, 1, method, l, r, t)->ast = ast;
+  emit_exc_check(code, ast, ctx);
+  emit_is_notimplemented(code, ast, ctx, t, t_ni);
+  Code *reflect = nullptr, *neither = nullptr;
+  if1_send(if1, &reflect, 3, 1, reflected_hook(method->name), r, l, u)->ast = ast;
+  emit_exc_check(&reflect, ast, ctx);
+  emit_is_notimplemented(&reflect, ast, ctx, u, u_ni);
+  cchar *text = operator_text(method->name, in_place);
+  Sym *last = new_sym(ast);
+  if (text) {
+    bool ordering = strchr("<>", text[0]) && text[1] != text[0];
+    Sym *f = ordering ? notimplemented_syms(ctx).unordered : notimplemented_syms(ctx).unsupported;
+    Sym *op = if1_const(if1, sym_string, text, nullptr, nullptr, (int)strlen(text));
+    if1_send(if1, &neither, 4, 1, f, op, l, r, last)->ast = ast;
+    emit_exc_check(&neither, ast, ctx);
+  } else {
+    bool ne = !strcmp(method->name, "__ne__");
+    Sym *is = ne ? new_sym(ast) : last;
+    if1_send(if1, &neither, 4, 1, sym_primitive, make_symbol("is"), l, r, is)->ast = ast;
+    if (ne) if1_send(if1, &neither, 2, 1, make_symbol("__not__"), is, last)->ast = ast;
+  }
+  Sym *reflected = new_sym(ast);
+  if1_if(if1, &reflect, nullptr, u_ni, neither, last, nullptr, u, reflected, ast);
+  if1_if(if1, code, nullptr, t_ni, reflect, reflected, nullptr, t, result, ast);
+}
+
+// `l OP= r`: the in-place method, then the plain operator.
+static void emit_inplace_operator(Code **code, PycAST *ast, PycCompiler &ctx, int op, Sym *l, Sym *r, Sym *result) {
+  if (!pyc_uses_notimplemented()) {
+    if1_send(if1, code, 3, 1, map_pyop_to_ioperator(op), l, r, result)->ast = ast;
+    emit_exc_check(code, ast, ctx);  // issues/175
+    return;
+  }
+  Sym *t = new_sym(ast), *t_ni = new_sym(ast), *u = new_sym(ast);
+  if1_send(if1, code, 3, 1, map_pyop_to_ioperator(op), l, r, t)->ast = ast;
+  emit_exc_check(code, ast, ctx);
+  emit_is_notimplemented(code, ast, ctx, t, t_ni);
+  Code *plain = nullptr;
+  emit_operator(&plain, ast, ctx, map_pyop_to_operator(op), l, r, u, true);
+  if1_if(if1, code, nullptr, t_ni, plain, u, nullptr, t, result, ast);
+}
+
 // A parameter default is evaluated when the `def` (or `lambda`) runs, in
 // the ENCLOSING scope: build_syms resolves it there, and gen_fun_pyda /
 // gen_lambda_pyda emit its code into the enclosing scope's code. Build it
@@ -3324,7 +3450,10 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
   auto do_compare = [&](Code **cmp_code) -> Sym * {
     Sym *cmp_result = new_sym(case_ast);
     Sym *bool_result = new_sym(case_ast);
-    call_method(cmp_code, case_ast, subject, sym___eq__, cmp_result, 1, pat_ast->rval);
+    if (pyc_uses_notimplemented())
+      emit_operator(cmp_code, case_ast, ctx, sym___eq__, subject, pat_ast->rval, cmp_result);
+    else
+      call_method(cmp_code, case_ast, subject, sym___eq__, cmp_result, 1, pat_ast->rval);
     call_method(cmp_code, case_ast, cmp_result, sym___pyc_to_bool__, bool_result, 0);
     if (guard_eval) bool_result = combine_bool(bool_result, (*guard_eval)(cmp_code), "__and__", cmp_code, case_ast);
     return bool_result;
@@ -4523,8 +4652,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           call_method(&ast->code, ast, t->rval, make_symbol(acc), tmp2, 0);
         } else
           emit_member_read(&ast->code, ast, ctx, t->rval, t->sym, tmp2);
-        if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), tmp2, v->rval, tmp)->ast = ast;
-        emit_exc_check(&ast->code, ast, ctx);  // issues/175
+        emit_inplace_operator(&ast->code, ast, ctx, op, tmp2, v->rval, tmp);
         emit_member_store(&ast->code, ast, tgt_node, t->rval, t->sym, tmp, (ast->rval = new_sym(ast)), ctx);
       } else if (t->is_object_index) {
         if (t->is_slice && ctx.aug_slice_obj) {
@@ -4534,8 +4662,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // same slice (its length may change). It used to store the RHS
           // into the slice unread, so `a[1:3] += [10, 20]` acted like `=`.
           Sym *result = new_sym(ast);
-          if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), t->rval, v->rval, result)->ast = ast;
-          emit_exc_check(&ast->code, ast, ctx);  // issues/175
+          emit_inplace_operator(&ast->code, ast, ctx, op, t->rval, v->rval, result);
           call_method(&ast->code, ast, ctx.aug_slice_obj, sym___pyc_setslice__, (ast->rval = new_sym(ast)), 4,
                       ctx.aug_slice_l, ctx.aug_slice_u, ctx.aug_slice_s, result);
           emit_exc_check(&ast->code, ast, ctx);  // issues/175
@@ -4552,15 +4679,12 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           Sym *cur = new_sym(ast), *result = new_sym(ast);
           call_method(&ast->code, ast, t->rval, sym___getitem__, cur, 1, t->sym);
           emit_exc_check(&ast->code, ast, ctx);  // issues/175: d[missing] += 1
-          if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), cur, v->rval, result)->ast = ast;
-          emit_exc_check(&ast->code, ast, ctx);  // issues/175
+          emit_inplace_operator(&ast->code, ast, ctx, op, cur, v->rval, result);
           call_method(&ast->code, ast, t->rval, sym___setitem__, (ast->rval = new_sym(ast)), 2, t->sym, result);
           emit_exc_check(&ast->code, ast, ctx);  // issues/175
         }
       } else {
-        if1_send(if1, &ast->code, 3, 1, map_pyop_to_ioperator(op), t->rval, v->rval, (ast->rval = new_sym(ast)))
-            ->ast = ast;
-        emit_exc_check(&ast->code, ast, ctx);  // issues/175
+        emit_inplace_operator(&ast->code, ast, ctx, op, t->rval, v->rval, (ast->rval = new_sym(ast)));
         if1_move(if1, &ast->code, ast->rval, t->sym, ast);
       }
       return 0;
@@ -4920,7 +5044,19 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         Sym *folded_name_cmp = fold_module_name_compare(n, op, lv, rv, ctx);
         bool op_is_eq_like = (op == PY_CMP_IS || op == PY_CMP_EQ);
         bool op_is_ne_like = (op == PY_CMP_IS_NOT || op == PY_CMP_NE);
-        if (folded_name_cmp) {
+        // issues/228: `r is NotImplemented`, which narrows r as `is None` does.
+        Sym *ni_operand = nullptr;
+        if (pyc_uses_notimplemented() && (op == PY_CMP_IS || op == PY_CMP_IS_NOT)) {
+          Sym *ni = notimplemented_syms(ctx).value;
+          // The name's own Sym: its rval is a load of the module variable.
+          ni_operand = rv->sym == ni ? lv->rval : lv->sym == ni ? rv->rval : nullptr;
+        }
+        if (ni_operand) {
+          Sym *is = op == PY_CMP_IS ? ast->rval : new_sym(ast);
+          emit_is_notimplemented(&ast->code, ast, ctx, ni_operand, is);
+          if (is != ast->rval) if1_send(if1, &ast->code, 2, 1, make_symbol("__not__"), is, ast->rval)->ast = ast;
+          ctx.bool_vals.set_add(ast->rval);  // branch on it directly, so that it narrows
+        } else if (folded_name_cmp) {
           if1_move(if1, &ast->code, folded_name_cmp, ast->rval, ast);
           ctx.bool_vals.set_add(ast->rval);
         } else if ((op_is_eq_like || op_is_ne_like) &&
@@ -4971,9 +5107,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         } else if (op == PY_CMP_IN || op == PY_CMP_NOT_IN) {
           emit_in_pyda(&ast->code, ast, lv->rval, rv->rval, op, ast->rval);
         } else {
-          if1_send(if1, &ast->code, 3, 1, map_pyop_to_cmp(op),
-                   lv->rval, rv->rval, ast->rval)->ast = ast;
-          emit_exc_check(&ast->code, ast, ctx);  // issues/175
+          emit_operator(&ast->code, ast, ctx, map_pyop_to_cmp(op), lv->rval, rv->rval, ast->rval);
         }
       } else {
         ast->label[0] = if1_alloc_label(if1);
@@ -4990,8 +5124,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           if (op_node->op == PY_CMP_IN || op_node->op == PY_CMP_NOT_IN) {
             emit_in_pyda(&ast->code, ast, ls, rv->rval, op_node->op, s);
           } else {
-            if1_send(if1, &ast->code, 3, 1, map_pyop_to_cmp(op_node->op), ls, rv->rval, s)->ast = ast;
-            emit_exc_check(&ast->code, ast, ctx);  // issues/175
+            emit_operator(&ast->code, ast, ctx, map_pyop_to_cmp(op_node->op), ls, rv->rval, s);
           }
           ls = rv->rval;
           Code *ifcode = if1_if_goto(if1, &ast->code, s, ast);
@@ -5165,8 +5298,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       }
       if1_gen(if1, &ast->code, rv->code);
       ast->rval = new_sym(ast);
-      if1_send(if1, &ast->code, 3, 1, map_pyop_to_operator(n->op), lv->rval, rv->rval, ast->rval)->ast = ast;
-      emit_exc_check(&ast->code, ast, ctx);  // issues/175: an operator method can raise
+      emit_operator(&ast->code, ast, ctx, map_pyop_to_operator(n->op), lv->rval, rv->rval, ast->rval);
       return 0;
     }
 
@@ -5681,7 +5813,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           PycAST *rhs = getAST(trailer, ctx);
           if1_gen(if1, &ast->code, rhs->code);
           Sym *result = new_sym(ast);
-          if1_send(if1, &ast->code, 3, 1, make_symbol("__pow__"), cur_val, rhs->rval, result)->ast = ast;
+          emit_operator(&ast->code, ast, ctx, make_symbol("__pow__"), cur_val, rhs->rval, result);
           cur_val = result;
         }
       }

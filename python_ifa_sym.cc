@@ -93,7 +93,7 @@ void build_builtin_symbols() {
   sym_string->name = cannonicalize_string("str");
   sym_nil->name = cannonicalize_string("None");
   sym_nil_type->name = cannonicalize_string("__pyc_None_type__");
-  sym_unknown->name = cannonicalize_string("NotImplemented");
+  sym_unknown->name = cannonicalize_string("__pyc_unknown__");
   sym_true->name = cannonicalize_string("True");
   sym_false->name = cannonicalize_string("False");
   sym_any->name = cannonicalize_string("__pyc_any_type__");

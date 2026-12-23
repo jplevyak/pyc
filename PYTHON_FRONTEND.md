@@ -387,6 +387,10 @@ Major shapes it emits:
 - `PY_binop` (and `PY_compare`, `PY_augassign`) → translates the `op`
   field through `map_pyop_to_operator` into an `if1_send` of
   `__add__` / `__sub__` / etc.
+  In a program that mentions `NotImplemented`, `emit_operator` adds
+  CPython's second half: test the result, call the right operand's
+  reflected method, and raise TypeError or compare by identity
+  ([issues/228](issues/closed/228-return-notimplemented.md)).
 - `PY_call` → may be a builtin call (`build_builtin_call_pyda`) or a
   regular `if1_send`.
 - `PY_attribute` → `if1_send(if1, ..., sym_operator, obj, sym_period,

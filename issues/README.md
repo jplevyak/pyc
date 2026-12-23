@@ -137,7 +137,8 @@ many libraries but are representation decisions, taken separately.
 | [201](201-list-layout-tuple-at-a-computed-format-segfaults.md) | a list-layout tuple (`tuple(list)`, a slice) as a computed format's operand is passed as one argument and segfaults. |
 | [188](188-static-ctypes-subset.md) | **foreign calls**: the static `ctypes` subset landed 2026-11-11; callbacks, out-parameters, arrays, unions and `--jit` are not done. |
 | [226](226-a-constants-value-over-the-whole-ast-walk.md) | a function reading a Constant's `value`, applied to every node `ast.walk` yields, does not compile: one call edge brings all ~120 node types, so the per-Constant split the demand asks for has nowhere to land. Not yet known to block shedskin. |
-| [228](228-return-notimplemented.md) | `return NotImplemented` in an operator method is refused where a caller can reach it (a compiler crash until 2026-12-23). |
+| [229](229-type-of-a-builtin-value.md) | `type(3) is int` answers False, silently; `type(3).__name__` is refused. |
+| [230](230-number-equals-an-object.md) | `5 == obj` answers False without asking `obj.__eq__`, silently, unless the program mentions `NotImplemented`. |
 | [196](196-compiling-shedskin-with-pyc.md) | **compiling shedskin itself**: `ast` (CPython's parser and node classes), `getattr` with a computed name, about 15 standard-library modules, `NamedTuple`. |
 | [025](025-shedskin-examples-coverage.md) | **the corpus**: all 77 compile since 2026-11-10 (othello3 in about 230 s, measured 2026-12-09 and unchanged by that day's commits; about 170 s on 2026-11-10, ifa/207 and ifa/186), 59 match, 17 unverifiable by the sweep and verified by hand, othello2 differs (177); the two edit candidates. |
 

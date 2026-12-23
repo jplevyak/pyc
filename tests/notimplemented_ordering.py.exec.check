@@ -1,0 +1,10 @@
+True True False False True
+'>=' not supported between instances of 'T' and 'int'
+'<' not supported between instances of 'T' and 'int'
+6 6 5.0 10 4
+12
+unsupported operand type(s) for -=: 'M' and 'int'
+unsupported operand type(s) for -: 'int' and 'M'
+can't multiply sequence by non-int of type 'M'
+unsupported operand type(s) for ** or pow(): 'N' and 'int'
+unsupported operand type(s) for ** or pow(): 'int' and 'N'

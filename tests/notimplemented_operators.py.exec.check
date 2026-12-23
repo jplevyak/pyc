@@ -1,0 +1,10 @@
+V(7) V(4) V(4)
+True False False True False False True
+True False [V(1), V(3)]
+TypeError unsupported operand type(s) for +: 'V' and 'str'
+TypeError can only concatenate str (not "V") to str
+TypeError unsupported operand type(s) for +: 'V' and 'NoneType'
+TypeError '<' not supported between instances of 'V' and 'int'
+TypeError '>' not supported between instances of 'V' and 'int'
+TypeError unsupported operand type(s) for +: 'V' and 'float'
+V(8)

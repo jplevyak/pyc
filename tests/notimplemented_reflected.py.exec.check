@@ -1,0 +1,9 @@
+TypeError: unsupported operand type(s) for +: 'A' and 'B'
+C.radd
+C.radd
+TypeError: unsupported operand type(s) for +: 'A' and 'A'
+TypeError: unsupported operand type(s) for +: 'D' and 'int'
+TypeError: unsupported operand type(s) for +: 'A' and 'list'
+3 True
+305 False
+TypeError: unsupported operand type(s) for +=: 'A' and 'int'

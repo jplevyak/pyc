@@ -17,7 +17,10 @@ static D_Parser *make_python_parser(const char *filename, const char *buf, int l
   p->loc.col = 0;
   p->save_parse_tree = 1;
   p->initial_white_space_fn = (D_WhiteSpaceFn)python_whitespace;
-  PythonGlobals *pg = (PythonGlobals *)MALLOC(dparser_python_globals_size);
+  // About 260 KB, one per parse (each f-string is a parse): off-page, or the
+  // collector's large-block warning reaches stderr (DefaultAlloc, defalloc.h).
+  // `initial_globals` holds its start.
+  PythonGlobals *pg = (PythonGlobals *)DefaultAlloc::alloc(dparser_python_globals_size);
   memset(pg, 0, dparser_python_globals_size);
   pg->current_indent = &pg->indent_stack[2];  // required by python_whitespace
   p->initial_globals = (Globals *)pg;

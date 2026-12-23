@@ -1,0 +1,19 @@
+radd radd radd radd radd radd
+rmul rmul rmul rsub rsub ror ror
+gt gt gt gt
+True False True True False True True
+radd 8 2 3 ab [1, 2] True True
+V3! V4
+True True False True (1, 2, 3, 4)
+True True True
+True True
+[0, 1, 2]
+V3 ['add']
+unsupported operand type(s) for +=: 'V' and 'int' ['add', 'add']
+can only concatenate str (not "V") to str
+can only concatenate list (not "V") to list
+can only concatenate tuple (not "V") to tuple
+can't concat V to bytes
+can't multiply sequence by non-int of type 'V'
+can only concatenate str (not "V") to str
+unsupported operand type(s) for -=: 'int' and 'V'
