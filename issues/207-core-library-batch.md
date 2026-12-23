@@ -242,3 +242,47 @@ whose parameters are in different orders by keyword.
 
 Verified: 708 tests on each backend, the other gates, and a corpus `check`
 sweep (`fdf27b91+81129c80`) with every verdict and warning count unchanged.
+
+## Batch 4 (2026-12-23): csv, datetime, io, text newlines
+
+- **csv** (new): `reader`, `writer`, dialects and their registry,
+  `DictReader`, `DictWriter`, `field_size_limit`. A row is a list of str; rows
+  written with mixed types must be tuples. Not provided: `Sniffer`,
+  a `QUOTE_NONNUMERIC` reader, `DictReader` rows longer than the field names.
+  Identical to CPython on 120,000 random lines; about three times slower than
+  CPython's C module (200,000 rows in 0.59 s against 0.20 s).
+- **datetime** (new): all six classes, with `strptime`, `strftime`, the ISO
+  parsers, `fold`, time-zone conversion and subclasses. The module's header
+  lists the differences: the fields can be assigned, and a timedelta divides,
+  or multiplies by a float, only within 64 bits of microseconds (292,000
+  years), raising OverflowError past that. Compared with CPython on random
+  input: 15,000 `strptime` formats, 45,000 ISO strings, 36,000 lines of date
+  and zone arithmetic and 18,000 of local time in each of three zones, with no
+  difference; timedelta arithmetic differs only past the 64-bit limit.
+- **time**: `strptime`, and slices of a `struct_time`.
+- **io**: `StringIO` and `BytesIO` have positions, overwriting, `truncate`,
+  line reading and `newline`.
+- **open**: `buffering`, `encoding` (utf-8 and ascii), `errors` and `newline`.
+  A text read did not turn `\r\n` into `\n`; it does now.
+- **A number on the left of a class's reflected operator**, `2 * v` with
+  `V.__rmul__`, was refused. `int` and `float` now hand it over.
+  The test for it in `int.__add__` folds away, but the `goto` it left stopped
+  `+` from being inlined at every site. The inliner now sees through a branch
+  that folded, which also inlines `int.__ne__`.
+
+Found and fixed: ifa
+[227](../ifa/issues/closed/227-a-none-or-several-lists-receiver-is-refused.md),
+and [228](../ifa/issues/closed/228-a-dispatch-whose-targets-return-different-c-types.md),
+which printed wrong values with no warning. Found, still open:
+[228](228-return-notimplemented.md), `return NotImplemented`.
+
+Found, not fixed (compile errors): calling a method only a subclass has on
+the result of `type(self)(...)`, in a program where the base class makes that
+call too; looping over a tuple of mixed types; `object.__new__(C)` in a module
+function.
+
+Verified: 715 tests on each backend, the other gates, and a corpus `check`
+sweep (`a9e2b8db+a5596157`) with every verdict and warning count unchanged.
+A program that imports `time` has about 4 more EntrySets and 55 more
+CreationSets, the module `time.strptime` lives in; the others about 6
+CreationSets. Compile time of a small program is unchanged.

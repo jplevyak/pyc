@@ -1,0 +1,25 @@
+2 2 'HEllo world\nsecond\n'
+'llo' ' world\n' 'second\n' ''
+['HEllo world\n', 'second\n']
+'HEllo world\nsecond\n\x00\x00\x00x' 23
+5 'HEllo' 5
+'line 0\nline 1\nline 2\na\nb' 24
+['line 0\n', 'line 1\n', 'line 2\n', 'a\n', 'b'] ''
+'lin' 'e 0\n' line 1
+
+['a\n', 'b\n', 'c\n', 'd'] 'a\nb\nc\ndx\ny\nz'
+['a\r\n', 'b\r', 'c\n', 'd'] 'a\r\nb\rc\ndx\ny\r\nz'
+['a\r\n', 'b\rc\n', 'd'] 'a\r\nb\rc\ndx\ny\r\nz'
+['a\r', '\r', 'b\r', 'c\r', 'd'] 'a\r\rb\rc\rdx\ry\r\rz'
+['a\r\r\n', 'b\rc\r\n', 'd'] 'a\r\r\nb\rc\r\ndx\r\ny\r\r\nz'
+['\r', '\r\n', '\n', '\r']
+in a with False
+True
+ValueError: I/O operation on closed file
+ValueError: illegal newline value: 'q'
+ValueError: Negative seek position -1
+b'\x00\x01' b'\n' 3 b'abc'
+b'\x00\x01\nXYc' 1 3
+b'\x00\x01\nXYc\x00\x00\xff'
+[b'p\n', b'q\r\n', b'r']
+3 b'new' 1 b'n'

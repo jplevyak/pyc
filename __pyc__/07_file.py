@@ -21,8 +21,11 @@ class __pyc_file__:
   # program analyze the locale query and the mode normalization, since every
   # program reaches this class (the unhandled-exception stderr writer):
   # +33 CreationSets on nbody, which opens no file.
-  def __init__(self, handle, name="", mode="r", encoding="utf-8", binmode="rb"):
+  def __init__(self, handle, name="", mode="r", encoding="utf-8", binmode="rb", nl=2):
     self.handle = handle
+    # open()'s `newline`, coded as _CG_text_readline takes it. CPython reads
+    # stdin with newline="\n" on POSIX, the default here (issues/207).
+    self.nl = nl
     # `f.closed`, as CPython (rsync's `if datastream.closed`).
     self.closed = False
     self.name = name
@@ -55,12 +58,12 @@ class __pyc_file__:
           return head[:size]
         size -= len(head)
     if size < 0:
-      return head + __pyc_c_call__(str, "_CG_fread_all", int, self.handle)
-    return head + __pyc_c_call__(str, "_CG_fread_n", int, self.handle, int, size)
+      return head + __pyc_c_call__(str, "_CG_text_read_all", int, self.handle, int, self.nl)
+    return head + __pyc_c_call__(str, "_CG_text_read_n", int, self.handle, int, size, int, self.nl)
   def readline(self):
     if self.peeked:
       return self.__pyc_take_peek__()
-    return __pyc_c_call__(str, "_CG_freadline", int, self.handle)
+    return __pyc_c_call__(str, "_CG_text_readline", int, self.handle, int, self.nl)
   def readlines(self):
     r = []
     while True:
@@ -72,8 +75,12 @@ class __pyc_file__:
   # The count written, as CPython's write returns: characters for a text
   # file, bytes for a binary one. Both returned None.
   def write(self, s):
-    __pyc_c_call__(int, "_CG_fwrite_str", int, self.handle, str, s)
+    __pyc_c_call__(int, "_CG_text_write", int, self.handle, str, s, int, self.nl)
     return len(s)
+  def writelines(self, lines):
+    for l in lines:
+      self.write(l)
+    return None
   def flush(self):
     __pyc_c_call__(int, "_CG_fflush", int, self.handle)
     return None
@@ -101,7 +108,7 @@ class __pyc_file__:
     return self
   def __pyc_more__(self):
     if not self.peeked:
-      self.peek = __pyc_c_call__(str, "_CG_freadline", int, self.handle)
+      self.peek = __pyc_c_call__(str, "_CG_text_readline", int, self.handle, int, self.nl)
       self.peeked = True
     return len(self.peek) > 0
   def __next__(self):
@@ -133,7 +140,33 @@ def __pyc_open_error_message__(path, e):
 # open() takes a path-like object, as CPython's does: a str, or an object
 # with __fspath__ (pathlib's paths, 00_runtime.py's __pyc_fspath__). The
 # file's name and an error's message are the str, as CPython's are.
-def open(path, mode="r"):
+#
+# `newline` is CPython's: by default "\r\n" and "\r" are read as "\n", and
+# newline="" (what csv asks for) splits at them and returns them as written.
+# A str is UTF-8 bytes here, so another encoding is refused, not misread;
+# a byte sequence the encoding does not allow is not detected.
+def open(path, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+  if newline is None:
+    nl = 0
+  elif newline == "":
+    nl = 1
+  elif newline == "\n":
+    nl = 2
+  elif newline == "\r":
+    nl = 3
+  elif newline == "\r\n":
+    nl = 4
+  else:
+    raise ValueError("illegal newline value: " + newline)
+  if encoding is None:
+    enc = __pyc_c_call__(str, "_CG_locale_encoding")
+  else:
+    enc = encoding
+    e = encoding.lower().replace("_", "-")
+    if e != "utf-8" and e != "utf8" and e != "ascii" and e != "us-ascii":
+      raise NotImplementedError("open(): only the utf-8 and ascii encodings are supported, not " + repr(encoding))
+  if errors is not None and errors != "strict":
+    raise NotImplementedError("open(): only errors='strict' is supported, not " + repr(errors))
   path = path.__pyc_fspath__()
   h = __pyc_c_call__(int, "_CG_fopen", str, path, str, mode)
   if h == 0:
@@ -145,7 +178,7 @@ def open(path, mode="r"):
     if e == 21:
       raise IsADirectoryError(__pyc_open_error_message__(path, e))
     raise OSError(__pyc_open_error_message__(path, e))
-  return __pyc_file__(h, path, mode, __pyc_c_call__(str, "_CG_locale_encoding"), __pyc_binary_mode__(mode))
+  return __pyc_file__(h, path, mode, enc, __pyc_binary_mode__(mode), nl)
 
 # Binary-mode counterpart to __pyc_file__/open() above: read()/readline()/
 # readlines() return bytes instead of str. The open(...) builtin-call

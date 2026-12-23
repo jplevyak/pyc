@@ -1,0 +1,51 @@
+timedelta
+0:00:00 datetime.timedelta(0) 0 0 0 False 0.0
+1 day, 0:00:00 datetime.timedelta(days=1) 1 0 0 True 86400.0
+-1 day, 0:00:00 datetime.timedelta(days=-1) -1 0 0 True -86400.0
+2 days, 0:00:03.000004 datetime.timedelta(days=2, seconds=3, microseconds=4) 2 3 4 True 172803.000004
+-1 day, 19:30:00 datetime.timedelta(days=-1, seconds=70200) -1 70200 0 True -16200.0
+7 days, 0:00:01.500000 datetime.timedelta(days=7, seconds=1, microseconds=500000) 7 1 500000 True 604801.5
+1 day, 12:00:00 datetime.timedelta(days=1, seconds=43200) 1 43200 0 True 129600.0
+0:00:00.100000 datetime.timedelta(microseconds=100000) 0 0 100000 True 0.1
+0:00:00 datetime.timedelta(0) 0 0 0 False 0.0
+0:00:00.000002 datetime.timedelta(microseconds=2) 0 0 2 True 2e-06
+0:00:00.000002 datetime.timedelta(microseconds=2) 0 0 2 True 2e-06
+0:00:00 datetime.timedelta(0) 0 0 0 False 0.0
+2:30:00.000001 datetime.timedelta(seconds=9000, microseconds=1) 0 9000 1 True 9000.000001
+-999999999 days, 0:00:00 datetime.timedelta(days=-999999999) -999999999 0 0 True -86399999913600.0
+999999999 days, 23:59:59.999999 datetime.timedelta(days=999999999, seconds=86399, microseconds=999999) 999999999 86399 999999 True 86400000000000.0
+0:00:00.000001 datetime.timedelta(microseconds=1) 0 0 1 True 1e-06
+3 days, 9:00:00.000005 2 days, 19:00:00.000005 -4 days, 21:59:59.999995 3 days, 2:00:00.000005 3 days, 2:00:00.000005 9 days, 6:00:00.000015 9 days, 6:00:00.000015 7:24:00.000001 7:24:00.000001 1 day, 0:40:00.000002 10 days, 6:40:00.000017 10:34:17.142857
+10.571428571626985 10 4:00:00.000005 (10, datetime.timedelta(seconds=14400, microseconds=5)) -11 2:59:59.999995
+False True False False True True True False
+[datetime.timedelta(days=-4, seconds=79199, microseconds=999995), datetime.timedelta(0), datetime.timedelta(seconds=25200), datetime.timedelta(days=3, seconds=7200, microseconds=5)] 3 days, 2:00:00.000005 3 days, 9:00:00.000005
+1 True
+OverflowError days=1000000000; must have magnitude <= 999999999
+OverflowError days=1000000000; must have magnitude <= 999999999
+ZeroDivisionError integer division or modulo by zero
+ZeroDivisionError integer division or modulo by zero
+ZeroDivisionError division by zero
+ZeroDivisionError integer modulo by zero
+ZeroDivisionError integer division or modulo by zero
+ValueError cannot convert NaN to integer ratio
+OverflowError cannot convert Infinity to integer ratio
+date
+2024-02-29 datetime.date(2024, 2, 29) 2024 2 29 3 4 738945 Thu Feb 29 00:00:00 2024
+2024-03-01 2025-03-01 2023-12-31 424 days, 0:00:00
+datetime.IsoCalendarDate(year=2024, week=9, weekday=4) 9 (2020, 53, 7)
+2020-02-29 2024-03-01 time.struct_time(tm_year=2024, tm_mon=2, tm_mday=29, tm_hour=0, tm_min=0, tm_sec=0, tm_wday=3, tm_yday=60, tm_isdst=-1)
+2024/02/29 Thu Thursday Feb February 060 08 09 % 2024-02-29 29.02.24 2024
+2021-07-29 2020-01-31 2020-01-31 2021-01-01 2021-01-01
+True True True False True False False True
+0001-01-01 9999-12-31 1 day, 0:00:00 1 9999
+[datetime.date(2023, 5, 6), datetime.date(2024, 1, 1), datetime.date(2024, 1, 2)]
+['2024-02-29', '2024-03-01', '2024-03-02'] True
+ValueError day is out of range for month
+ValueError month must be in 1..12
+ValueError year 0 is out of range
+OverflowError date value out of range
+ValueError Invalid isoformat string: '2020-1-31'
+ValueError ordinal must be >= 1
+ValueError Invalid week: 53
+ValueError Invalid day: 8 (range is [1, 7])
+holiday on 2024-12-25 Holiday(2024, 12, 25) holiday on 2025-01-01 holiday on 2025-12-25 300 days, 0:00:00

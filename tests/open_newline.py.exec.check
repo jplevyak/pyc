@@ -1,0 +1,15 @@
+'a\nb\nc\nd\n'
+['a\n', 'b\n', 'c\n', 'd\n']
+['a\r\n', 'b\r', 'c\n', 'd\r']
+['a\r\n', 'b\rc\n', 'd\r']
+['a\r', '\nb\r', 'c\nd\r']
+['a\r\n', 'b\rc\nd\r']
+'a\nb' '\n' 'c\nd\n'
+'a\r\n' 'b\r' 'c\nd\r' utf-8
+5 b'x\ny\r\np\nq'
+5 b'x\ny\r\np\nq'
+5 b'x\ry\r\rp\rq'
+5 b'x\r\ny\r\r\np\r\nq'
+k
+
+ValueError: illegal newline value: z

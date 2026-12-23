@@ -9,6 +9,9 @@
 # pystones/second". The runtime has always exported a microsecond clock
 # (`_CG_get_time`, gettimeofday, pyc_runtime.c) for the async timer
 # queue; time.time() simply never used it.
+import _strptime
+
+
 def time():
     return __pyc_c_call__(float, "_CG_get_time")
 
@@ -71,6 +74,9 @@ class struct_time:
 
     def __getitem__(self, i):
         return self._t[i]
+
+    def __pyc_getslice__(self, i, j, s):
+        return self._t[i:j:s]
 
     def __len__(self):
         return 9
@@ -213,3 +219,22 @@ def asctime(t=None):
 
 def ctime(secs=None):
     return asctime(localtime(secs))
+
+
+# The local zone's standard and daylight names, as time.tzname holds them:
+# the zone in winter and half a year later.
+def _zone_names():
+    year = 31556952
+    t = time_ns() // 1000000000 // year * year
+    a = localtime(t)
+    b = localtime(t + year // 2)
+    if a.tm_gmtoff > b.tm_gmtoff:
+        return (b.tm_zone, a.tm_zone)
+    return (a.tm_zone, b.tm_zone)
+
+
+def strptime(string, format="%a %b %d %H:%M:%S %Y"):
+    names = _zone_names()
+    p = _strptime.parse(string, format, names[0], names[1])
+    return struct_time(p.year, p.month, p.day, p.hour, p.minute, p.second, p.weekday, p.julian,
+                       p.isdst, p.zone, p.gmtoff)

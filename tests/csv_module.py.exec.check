@@ -1,0 +1,38 @@
+[['a', 'b', 'c'], ['1', 'two, 2', 'say "hi"'], [], ['', '', '']]
+[['multi\nline', 'x'], ['y']]
+[['a"b', 'cd', 'e']]
+[['a', 'b', 'c;d'], ['x', 'y']]
+[['a', 'b'], ['c', 'd\t']]
+[['a', 'b', 'c']]
+[['a,b', 'c\nd']]
+[['a', '"b"']]
+[['a', '"b"']]
+['1', '23', '4'] 2
+['5', '6'] 3
+Error: ',' expected after '"'
+Error: unexpected end of data
+Error: new-line character seen in unquoted field - do you need to open the file with newline=''?
+41
+'plain,"with,comma","q""uote","nl\n", sp \r\nmixed,1,2.5,,True\r\n1,2,3\r\n""\r\n\r\na,b\r\nc,d\r\n0,1,4,9\r\n'
+0 's,1,1.5,,,"x""y"\n'
+1 '"s","1","1.5","","","x""y"\n'
+2 '"s",1,1.5,"","","x""y"\n'
+4 '"s",1,1.5,,"","x""y"\n'
+5 '"s","1","1.5",,"","x""y"\n'
+Error: need to escape, but no escapechar set
+'a\\,b,c\\"d,e\\\\f\r\nc^"d,g^^h\r\n'
+['excel', 'excel-tab', 'pipes', 'semi', 'unix']
+'"a|b"|c\nd|e\n"f";"g"\r\n"h","i"\n'
+; 1 None " '\r\n'
+Error: unknown dialect
+TypeError: "delimiter" must be a 1-character string
+TypeError: quotechar must be set if quoting enabled
+ValueError: dict contains fields not in fieldnames: 'age'
+'name,city\r\nAnn,"Oslo, NO"\r\nBo,\r\n"C""d",Rome\r\n'
+['name', 'city']
+Ann / Oslo, NO 2 {'name': 'Ann', 'city': 'Oslo, NO'}
+Bo /  3 {'name': 'Bo', 'city': ''}
+C"d / Rome 4 {'name': 'C"d', 'city': 'Rome'}
+['name', 'Ann', 'Bo', 'C"d']
+{'a': '1', 'b': '2', 'c': '-'}
+{'a': '3', 'b': '4', 'c': '5'}

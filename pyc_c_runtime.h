@@ -1719,6 +1719,93 @@ inline char *_CG_freadline(int64 h) {
   return s;
 }
 
+// Text-file reads and writes under open()'s `newline` (issues/207). `nl`:
+// 0 newline=None, "\r\n" and "\r" read as "\n"; 1 newline="", a line ends at
+// any of the three and is returned as written; 2 "\n", 3 "\r", 4 "\r\n", a
+// line ends at exactly that, and a write turns "\n" into it.
+inline int _CG_text_getc(FILE *f) {
+  int c = fgetc(f);
+  if (c != '\r') return c;
+  int d = fgetc(f);
+  if (d != '\n' && d != EOF) ungetc(d, f);
+  return '\n';
+}
+inline char *_CG_text_read_all(int64 h, int64 nl) {
+  char *s = _CG_fread_all(h);
+  if (nl) return s;
+  size_t n = _CG_string_len(s), w = 0;
+  if (!memchr(s, '\r', n)) return s;
+  for (size_t i = 0; i < n; i++) {
+    if (s[i] == '\r') {
+      if (i + 1 < n && s[i + 1] == '\n') i++;
+      s[w++] = '\n';
+    } else
+      s[w++] = s[i];
+  }
+  char *r = _CG_string_alloc(w);
+  memcpy(r, s, w);
+  return r;
+}
+inline char *_CG_text_read_n(int64 h, int64 n, int64 nl) {
+  if (nl || !h || n <= 0) return _CG_fread_n(h, n);
+  FILE *f = (FILE *)(intptr_t)h;
+  char *s = _CG_string_alloc((size_t)n);
+  int64 r = 0;
+  int c;
+  while (r < n && (c = _CG_text_getc(f)) != EOF) s[r++] = (char)c;
+  if (r == n) return s;
+  char *s2 = _CG_string_alloc((size_t)r);
+  memcpy(s2, s, (size_t)r);
+  return s2;
+}
+inline char *_CG_text_readline(int64 h, int64 nl) {
+  if (nl == 2 || !h) return _CG_freadline(h);
+  FILE *f = (FILE *)(intptr_t)h;
+  size_t cap = 256, len = 0;
+  char *buf = (char *)GC_MALLOC(cap);
+  int c;
+  while ((c = nl ? fgetc(f) : _CG_text_getc(f)) != EOF) {
+    if (len + 1 >= cap) {
+      char *nb = (char *)GC_MALLOC(cap * 2);
+      memcpy(nb, buf, len);
+      buf = nb;
+      cap *= 2;
+    }
+    buf[len++] = (char)c;
+    if (nl == 3) {
+      if (c == '\r') break;
+    } else if (nl == 4) {
+      if (c == '\n' && len > 1 && buf[len - 2] == '\r') break;
+    } else {
+      if (c == '\n') break;
+      if (c == '\r') {
+        int d = fgetc(f);
+        if (d == '\n')
+          buf[len++] = '\n';
+        else if (d != EOF)
+          ungetc(d, f);
+        break;
+      }
+    }
+  }
+  char *s = _CG_string_alloc(len);
+  memcpy(s, buf, len);
+  return s;
+}
+inline int64 _CG_text_write(int64 h, char *s, int64 nl) {
+  if (nl < 3 || !h) return _CG_fwrite_str(h, s);
+  FILE *f = (FILE *)(intptr_t)h;
+  size_t n = _CG_string_len(s);
+  for (size_t i = 0; i < n; i++) {
+    if (s[i] == '\n') {
+      fputc('\r', f);
+      if (nl == 4) fputc('\n', f);
+    } else
+      fputc(s[i], f);
+  }
+  return (int64)n;
+}
+
 // issues/006: PEP 3101 format-spec mini-language for f-strings
 // (`f"{x:.2f}"`, `f"{x:>10}"`, `f"{x:,}"`, etc.) and `__format__`.
 //
