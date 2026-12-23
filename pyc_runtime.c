@@ -24,6 +24,7 @@
 #include "pyc_c_runtime.h"
 #include <dlfcn.h>
 #include <limits.h>
+#include <sys/ioctl.h>
 
 /* Force external symbol emission for every inline function the LLVM
  * backend references by name.  C99: an `extern` declaration in a TU
@@ -174,6 +175,8 @@ extern int64 _CG_os_rename(const char *a, const char *b);
 extern int64 _CG_os_symlink(const char *a, const char *b);
 extern int64 _CG_os_access(const char *p, int64 mode);
 extern int64 _CG_os_utime_now(const char *p);
+extern int64 _CG_os_chmod(const char *p, int64 mode);
+extern int64 _CG_os_utime_ns(const char *p, int64 atime_ns, int64 mtime_ns, int64 follow);
 extern int64 _CG_os_create(const char *p, int64 mode, int64 excl);
 extern int64 _CG_os_cpu_count(void);
 extern int64 _CG_os_ignorable_errno(int64 e);
@@ -1635,6 +1638,572 @@ _CG_int64 _CG_os_const(_CG_int64 which) {
   };
   if (which < 0 || which >= (_CG_int64)(sizeof(consts) / sizeof(consts[0]))) abort();
   return consts[which];
+}
+
+/* errno (pyc_lib/errno.py): every name CPython's errno module may define
+   that this platform has. Of two names for one value, CPython's errorcode
+   keeps the one it adds last, and so does pyc_lib/errno.py: the order here
+   is errnomodule.c's for those pairs (EAGAIN, EDEADLOCK and ENOTSUP win). */
+static const struct {
+  const char *name;
+  int value;
+} _cg_errnos[] = {
+#ifdef EPERM
+  {"EPERM", EPERM},
+#endif
+#ifdef ENOENT
+  {"ENOENT", ENOENT},
+#endif
+#ifdef ESRCH
+  {"ESRCH", ESRCH},
+#endif
+#ifdef EINTR
+  {"EINTR", EINTR},
+#endif
+#ifdef EIO
+  {"EIO", EIO},
+#endif
+#ifdef ENXIO
+  {"ENXIO", ENXIO},
+#endif
+#ifdef E2BIG
+  {"E2BIG", E2BIG},
+#endif
+#ifdef ENOEXEC
+  {"ENOEXEC", ENOEXEC},
+#endif
+#ifdef EBADF
+  {"EBADF", EBADF},
+#endif
+#ifdef ECHILD
+  {"ECHILD", ECHILD},
+#endif
+#ifdef EWOULDBLOCK
+  {"EWOULDBLOCK", EWOULDBLOCK},
+#endif
+#ifdef EAGAIN
+  {"EAGAIN", EAGAIN},
+#endif
+#ifdef ENOMEM
+  {"ENOMEM", ENOMEM},
+#endif
+#ifdef EACCES
+  {"EACCES", EACCES},
+#endif
+#ifdef EFAULT
+  {"EFAULT", EFAULT},
+#endif
+#ifdef ENOTBLK
+  {"ENOTBLK", ENOTBLK},
+#endif
+#ifdef EBUSY
+  {"EBUSY", EBUSY},
+#endif
+#ifdef EEXIST
+  {"EEXIST", EEXIST},
+#endif
+#ifdef EXDEV
+  {"EXDEV", EXDEV},
+#endif
+#ifdef ENODEV
+  {"ENODEV", ENODEV},
+#endif
+#ifdef ENOTDIR
+  {"ENOTDIR", ENOTDIR},
+#endif
+#ifdef EISDIR
+  {"EISDIR", EISDIR},
+#endif
+#ifdef EINVAL
+  {"EINVAL", EINVAL},
+#endif
+#ifdef ENFILE
+  {"ENFILE", ENFILE},
+#endif
+#ifdef EMFILE
+  {"EMFILE", EMFILE},
+#endif
+#ifdef ENOTTY
+  {"ENOTTY", ENOTTY},
+#endif
+#ifdef ETXTBSY
+  {"ETXTBSY", ETXTBSY},
+#endif
+#ifdef EFBIG
+  {"EFBIG", EFBIG},
+#endif
+#ifdef ENOSPC
+  {"ENOSPC", ENOSPC},
+#endif
+#ifdef ESPIPE
+  {"ESPIPE", ESPIPE},
+#endif
+#ifdef EROFS
+  {"EROFS", EROFS},
+#endif
+#ifdef EMLINK
+  {"EMLINK", EMLINK},
+#endif
+#ifdef EPIPE
+  {"EPIPE", EPIPE},
+#endif
+#ifdef EDOM
+  {"EDOM", EDOM},
+#endif
+#ifdef ERANGE
+  {"ERANGE", ERANGE},
+#endif
+#ifdef EDEADLK
+  {"EDEADLK", EDEADLK},
+#endif
+#ifdef EDEADLOCK
+  {"EDEADLOCK", EDEADLOCK},
+#endif
+#ifdef ENAMETOOLONG
+  {"ENAMETOOLONG", ENAMETOOLONG},
+#endif
+#ifdef ENOLCK
+  {"ENOLCK", ENOLCK},
+#endif
+#ifdef ENOSYS
+  {"ENOSYS", ENOSYS},
+#endif
+#ifdef ENOTEMPTY
+  {"ENOTEMPTY", ENOTEMPTY},
+#endif
+#ifdef ELOOP
+  {"ELOOP", ELOOP},
+#endif
+#ifdef ENOMSG
+  {"ENOMSG", ENOMSG},
+#endif
+#ifdef EIDRM
+  {"EIDRM", EIDRM},
+#endif
+#ifdef ECHRNG
+  {"ECHRNG", ECHRNG},
+#endif
+#ifdef EL2NSYNC
+  {"EL2NSYNC", EL2NSYNC},
+#endif
+#ifdef EL3HLT
+  {"EL3HLT", EL3HLT},
+#endif
+#ifdef EL3RST
+  {"EL3RST", EL3RST},
+#endif
+#ifdef ELNRNG
+  {"ELNRNG", ELNRNG},
+#endif
+#ifdef EUNATCH
+  {"EUNATCH", EUNATCH},
+#endif
+#ifdef ENOCSI
+  {"ENOCSI", ENOCSI},
+#endif
+#ifdef EL2HLT
+  {"EL2HLT", EL2HLT},
+#endif
+#ifdef EBADE
+  {"EBADE", EBADE},
+#endif
+#ifdef EBADR
+  {"EBADR", EBADR},
+#endif
+#ifdef EXFULL
+  {"EXFULL", EXFULL},
+#endif
+#ifdef ENOANO
+  {"ENOANO", ENOANO},
+#endif
+#ifdef EBADRQC
+  {"EBADRQC", EBADRQC},
+#endif
+#ifdef EBADSLT
+  {"EBADSLT", EBADSLT},
+#endif
+#ifdef EBFONT
+  {"EBFONT", EBFONT},
+#endif
+#ifdef ENOSTR
+  {"ENOSTR", ENOSTR},
+#endif
+#ifdef ENODATA
+  {"ENODATA", ENODATA},
+#endif
+#ifdef ETIME
+  {"ETIME", ETIME},
+#endif
+#ifdef ENOSR
+  {"ENOSR", ENOSR},
+#endif
+#ifdef ENONET
+  {"ENONET", ENONET},
+#endif
+#ifdef ENOPKG
+  {"ENOPKG", ENOPKG},
+#endif
+#ifdef EREMOTE
+  {"EREMOTE", EREMOTE},
+#endif
+#ifdef ENOLINK
+  {"ENOLINK", ENOLINK},
+#endif
+#ifdef EADV
+  {"EADV", EADV},
+#endif
+#ifdef ESRMNT
+  {"ESRMNT", ESRMNT},
+#endif
+#ifdef ECOMM
+  {"ECOMM", ECOMM},
+#endif
+#ifdef EPROTO
+  {"EPROTO", EPROTO},
+#endif
+#ifdef EMULTIHOP
+  {"EMULTIHOP", EMULTIHOP},
+#endif
+#ifdef EDOTDOT
+  {"EDOTDOT", EDOTDOT},
+#endif
+#ifdef EBADMSG
+  {"EBADMSG", EBADMSG},
+#endif
+#ifdef EOVERFLOW
+  {"EOVERFLOW", EOVERFLOW},
+#endif
+#ifdef ENOTUNIQ
+  {"ENOTUNIQ", ENOTUNIQ},
+#endif
+#ifdef EBADFD
+  {"EBADFD", EBADFD},
+#endif
+#ifdef EREMCHG
+  {"EREMCHG", EREMCHG},
+#endif
+#ifdef ELIBACC
+  {"ELIBACC", ELIBACC},
+#endif
+#ifdef ELIBBAD
+  {"ELIBBAD", ELIBBAD},
+#endif
+#ifdef ELIBSCN
+  {"ELIBSCN", ELIBSCN},
+#endif
+#ifdef ELIBMAX
+  {"ELIBMAX", ELIBMAX},
+#endif
+#ifdef ELIBEXEC
+  {"ELIBEXEC", ELIBEXEC},
+#endif
+#ifdef EILSEQ
+  {"EILSEQ", EILSEQ},
+#endif
+#ifdef ERESTART
+  {"ERESTART", ERESTART},
+#endif
+#ifdef ESTRPIPE
+  {"ESTRPIPE", ESTRPIPE},
+#endif
+#ifdef EUSERS
+  {"EUSERS", EUSERS},
+#endif
+#ifdef ENOTSOCK
+  {"ENOTSOCK", ENOTSOCK},
+#endif
+#ifdef EDESTADDRREQ
+  {"EDESTADDRREQ", EDESTADDRREQ},
+#endif
+#ifdef EMSGSIZE
+  {"EMSGSIZE", EMSGSIZE},
+#endif
+#ifdef EPROTOTYPE
+  {"EPROTOTYPE", EPROTOTYPE},
+#endif
+#ifdef ENOPROTOOPT
+  {"ENOPROTOOPT", ENOPROTOOPT},
+#endif
+#ifdef EPROTONOSUPPORT
+  {"EPROTONOSUPPORT", EPROTONOSUPPORT},
+#endif
+#ifdef ESOCKTNOSUPPORT
+  {"ESOCKTNOSUPPORT", ESOCKTNOSUPPORT},
+#endif
+#ifdef EOPNOTSUPP
+  {"EOPNOTSUPP", EOPNOTSUPP},
+#endif
+#ifdef ENOTSUP
+  {"ENOTSUP", ENOTSUP},
+#endif
+#ifdef EPFNOSUPPORT
+  {"EPFNOSUPPORT", EPFNOSUPPORT},
+#endif
+#ifdef EAFNOSUPPORT
+  {"EAFNOSUPPORT", EAFNOSUPPORT},
+#endif
+#ifdef EADDRINUSE
+  {"EADDRINUSE", EADDRINUSE},
+#endif
+#ifdef EADDRNOTAVAIL
+  {"EADDRNOTAVAIL", EADDRNOTAVAIL},
+#endif
+#ifdef ENETDOWN
+  {"ENETDOWN", ENETDOWN},
+#endif
+#ifdef ENETUNREACH
+  {"ENETUNREACH", ENETUNREACH},
+#endif
+#ifdef ENETRESET
+  {"ENETRESET", ENETRESET},
+#endif
+#ifdef ECONNABORTED
+  {"ECONNABORTED", ECONNABORTED},
+#endif
+#ifdef ECONNRESET
+  {"ECONNRESET", ECONNRESET},
+#endif
+#ifdef ENOBUFS
+  {"ENOBUFS", ENOBUFS},
+#endif
+#ifdef EISCONN
+  {"EISCONN", EISCONN},
+#endif
+#ifdef ENOTCONN
+  {"ENOTCONN", ENOTCONN},
+#endif
+#ifdef ESHUTDOWN
+  {"ESHUTDOWN", ESHUTDOWN},
+#endif
+#ifdef ETOOMANYREFS
+  {"ETOOMANYREFS", ETOOMANYREFS},
+#endif
+#ifdef ETIMEDOUT
+  {"ETIMEDOUT", ETIMEDOUT},
+#endif
+#ifdef ECONNREFUSED
+  {"ECONNREFUSED", ECONNREFUSED},
+#endif
+#ifdef EHOSTDOWN
+  {"EHOSTDOWN", EHOSTDOWN},
+#endif
+#ifdef EHOSTUNREACH
+  {"EHOSTUNREACH", EHOSTUNREACH},
+#endif
+#ifdef EALREADY
+  {"EALREADY", EALREADY},
+#endif
+#ifdef EINPROGRESS
+  {"EINPROGRESS", EINPROGRESS},
+#endif
+#ifdef ESTALE
+  {"ESTALE", ESTALE},
+#endif
+#ifdef EUCLEAN
+  {"EUCLEAN", EUCLEAN},
+#endif
+#ifdef ENOTNAM
+  {"ENOTNAM", ENOTNAM},
+#endif
+#ifdef ENAVAIL
+  {"ENAVAIL", ENAVAIL},
+#endif
+#ifdef EISNAM
+  {"EISNAM", EISNAM},
+#endif
+#ifdef EREMOTEIO
+  {"EREMOTEIO", EREMOTEIO},
+#endif
+#ifdef EDQUOT
+  {"EDQUOT", EDQUOT},
+#endif
+#ifdef ENOMEDIUM
+  {"ENOMEDIUM", ENOMEDIUM},
+#endif
+#ifdef EMEDIUMTYPE
+  {"EMEDIUMTYPE", EMEDIUMTYPE},
+#endif
+#ifdef ECANCELED
+  {"ECANCELED", ECANCELED},
+#endif
+#ifdef ENOKEY
+  {"ENOKEY", ENOKEY},
+#endif
+#ifdef EKEYEXPIRED
+  {"EKEYEXPIRED", EKEYEXPIRED},
+#endif
+#ifdef EKEYREVOKED
+  {"EKEYREVOKED", EKEYREVOKED},
+#endif
+#ifdef EKEYREJECTED
+  {"EKEYREJECTED", EKEYREJECTED},
+#endif
+#ifdef EOWNERDEAD
+  {"EOWNERDEAD", EOWNERDEAD},
+#endif
+#ifdef ENOTRECOVERABLE
+  {"ENOTRECOVERABLE", ENOTRECOVERABLE},
+#endif
+#ifdef ERFKILL
+  {"ERFKILL", ERFKILL},
+#endif
+#ifdef EAUTH
+  {"EAUTH", EAUTH},
+#endif
+#ifdef EBADARCH
+  {"EBADARCH", EBADARCH},
+#endif
+#ifdef EBADEXEC
+  {"EBADEXEC", EBADEXEC},
+#endif
+#ifdef EBADMACHO
+  {"EBADMACHO", EBADMACHO},
+#endif
+#ifdef EBADRPC
+  {"EBADRPC", EBADRPC},
+#endif
+#ifdef EDEVERR
+  {"EDEVERR", EDEVERR},
+#endif
+#ifdef EFTYPE
+  {"EFTYPE", EFTYPE},
+#endif
+#ifdef ENEEDAUTH
+  {"ENEEDAUTH", ENEEDAUTH},
+#endif
+#ifdef ENOATTR
+  {"ENOATTR", ENOATTR},
+#endif
+#ifdef ENOPOLICY
+  {"ENOPOLICY", ENOPOLICY},
+#endif
+#ifdef EPROCLIM
+  {"EPROCLIM", EPROCLIM},
+#endif
+#ifdef EPROCUNAVAIL
+  {"EPROCUNAVAIL", EPROCUNAVAIL},
+#endif
+#ifdef EPROGMISMATCH
+  {"EPROGMISMATCH", EPROGMISMATCH},
+#endif
+#ifdef EPROGUNAVAIL
+  {"EPROGUNAVAIL", EPROGUNAVAIL},
+#endif
+#ifdef EPWROFF
+  {"EPWROFF", EPWROFF},
+#endif
+#ifdef ERPCMISMATCH
+  {"ERPCMISMATCH", ERPCMISMATCH},
+#endif
+#ifdef ESHLIBVERS
+  {"ESHLIBVERS", ESHLIBVERS},
+#endif
+#ifdef EQFULL
+  {"EQFULL", EQFULL},
+#endif
+};
+
+_CG_int64 _CG_errno_value(char *name) {
+  for (size_t i = 0; i < sizeof(_cg_errnos) / sizeof(_cg_errnos[0]); i++)
+    if (!strcmp(_cg_errnos[i].name, name)) return _cg_errnos[i].value;
+  return 0;
+}
+
+/* The i-th entry's value and name; 0 past the end. */
+_CG_int64 _CG_errno_at(_CG_int64 i) {
+  return i < (_CG_int64)(sizeof(_cg_errnos) / sizeof(_cg_errnos[0])) ? _cg_errnos[i].value : 0;
+}
+
+char *_CG_errno_name_at(_CG_int64 i) { return _CG_String(_cg_errnos[i].name); }
+
+/* os.fdopen: a FILE* over an open descriptor, 0 with the errno on failure. */
+_CG_int64 _CG_os_fdopen(_CG_int64 fd, char *mode) {
+  FILE *f = fdopen((int)fd, mode);
+  _cg_os_err = f ? 0 : errno;
+  return (_CG_int64)(intptr_t)f;
+}
+
+/* os.get_terminal_size: columns << 32 | lines, or -1. */
+_CG_int64 _CG_os_winsize(_CG_int64 fd) {
+  struct winsize w;
+  if (ioctl((int)fd, TIOCGWINSZ, &w) != 0) {
+    _cg_os_err = errno;
+    return -1;
+  }
+  _cg_os_err = 0;
+  return (_CG_int64)w.ws_col << 32 | w.ws_row;
+}
+
+/* os.urandom. getentropy fills at most 256 bytes a call. */
+char *_CG_os_urandom(_CG_int64 n) {
+  char *b = _CG_string_alloc((size_t)n);
+  _cg_os_err = 0;
+  for (_CG_int64 i = 0; i < n; i += 256)
+    if (getentropy(b + i, (size_t)(n - i < 256 ? n - i : 256)) != 0) {
+      _cg_os_err = errno;
+      break;
+    }
+  return b;
+}
+
+/* tempfile: what CPython's finalizers delete when the program ends, a
+   NamedTemporaryFile never closed or a TemporaryDirectory never cleaned up.
+   pyc runs no finalizers, so the paths are kept here, and an exit handler
+   removes those still listed. Only names tempfile itself created are
+   listed. The list is malloc'd: the collector is not consulted at exit. */
+static char **_cg_temps;
+static size_t _cg_ntemps, _cg_temps_cap;
+
+/* Remove a file, or a directory and what it holds. Symlinks are removed,
+   not followed; a path too long for the buffer is left. */
+static void _cg_temp_remove(const char *p) {
+  struct stat st;
+  if (lstat(p, &st) != 0) return;
+  DIR *d = S_ISDIR(st.st_mode) ? opendir(p) : NULL;
+  if (d) {
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+      char full[4096];
+      if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+      int n = snprintf(full, sizeof(full), "%s/%s", p, e->d_name);
+      if (n > 0 && (size_t)n < sizeof(full)) _cg_temp_remove(full);
+    }
+    closedir(d);
+  }
+  remove(p);
+}
+
+static pid_t _cg_temps_pid;
+
+static void _cg_temps_at_exit(void) {
+  if (getpid() != _cg_temps_pid) return; /* a forked child owns none of them */
+  for (size_t i = 0; i < _cg_ntemps; i++) _cg_temp_remove(_cg_temps[i]);
+}
+
+_CG_int64 _CG_temp_track(char *path, _CG_int64 add) {
+  if (!add) {
+    for (size_t i = 0; i < _cg_ntemps; i++)
+      if (!strcmp(_cg_temps[i], path)) {
+        free(_cg_temps[i]);
+        _cg_temps[i] = _cg_temps[--_cg_ntemps];
+        return 0;
+      }
+    return 0;
+  }
+  if (_cg_ntemps == _cg_temps_cap) {
+    size_t cap = _cg_temps_cap ? _cg_temps_cap * 2 : 16;
+    char **t = (char **)realloc(_cg_temps, cap * sizeof(char *));
+    if (!t) return 0;
+    if (!_cg_temps) {
+      _cg_temps_pid = getpid();
+      atexit(_cg_temps_at_exit);
+    }
+    _cg_temps = t;
+    _cg_temps_cap = cap;
+  }
+  _cg_temps[_cg_ntemps] = strdup(path);
+  if (_cg_temps[_cg_ntemps]) _cg_ntemps++;
+  return 0;
 }
 
 static int _cg_set_cloexec(int fd) {

@@ -46,7 +46,7 @@ when it changes behaviour, and is refused under `--strict` (see [Modes](#modes))
   time. Partial implementations of common standard-library modules live in
   [`pyc_lib/`](pyc_lib), including `math`, `random`, `time`, `sys`, `os` and `os.path`,
   `pathlib`, `fnmatch`, `textwrap`, `collections`, `itertools`, `functools`, `bisect`,
-  `operator`, `heapq`, `statistics`, `datetime`, `csv`, `io`, `base64`, `binascii`, `shlex`, `copy`, `struct`, `string`, `socket`, `logging`, `re`, `platform` and `subprocess`
+  `operator`, `heapq`, `statistics`, `datetime`, `csv`, `io`, `base64`, `binascii`, `shlex`, `glob`, `shutil`, `tempfile`, `errno`, `stat`, `abc`, `copy`, `struct`, `string`, `socket`, `logging`, `re`, `platform` and `subprocess`
   ([issues/207](issues/207-core-library-batch.md) lists what is not there). File I/O uses `open()`, which takes a str or a `pathlib`
   path.
 - **Type hints and dataclasses**: annotations are accepted and ignored, `typing` provides its
@@ -498,10 +498,15 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   `%(funcName)s`, …), `exception()`, `exc_info`/`extra`, the `{`/`$` styles, `LoggerAdapter`
   and `logging.handlers` are refused ([issues/197](issues/197-logging.md)).
 - **`os`, `os.path` and `pathlib`** are POSIX only, and take str paths or path objects, not
-  bytes. An `OSError` carries its message but not `errno`, `strerror` or `filename`. `pathlib`
+  bytes. An `OSError` has `errno`, `strerror` and `filename`, but its `args` is the message alone,
+  and `OSError(errno, strerror)` is refused. `pathlib`
   has no Windows flavour and no `as_uri`, `owner`, `group` or `chmod`, and `Path.open()` is
   text-only; `read_bytes()`, `write_bytes()` and `open(path, 'rb')` work
   ([issues/202](issues/202-os-and-pathlib.md)).
+- **`shutil` and `tempfile`**: no archive functions, `disk_usage`, `rmtree(onexc=)` or
+  `SpooledTemporaryFile`. A temporary file nobody closed is deleted when the program ends, not
+  when the object is collected. The only metaclass is `abc.ABCMeta`, without `register()`
+  ([issues/207](issues/207-core-library-batch.md)).
 - **`argparse`** is refused at the import: the attributes of its `parse_args()` result are named
   and typed at run time. `getopt` and `sys.argv` work ([issues/206](issues/206-argparse.md)).
 - **Non-ASCII text**: a `str` is stored as UTF-8 bytes, and `len`, indexing, slicing and

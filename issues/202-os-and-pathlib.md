@@ -85,7 +85,7 @@ raises nothing.
 | what | how | why |
 | --- | --- | --- |
 | bytes paths | compile error (no `__fspath__` on bytes) | not ported; every call converts with `str` C calls |
-| `e.errno`, `e.strerror`, `e.filename` on an `OSError` | compile error (unresolved member) | pyc's exceptions carry one message string |
+| `OSError(errno, strerror, filename)` | compile error | `errno`, `strerror`, `filename` and `filename2` are set on an error pyc raises itself (2026-12-23, 207 batch 5); `args` is still the message string |
 | `PureWindowsPath`, `WindowsPath`, `as_uri`, `owner`, `group`, `chmod`, `lchmod`, `is_mount`, `is_junction`, `is_block_device` and the other file-type tests, `hardlink_to`, `case_sensitive=` | compile error (unknown name, member or keyword) | not ported |
 | `class C(PosixPath)` or `class C(PurePosixPath)` | compile error (the base is not a class) | the two are aliases of `Path` and `PurePath` here; subclass those |
 | `Path.open()` in a binary mode | `NotImplementedError` when called | pyc chooses a binary file from a literal mode at the `open()` call, and Path.open's mode is a variable; `read_bytes()`, `write_bytes()` and `open(path, 'rb')` work |

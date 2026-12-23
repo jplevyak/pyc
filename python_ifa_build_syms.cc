@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include <unordered_set>
+#include <string>
 #include "python_ifa_int.h"
 #include "ast.h"
 #include "python_parse.h"
@@ -3592,10 +3593,21 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
   PycSymbol *init_fun = ctx.scope_stack.last()->map.get(sym___init__->name);
   Sym *init_sym = init_fun ? init_fun->sym->alias : 0;
   if (!init_sym) {
-    for (int i = 0; i < cls->includes.n && !init_sym; i++) {
-      Sym *inc = cls->includes[i];
+    // The first class in the MRO that defines one. Asking each base in turn
+    // found object's through a base without its own, before a later base's
+    // (`class M(Mixin, Shape)`): M got a wrapper of no arguments, and
+    // `M(3)` matched only Shape's and built a Shape (issues/232).
+    Vec<Sym *> mro, order;
+    c3_mro(cls, mro);
+    for (int own = 1; own >= 0; own--)
+      for (Sym *c : own ? mro : cls->includes)
+        if (c != cls) order.add(c);
+    for (int i = 0; i < order.n && !init_sym; i++) {
+      Sym *inc = order[i];
+      bool own = i < mro.n - 1;
       for (int j = 0; j < inc->has.n; j++) {
-        if (inc->has[j]->name == sym___init__->name && inc->has[j]->alias && inc->has[j]->alias->is_fun) {
+        if (inc->has[j]->name == sym___init__->name && inc->has[j]->alias && inc->has[j]->alias->is_fun &&
+            (!own || inc->has[j]->in == inc)) {
           init_sym = inc->has[j]->alias;
           break;
         }
@@ -3628,6 +3640,13 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
     if (!mro.n) mro.add(cls);
     for (Sym *c : mro)
       if (ctx.meta_call_classes.set_in(c)) meta_call = true;
+  }
+  Vec<cchar *> abstract;
+  if (is_record) {
+    Vec<Sym *> mro;
+    c3_mro(cls, mro);
+    if (!mro.n) mro.add(cls);
+    pyc_abstract_methods(cdef, cls, mro, abstract);
   }
   while (1) {
     if (is_record && !meta_call) {
@@ -3693,6 +3712,21 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
             vec_size = as[i - 1];
         if (!vec_size) fail("vector size missing, line %d", ctx.lineno);
         if1_send(if1, &body, 4, 1, sym_primitive, sym_clone_vector, proto, vec_size, t)->ast = ast;
+      }
+      if (abstract.n) {
+        // An abstract class: its constructor raises, and __init__ does not
+        // run. The instance is returned for its type only; the caller's
+        // exception check comes before any use of it.
+        std::string msg = std::string("Can't instantiate abstract class ") + cls->name +
+                          " without an implementation for abstract method" + (abstract.n > 1 ? "s '" : " '");
+        for (int i = 0; i < abstract.n; i++) msg += (i ? std::string("', '") : std::string()) + abstract[i];
+        msg += "'";
+        PycSymbol *raiser = make_PycSymbol(ctx, "__pyc_abstract_instantiation__", PYC_USE);
+        if1_send(if1, &body, 2, 1, raiser->sym, make_string(msg.c_str()), new_sym(ast))->ast = ast;
+        if1_move(if1, &body, t, fn->ret);
+        if1_send(if1, &body, 4, 0, sym_primitive, sym_reply, fn->cont, fn->ret)->ast = ast;
+        if1_closure(if1, fn, body, as.n, as.v);
+        break;
       }
       Code *send = if1_send(if1, &body, 2, 1, sym___init__, t, new_sym(ast));
       send->ast = ast;

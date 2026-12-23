@@ -1,0 +1,15 @@
+TypeError: Can't instantiate abstract class Shape without an implementation for abstract methods 'area', 'sides'
+TypeError: Can't instantiate abstract class Half without an implementation for abstract method 'sides'
+TypeError: Can't instantiate abstract class Meta without an implementation for abstract methods 'helper', 'make', 'run'
+made
+made
+init square
+init tri
+init mixed
+square with 4 sides, area 9
+tri with 3 sides, area 2
+mixed with 0 sides, area 7
+impl+base run 4 5
+init square
+True True True
+caught Can't instantiate abstract class Half without an implementation for abstract method 'sides'

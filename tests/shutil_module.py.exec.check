@@ -1,0 +1,92 @@
+copy st/d/x.txt
+copy2 st/d/x2
+1000000000000000007 True 300000
+0o100751 0o100751
+copyfile st/d/x3
+samefile same 'st/a/x.txt' and 'st/a/x.txt' are the same file
+nosrc FileNotFoundError [Errno 2] No such file or directory: 'st/nope' 2
+isdir IsADirectoryError [Errno 21] Is a directory: 'st/d' 21
+nodir FileNotFoundError Directory does not exist: st/nodir/ None
+link st/d/ln
+tree1 st/t1
+tree2 st/t2
+tree3 FileExistsError [Errno 17] File exists: 'st/t2' 17
+tree4 st/t2
+tree5 Error [('st/a/bad', 'st/t5/bad', "[Errno 2] No such file or directory: 'st/a/bad'")]
+treeno FileNotFoundError [Errno 2] No such file or directory: 'st/zz' 2
+('st/a', False, 'drwx')
+('st/a/b', False, 'drwx')
+('st/a/b/y.pyc', False, '-rw-')
+('st/a/b/z.py', False, '-rw-')
+('st/a/bad', True, 'lrwx')
+('st/a/dl', True, 'lrwx')
+('st/a/ln', True, 'lrwx')
+('st/a/x.txt', False, '-rwx')
+('st/d', False, 'drwx')
+('st/d/ln', True, 'lrwx')
+('st/d/x.txt', False, '-rwx')
+('st/d/x2', False, '-rwx')
+('st/d/x3', False, '-rw-')
+('st/t1', False, 'drwx')
+('st/t1/b', False, 'drwx')
+('st/t1/b/y.pyc', False, '-rw-')
+('st/t1/b/z.py', False, '-rw-')
+('st/t1/bad', True, 'lrwx')
+('st/t1/dl', True, 'lrwx')
+('st/t1/ln', True, 'lrwx')
+('st/t1/x.txt', False, '-rwx')
+('st/t2', False, 'drwx')
+('st/t2/b', False, 'drwx')
+('st/t2/b/y.pyc', False, '-rw-')
+('st/t2/b/z.py', False, '-rw-')
+('st/t2/dl', False, 'drwx')
+('st/t2/dl/z.py', False, '-rw-')
+('st/t2/ln', False, '-rwx')
+('st/t2/x.txt', False, '-rwx')
+('st/t5', False, 'drwx')
+('st/t5/b', False, 'drwx')
+('st/t5/b/y.pyc', False, '-rw-')
+('st/t5/b/z.py', False, '-rw-')
+('st/t5/dl', False, 'drwx')
+('st/t5/dl/y.pyc', False, '-rw-')
+('st/t5/dl/z.py', False, '-rw-')
+('st/t5/ln', False, '-rwx')
+('st/t5/x.txt', False, '-rwx')
+mv st/d/x4
+mvd st/t1/d
+mvd2 Error Destination path 'st/t1/x.txt' already exists
+mvself Error Cannot move a directory 'st/t1' into itself 'st/t1/d'.
+mvno FileNotFoundError [Errno 2] No such file or directory: 'st/no' 2
+rmfile NotADirectoryError [Errno 20] Not a directory: 'st/a/x.txt' 20
+rmno FileNotFoundError [Errno 2] No such file or directory: 'st/nope' 2
+rmign None
+rmt None
+('st/a', False, 'drwx')
+('st/a/b', False, 'drwx')
+('st/a/b/y.pyc', False, '-rw-')
+('st/a/b/z.py', False, '-rw-')
+('st/a/bad', True, 'lrwx')
+('st/a/dl', True, 'lrwx')
+('st/a/ln', True, 'lrwx')
+('st/a/x.txt', False, '-rwx')
+('st/t2', False, 'drwx')
+('st/t2/b', False, 'drwx')
+('st/t2/b/y.pyc', False, '-rw-')
+('st/t2/b/z.py', False, '-rw-')
+('st/t2/dl', False, 'drwx')
+('st/t2/dl/z.py', False, '-rw-')
+('st/t2/ln', False, '-rwx')
+('st/t2/x.txt', False, '-rwx')
+('st/t5', False, 'drwx')
+('st/t5/b', False, 'drwx')
+('st/t5/b/y.pyc', False, '-rw-')
+('st/t5/b/z.py', False, '-rw-')
+('st/t5/dl', False, 'drwx')
+('st/t5/dl/y.pyc', False, '-rw-')
+('st/t5/dl/z.py', False, '-rw-')
+('st/t5/ln', False, '-rwx')
+('st/t5/x.txt', False, '-rwx')
+sh None /bin/sh /bin/sh None None
+os.terminal_size(columns=91, lines=24) 20
+True True
+False

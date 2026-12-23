@@ -116,7 +116,13 @@ class ModuleNotFoundError(ImportError):
   pass
 
 class OSError(Exception):
-  pass
+  # None unless a failed system call raised it (issues/207): open() and
+  # pyc_lib/os fill them in with __pyc_os_error__ (07_file.py). The
+  # OSError(errno, strerror, filename) constructor is not provided.
+  errno = None
+  strerror = None
+  filename = None
+  filename2 = None
 
 class RuntimeError(Exception):
   pass
@@ -232,6 +238,12 @@ class EnvironmentError(OSError):
 # `except X as e:` binding narrows through the standard isinstance
 # machinery with zero new analysis concepts.
 __pyc_exc__ = None
+
+# What the constructor of a class with abstract methods left calls
+# (gen_class_pyda, issues/207).
+def __pyc_abstract_instantiation__(msg):
+  raise TypeError(msg)
+
 
 # Reached when a pending exception escapes module-level code (or a
 # module-level `raise` has no enclosing try). Mirrors

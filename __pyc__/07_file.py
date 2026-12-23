@@ -137,6 +137,14 @@ class __pyc_file__:
 def __pyc_open_error_message__(path, e):
   return "[Errno " + str(e) + "] " + __pyc_c_call__(str, "_CG_strerror", int, e) + ": " + repr(path)
 
+# `err` with CPython's OSError attributes. A call per class raised, so each
+# exception keeps its own type.
+def __pyc_os_error__(err, e, filename):
+  err.errno = e
+  err.strerror = __pyc_c_call__(str, "_CG_strerror", int, e)
+  err.filename = filename
+  return err
+
 # open() takes a path-like object, as CPython's does: a str, or an object
 # with __fspath__ (pathlib's paths, 00_runtime.py's __pyc_fspath__). The
 # file's name and an error's message are the str, as CPython's are.
@@ -172,12 +180,12 @@ def open(path, mode="r", buffering=-1, encoding=None, errors=None, newline=None)
   if h == 0:
     e = __pyc_c_call__(int, "_CG_errno")
     if e == 2:
-      raise FileNotFoundError(__pyc_open_error_message__(path, e))
+      raise __pyc_os_error__(FileNotFoundError(__pyc_open_error_message__(path, e)), e, path)
     if e == 13 or e == 1:
-      raise PermissionError(__pyc_open_error_message__(path, e))
+      raise __pyc_os_error__(PermissionError(__pyc_open_error_message__(path, e)), e, path)
     if e == 21:
-      raise IsADirectoryError(__pyc_open_error_message__(path, e))
-    raise OSError(__pyc_open_error_message__(path, e))
+      raise __pyc_os_error__(IsADirectoryError(__pyc_open_error_message__(path, e)), e, path)
+    raise __pyc_os_error__(OSError(__pyc_open_error_message__(path, e)), e, path)
   return __pyc_file__(h, path, mode, enc, __pyc_binary_mode__(mode), nl)
 
 # Binary-mode counterpart to __pyc_file__/open() above: read()/readline()/
@@ -316,12 +324,12 @@ def open_binary(path, mode="rb"):
   if h == 0:
     e = __pyc_c_call__(int, "_CG_errno")
     if e == 2:
-      raise FileNotFoundError(__pyc_open_error_message__(path, e))
+      raise __pyc_os_error__(FileNotFoundError(__pyc_open_error_message__(path, e)), e, path)
     if e == 13 or e == 1:
-      raise PermissionError(__pyc_open_error_message__(path, e))
+      raise __pyc_os_error__(PermissionError(__pyc_open_error_message__(path, e)), e, path)
     if e == 21:
-      raise IsADirectoryError(__pyc_open_error_message__(path, e))
-    raise OSError(__pyc_open_error_message__(path, e))
+      raise __pyc_os_error__(IsADirectoryError(__pyc_open_error_message__(path, e)), e, path)
+    raise __pyc_os_error__(OSError(__pyc_open_error_message__(path, e)), e, path)
   return __pyc_binfile__(h, path, __pyc_binary_mode__(mode))
 
 def input(prompt=""):

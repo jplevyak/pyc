@@ -1,0 +1,30 @@
+tmp True True
+pre- .txt 16 0o100600 True
+abc
+
+b'\x00\xff'
+5 0 b'bin\n\xfe' True rb+
+False True
+['one\n', 'two\n'] True
+True True
+True
+b'q'
+q2
+True dd 0o40700
+False
+True
+False
+True /nope/tmp
+False
+-rw-r--r-- False True 420
+-rwsr-xr-x False True 2541
+-rwSr-xr-x False True 2477
+drwxrwxrwt True False 1023
+drwxrwxrwT True False 1022
+lrwxrwxrwx False False 511
+crw--w---- False False 400
+prw------- False False 384
+srwx------ False False 448
+brw-rw---- False False 432
+?---rws--- False False 1080
+?--------- False False 0

@@ -33,7 +33,6 @@ static void build_environment(PycModule *mod, PycCompiler &ctx) {
   scope_sym(ctx, sym_function, "__pyc_function_type__");
   scope_sym(ctx, sym_closure, "__pyc_closure_type__");
   scope_sym(ctx, sym_unknown);
-  scope_sym(ctx, sym_ellipsis);
   scope_sym(ctx, sym_object);
   scope_sym(ctx, sym_super);
   scope_sym(ctx, sym_uint8, "__pyc_char__");
@@ -1913,6 +1912,19 @@ static void collect_classes(PyDAST *n, Vec<PyDAST *> &out) {
   for (PyDAST *c : n->children) collect_classes(c, out);
 }
 
+// `...` parses as the name Ellipsis (python.g). Its object is added to the
+// builtin module only for a program that names it (issues/207).
+static void inject_ellipsis(Vec<PycModule *> &mods) {
+  static const char text[] =
+      "class ellipsis(object):\n"
+      "  def __repr__(self):\n    return \"Ellipsis\"\n"
+      "  def __str__(self):\n    return \"Ellipsis\"\n"
+      "Ellipsis = ellipsis()\n";
+  PyDAST *g = dparse_python_buf_to_ast("<Ellipsis>", text, (int)strlen(text)), *builtin = mods[0]->pymod;
+  if (!g) fail("internal error: the definition of Ellipsis does not parse");
+  for (PyDAST *c : g->children) builtin->add(c);
+}
+
 static void inject_notimplemented(Vec<PycModule *> &mods, Vec<PyDAST *> &imported) {
   Vec<PyDAST *> targets;
   for (int i = 1; i < mods.n; i++) collect_classes(mods[i]->pymod, targets);
@@ -2146,10 +2158,13 @@ bool pyc_needs_whole_program_frontend(Vec<PycModule *> &mods) {
   prescan_imported_modules(mods, *make_search_path(), imported);
   for (int i = 1; i < mods.n; i++)
     if (class_wants_accessors(mods[i]->pymod) || mentions_name(mods[i]->pymod, "NotImplemented") ||
+        mentions_name(mods[i]->pymod, "Ellipsis") ||
         reflects_builtin_operand(mods[i]->pymod))
       return true;
   for (PyDAST *a : imported)
-    if (class_wants_accessors(a) || mentions_name(a, "NotImplemented") || reflects_builtin_operand(a)) return true;
+    if (class_wants_accessors(a) || mentions_name(a, "NotImplemented") || mentions_name(a, "Ellipsis") ||
+        reflects_builtin_operand(a))
+      return true;
   return false;
 }
 
@@ -2179,6 +2194,12 @@ int ast_to_if1(Vec<PycModule *> &mods) {
   }
   inject_property_accessors(mods, imported);  // issues/171 #13: @property getters
   if (uses_notimplemented) inject_notimplemented(mods, imported);  // issues/228
+  {
+    bool named = false;
+    for (int i = 1; i < mods.n; i++) named |= mentions_name(mods[i]->pymod, "Ellipsis");
+    for (PyDAST *a : imported) named |= mentions_name(a, "Ellipsis");
+    if (named) inject_ellipsis(mods);
+  }
   Vec<PyDAST *> asts;
   for (PycModule *m : mods) asts.add(m->pymod);
   for (PyDAST *a : imported) asts.add(a);

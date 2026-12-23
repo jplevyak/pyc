@@ -54,7 +54,6 @@ struct PycScope : public gc {
 
 // -- Globals defined in python_ifa_util.cc --
 extern Map<PyDAST *, PycAST *> pydmap;
-extern Sym *sym_ellipsis, *sym_ellipsis_type;
 #define S(_x) extern Sym *sym_##_x;
 #include "pyc_symbols.h"
 extern cchar *cannonical_self;
@@ -391,6 +390,8 @@ cchar *resolve_relative_module(cchar *mod, PycCompiler &ctx);
 // shim, before build_syms. pyc_ffi_shim is the shim's text, or null.
 void lower_ctypes(Vec<PycModule *> &mods, Vec<PyDAST *> &imported);
 void lower_typing_and_dataclasses(Vec<PycModule *> &mods, Vec<PyDAST *> &imported);  // issues/195
+// The abstract methods a class cannot be instantiated with (issues/207).
+void pyc_abstract_methods(PyDAST *cdef, Sym *cls, Vec<Sym *> &mro, Vec<cchar *> &out);
 void pyc_dataclass_check(PycCompiler &ctx);  // issues/195, after build_syms
 void pyc_enum_check(PycCompiler &ctx);       // issues/208, after build_syms
 extern cchar *pyc_ffi_shim;

@@ -1,0 +1,115 @@
+# pyc shim for the standard `errno` module (issues/207). The values are the
+# platform's, read from C (pyc_runtime.c's _cg_errnos).
+#
+# The names here are the ones Linux and macOS both define. One that only one
+# of them has (ENOKEY, EAUTH) is a compile error, but `errorcode` holds
+# every errno the platform does, those included.
+
+
+def _value(name):
+    return __pyc_c_call__(int, "_CG_errno_value", str, name)
+
+
+E2BIG = _value("E2BIG")
+EACCES = _value("EACCES")
+EADDRINUSE = _value("EADDRINUSE")
+EADDRNOTAVAIL = _value("EADDRNOTAVAIL")
+EAFNOSUPPORT = _value("EAFNOSUPPORT")
+EAGAIN = _value("EAGAIN")
+EALREADY = _value("EALREADY")
+EBADF = _value("EBADF")
+EBADMSG = _value("EBADMSG")
+EBUSY = _value("EBUSY")
+ECANCELED = _value("ECANCELED")
+ECHILD = _value("ECHILD")
+ECONNABORTED = _value("ECONNABORTED")
+ECONNREFUSED = _value("ECONNREFUSED")
+ECONNRESET = _value("ECONNRESET")
+EDEADLK = _value("EDEADLK")
+EDESTADDRREQ = _value("EDESTADDRREQ")
+EDOM = _value("EDOM")
+EDQUOT = _value("EDQUOT")
+EEXIST = _value("EEXIST")
+EFAULT = _value("EFAULT")
+EFBIG = _value("EFBIG")
+EHOSTDOWN = _value("EHOSTDOWN")
+EHOSTUNREACH = _value("EHOSTUNREACH")
+EIDRM = _value("EIDRM")
+EILSEQ = _value("EILSEQ")
+EINPROGRESS = _value("EINPROGRESS")
+EINTR = _value("EINTR")
+EINVAL = _value("EINVAL")
+EIO = _value("EIO")
+EISCONN = _value("EISCONN")
+EISDIR = _value("EISDIR")
+ELOOP = _value("ELOOP")
+EMFILE = _value("EMFILE")
+EMLINK = _value("EMLINK")
+EMSGSIZE = _value("EMSGSIZE")
+EMULTIHOP = _value("EMULTIHOP")
+ENAMETOOLONG = _value("ENAMETOOLONG")
+ENETDOWN = _value("ENETDOWN")
+ENETRESET = _value("ENETRESET")
+ENETUNREACH = _value("ENETUNREACH")
+ENFILE = _value("ENFILE")
+ENOBUFS = _value("ENOBUFS")
+ENODATA = _value("ENODATA")
+ENODEV = _value("ENODEV")
+ENOENT = _value("ENOENT")
+ENOEXEC = _value("ENOEXEC")
+ENOLCK = _value("ENOLCK")
+ENOLINK = _value("ENOLINK")
+ENOMEM = _value("ENOMEM")
+ENOMSG = _value("ENOMSG")
+ENOPROTOOPT = _value("ENOPROTOOPT")
+ENOSPC = _value("ENOSPC")
+ENOSR = _value("ENOSR")
+ENOSTR = _value("ENOSTR")
+ENOSYS = _value("ENOSYS")
+ENOTBLK = _value("ENOTBLK")
+ENOTCONN = _value("ENOTCONN")
+ENOTDIR = _value("ENOTDIR")
+ENOTEMPTY = _value("ENOTEMPTY")
+ENOTRECOVERABLE = _value("ENOTRECOVERABLE")
+ENOTSOCK = _value("ENOTSOCK")
+ENOTSUP = _value("ENOTSUP")
+ENOTTY = _value("ENOTTY")
+ENXIO = _value("ENXIO")
+EOPNOTSUPP = _value("EOPNOTSUPP")
+EOVERFLOW = _value("EOVERFLOW")
+EOWNERDEAD = _value("EOWNERDEAD")
+EPERM = _value("EPERM")
+EPFNOSUPPORT = _value("EPFNOSUPPORT")
+EPIPE = _value("EPIPE")
+EPROTO = _value("EPROTO")
+EPROTONOSUPPORT = _value("EPROTONOSUPPORT")
+EPROTOTYPE = _value("EPROTOTYPE")
+ERANGE = _value("ERANGE")
+EREMOTE = _value("EREMOTE")
+EROFS = _value("EROFS")
+ESHUTDOWN = _value("ESHUTDOWN")
+ESOCKTNOSUPPORT = _value("ESOCKTNOSUPPORT")
+ESPIPE = _value("ESPIPE")
+ESRCH = _value("ESRCH")
+ESTALE = _value("ESTALE")
+ETIME = _value("ETIME")
+ETIMEDOUT = _value("ETIMEDOUT")
+ETOOMANYREFS = _value("ETOOMANYREFS")
+ETXTBSY = _value("ETXTBSY")
+EUSERS = _value("EUSERS")
+EWOULDBLOCK = _value("EWOULDBLOCK")
+EXDEV = _value("EXDEV")
+
+
+def _errorcode():
+    d = {}
+    i = 0
+    while True:
+        n = __pyc_c_call__(int, "_CG_errno_at", int, i)
+        if n == 0:
+            return d
+        d[n] = __pyc_c_call__(str, "_CG_errno_name_at", int, i)
+        i += 1
+
+
+errorcode = _errorcode()

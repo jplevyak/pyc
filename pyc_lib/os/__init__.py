@@ -7,9 +7,8 @@
 #
 # A path argument is a str or an object with __fspath__ (pathlib's paths).
 # bytes paths are not supported: bytes has no __fspath__, so one is a
-# compile error. The OSError raised carries its message only: `e.errno`,
-# `e.strerror` and `e.filename` are not there, which is also a compile
-# error (an unresolved member), not a wrong answer.
+# compile error. The OSError raised has CPython's `errno`, `strerror`,
+# `filename` and `filename2`; its `args` is the message, not a tuple.
 #
 # This module used to be a stub of its own (issues/041): `os.path` was an
 # object, `join` took exactly two arguments, a failed mkdir, chdir, remove
@@ -68,45 +67,55 @@ def strerror(code):
     return __pyc_c_call__(str, "_CG_strerror", int, code)
 
 
+# `err` with its attributes set. One call per class, so that each keeps its
+# own type.
+def _with(err, e, filename, filename2):
+    err.errno = e
+    err.strerror = strerror(e)
+    err.filename = filename
+    err.filename2 = filename2
+    return err
+
+
 # The OSError subclass CPython picks for an errno, with its message. The
 # errno values tested as literals are POSIX's and the same on Linux and
 # macOS; EAGAIN and its kin differ (11 on Linux, 35 on macOS), so those come
 # from C. Any other is a plain OSError, as CPython's is for an errno it has
 # no subclass for.
-def _raise(e, msg):
+def _raise(e, msg, filename, filename2):
     if e == _EAGAIN or e == _EWOULDBLOCK or e == _EINPROGRESS or e == _EALREADY:
-        raise BlockingIOError(msg)
+        raise _with(BlockingIOError(msg), e, filename, filename2)
     if e == 2:
-        raise FileNotFoundError(msg)
+        raise _with(FileNotFoundError(msg), e, filename, filename2)
     if e == 17:
-        raise FileExistsError(msg)
+        raise _with(FileExistsError(msg), e, filename, filename2)
     if e == 1 or e == 13:
-        raise PermissionError(msg)
+        raise _with(PermissionError(msg), e, filename, filename2)
     if e == 20:
-        raise NotADirectoryError(msg)
+        raise _with(NotADirectoryError(msg), e, filename, filename2)
     if e == 21:
-        raise IsADirectoryError(msg)
+        raise _with(IsADirectoryError(msg), e, filename, filename2)
     if e == 4:
-        raise InterruptedError(msg)
+        raise _with(InterruptedError(msg), e, filename, filename2)
     if e == 3:
-        raise ProcessLookupError(msg)
+        raise _with(ProcessLookupError(msg), e, filename, filename2)
     if e == 10:
-        raise ChildProcessError(msg)
+        raise _with(ChildProcessError(msg), e, filename, filename2)
     if e == 32:
-        raise BrokenPipeError(msg)
-    raise OSError(msg)
+        raise _with(BrokenPipeError(msg), e, filename, filename2)
+    raise _with(OSError(msg), e, filename, filename2)
 
 
 def _fail(e, filename):
-    _raise(e, "[Errno " + str(e) + "] " + strerror(e) + ": " + repr(filename))
+    _raise(e, "[Errno " + str(e) + "] " + strerror(e) + ": " + repr(filename), filename, None)
 
 
 def _fail_fd(e):
-    _raise(e, "[Errno " + str(e) + "] " + strerror(e))
+    _raise(e, "[Errno " + str(e) + "] " + strerror(e), None, None)
 
 
 def _fail2(e, a, b):
-    _raise(e, "[Errno " + str(e) + "] " + strerror(e) + ": " + repr(a) + " -> " + repr(b))
+    _raise(e, "[Errno " + str(e) + "] " + strerror(e) + ": " + repr(a) + " -> " + repr(b), a, b)
 
 
 def getcwd():
@@ -317,6 +326,95 @@ def cpu_count():
     return __pyc_c_call__(int, "_CG_os_cpu_count")
 
 
+def urandom(size):
+    if size < 0:
+        raise ValueError("negative argument not allowed")
+    b = __pyc_c_call__(bytes, "_CG_os_urandom", int, size)
+    e = __pyc_c_call__(int, "_CG_os_err")
+    if e != 0:
+        _fail_fd(e)
+    return b
+
+
+def chmod(path, mode):
+    path = fspath(path)
+    e = __pyc_c_call__(int, "_CG_os_chmod", str, path, int, mode)
+    if e != 0:
+        _fail(e, path)
+
+
+# Seconds as CPython converts them: rounded down to a nanosecond.
+def _ns(t):
+    if isinstance(t, int):
+        return t * 1000000000
+    s = int(t // 1)
+    return s * 1000000000 + int((t - s) * 1e9)
+
+
+# `times` and `ns` are (access, modification). An `ns` of None and no
+# `times` is now, as in CPython.
+def utime(path, times=None, *, ns=None, follow_symlinks=True):
+    path = fspath(path)
+    if times is not None and ns is not None:
+        raise ValueError("utime: you may specify either 'times' or 'ns' but not both")
+    if ns is not None:
+        a, m = ns[0], ns[1]
+    elif times is not None:
+        a, m = _ns(times[0]), _ns(times[1])
+    else:
+        a = m = __pyc_c_call__(int, "_CG_clock_ns", int, 0)
+    e = __pyc_c_call__(int, "_CG_os_utime_ns", str, path, int, a, int, m, int, 1 if follow_symlinks else 0)
+    if e != 0:
+        _fail(e, path)
+
+
+# An open file over a descriptor. A mode with "b" gives a binary file, and
+# pyc must know which at compile time, so the frontend sends a call whose
+# mode is a literal with a "b" to _fdopen_binary (python_ifa_dataclass.cc).
+def fdopen(fd, mode="r"):
+    if "b" in mode:
+        raise NotImplementedError("pyc: os.fdopen() takes a binary mode as a literal only (issues/207)")
+    h = __pyc_c_call__(int, "_CG_os_fdopen", int, fd, str, mode)
+    if h == 0:
+        _fail_fd(__pyc_c_call__(int, "_CG_os_err"))
+    return __pyc_file__(h, str(fd), mode, __pyc_c_call__(str, "_CG_locale_encoding"), __pyc_binary_mode__(mode), 0)
+
+
+def _fdopen_binary(fd, mode="rb"):
+    h = __pyc_c_call__(int, "_CG_os_fdopen", int, fd, str, mode)
+    if h == 0:
+        _fail_fd(__pyc_c_call__(int, "_CG_os_err"))
+    return __pyc_binfile__(h, str(fd), __pyc_binary_mode__(mode))
+
+
+class terminal_size:
+    def __init__(self, size):
+        self.columns = size[0]
+        self.lines = size[1]
+
+    def __getitem__(self, i):
+        return (self.columns, self.lines)[i]
+
+    def __len__(self):
+        return 2
+
+    def __iter__(self):
+        return iter((self.columns, self.lines))
+
+    def __eq__(self, other):
+        return self.columns == other[0] and self.lines == other[1]
+
+    def __repr__(self):
+        return "os.terminal_size(columns=" + str(self.columns) + ", lines=" + str(self.lines) + ")"
+
+
+def get_terminal_size(fd=1):
+    r = __pyc_c_call__(int, "_CG_os_winsize", int, fd)
+    if r < 0:
+        _fail_fd(__pyc_c_call__(int, "_CG_os_err"))
+    return terminal_size((r >> 32, r & 0xffffffff))
+
+
 # os.stat_result. Indexing and iteration give CPython's ten-field tuple view
 # (mode, ino, dev, nlink, uid, gid, size, atime, mtime, ctime), with the
 # times in whole seconds; the st_*time attributes are floats and the
@@ -439,7 +537,7 @@ class _Environ:
     def __setitem__(self, key, value):
         e = __pyc_c_call__(int, "_CG_os_setenv", str, key, str, value)
         if e != 0:
-            _raise(e, "[Errno " + str(e) + "] " + strerror(e))
+            _fail_fd(e)
         self._data[key] = value
 
     def __delitem__(self, key):
@@ -506,7 +604,7 @@ def getenv(key, default=None):
 def putenv(key, value):
     e = __pyc_c_call__(int, "_CG_os_setenv", str, key, str, value)
     if e != 0:
-        _raise(e, "[Errno " + str(e) + "] " + strerror(e))
+        _fail_fd(e)
 
 
 def unsetenv(key):

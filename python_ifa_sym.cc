@@ -101,9 +101,6 @@ void build_builtin_symbols() {
   // new types and objects
   new_builtin_primitive_type(sym_list, "list");
   new_builtin_primitive_type(sym_tuple, "tuple");
-  new_builtin_primitive_type(sym_ellipsis_type, "Ellipsis_type");
-  new_builtin_unique_object(sym_ellipsis, "Ellipsis", sym_ellipsis_type);
-  sym_ellipsis_type->is_unique_type = 1;
 
 #define B(_x) builtin_functions.set_add(sym_##_x);
 #include "pyc_symbols.h"

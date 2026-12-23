@@ -425,6 +425,10 @@ atom:
       $$.ast = inner ? inner : new_pyast(PY_dict, &$n);
     }
   | NAME { $$.ast = $0.ast; }
+  | '.' '.' '.' {  // `...`, the object named Ellipsis (issues/207)
+      $$.ast = new_pyast(PY_name, &$n);
+      $$.ast->str_val = pyast_dupstr("Ellipsis", 8);
+    }
   | NUMBER {
       $$.ast = new_pyast(PY_number, &$n);
       int len = (int)($n.end - $n.start_loc.s);
@@ -482,8 +486,7 @@ trailer: LP arglist? RP {
 subscriptlist: subscript (',' subscript)* ','? {
   $$.ast = pass_or_collect(1, PY_subscriptlist, &$n, $0.ast);
 };
-subscript: '.' '.' '.' { $$.ast = new_pyast(PY_slice, &$n); }
-         | test
+subscript: test
          | test? ':' test? sliceop? {
              int has_lower = (d_get_number_of_children(d_get_child(&$n, 0)) > 0);
              int has_upper = (d_get_number_of_children(d_get_child(&$n, 2)) > 0);
@@ -548,7 +551,15 @@ dictorsetmaker:
   ;
 dict_rest_arg: '**' NAME { $$.ast = new_pyast(PY_dstar_arg, &$n, $1.ast); };
 
-classdef: 'class' NAME (LP testlist? RP)? ':' suite [
+// A keyword in a class's bases (`metaclass=ABCMeta`) is a PY_keyword_arg
+// among them; python_ifa_dataclass.cc's lower_abc consumes it or refuses it.
+class_arg: test | star_expr | NAME '=' test {
+  $$.ast = new_pyast(PY_keyword_arg, &$n, $0.ast, $2.ast);
+};
+class_args: class_arg (',' class_arg)* ','? {
+  $$.ast = pass_or_collect2(1, 2, PY_tuple, &$n, $0.ast);
+};
+classdef: 'class' NAME (LP class_args? RP)? ':' suite [
   if (!py_suite_deeper(${parser}, $n0.start_loc.s, &$n4)) return -1;
 ] {
   $$.ast = new_pyast_collect(PY_classdef, &$n);

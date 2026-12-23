@@ -74,7 +74,7 @@ struct Binds {
 
 struct Env {
   cchar *filename = nullptr;
-  Binds typing, dc, en, ft, op, co;
+  Binds typing, dc, en, ft, op, co, tf, os, abc;
 };
 
 [[noreturn]] void err(PyDAST *at, const char *f, ...) __attribute__((format(printf, 2, 3)));
@@ -1499,6 +1499,9 @@ Env module_env(PyDAST *mod, cchar *filename) {
       scan_import(env.ft, "functools", st);
       scan_import(env.op, "operator", st);
       scan_import(env.co, "collections", st);
+      scan_import(env.tf, "tempfile", st);
+      scan_import(env.os, "os", st);
+      scan_import(env.abc, "abc", st);
     }
   return env;
 }
@@ -1540,18 +1543,18 @@ bool identifier(const std::string &s) {
   return true;
 }
 
-// The callee a PY_power's head names in `operator`, and how many children
+// The callee a PY_power's head names in the module `b` binds, and how many children
 // the call takes (2: `attrgetter(...)`, 3: `operator.attrgetter(...)`).
-std::string op_call(Env &env, PyDAST *n, int &head) {
+std::string op_call(Binds &b, PyDAST *n, int &head) {
   head = 0;
   if (n->kind != PY_power || n->children.n < 2) return "";
   if (n->children[1]->kind == PY_call) {
-    std::string m = member_of(env.op, n->children[0]);
+    std::string m = member_of(b, n->children[0]);
     if (!m.empty()) head = 2;
     return m;
   }
   if (n->children.n >= 3 && n->children[2]->kind == PY_call) {
-    std::string m = member_of(env.op, n);
+    std::string m = member_of(b, n);
     if (!m.empty()) head = 3;
     return m;
   }
@@ -1586,7 +1589,7 @@ void lower_operator(Env &env, PyDAST *mod) {
   std::function<void(PyDAST *)> walk = [&](PyDAST *n) {
     if (!n || n->kind == PY_import_name || n->kind == PY_import_from) return;
     int head;
-    std::string m = op_call(env, n, head);
+    std::string m = op_call(env.op, n, head);
     if (head && (m == "attrgetter" || m == "methodcaller")) {
       Vec<PyDAST *> items = call_args(n->children[head - 1]);
       int id = op_counter++;
@@ -1666,6 +1669,146 @@ void lower_operator(Env &env, PyDAST *mod) {
   }
 }
 
+// ------------------------------------------------------------------ abc
+//
+// issues/207. ABCMeta does one thing pyc needs to know: a class with an
+// abstract method left cannot be instantiated. `metaclass=ABCMeta` and
+// `@abstractmethod` are taken off here and remembered, and gen_class_pyda
+// asks pyc_abstract_methods, when the bases are known, whether the class's
+// constructor must raise. ABC is an ordinary class (pyc_lib/abc.py).
+
+std::set<PyDAST *> abc_classes;                             // made by ABCMeta themselves
+std::map<PyDAST *, std::set<std::string>> abstract_defs;  // class -> the names it declares abstract
+
+struct AbcInfo {
+  bool abc = false;
+  std::set<std::string> declared;
+};
+std::map<Sym *, AbcInfo> abc_info;
+
+void lower_abc_class(Env &env, PyDAST *cdef) {
+  if (cdef->children.n > 2) {
+    PyDAST *bases = cdef->children[1];
+    Vec<PyDAST *> items, kept;
+    if (bases->kind == PY_tuple)
+      for (PyDAST *b : bases->children) items.add(b);
+    else
+      items.add(bases);
+    for (PyDAST *b : items) {
+      if (b->kind != PY_keyword_arg) {
+        if (member_of(env.abc, b) == "ABC") abc_classes.insert(cdef);
+        kept.add(b);
+        continue;
+      }
+      std::string kw = trimmed(b->children[0]->str_val);
+      if (kw != "metaclass") err(cdef, "the class keyword argument '%s' is not supported (issues/207)", kw.c_str());
+      if (member_of(env.abc, b->children[1]) != "ABCMeta")
+        err(cdef, "a metaclass other than abc.ABCMeta is not supported (issues/207)");
+      abc_classes.insert(cdef);
+    }
+    if (kept.n != items.n) {
+      PyDAST *suite = cdef->children.last(), *name = cdef->children[0];
+      cdef->children.clear();
+      cdef->children.add(name);
+      if (kept.n == 1)
+        cdef->children.add(kept[0]);
+      else if (kept.n) {
+        bases->children.clear();
+        for (PyDAST *b : kept) bases->children.add(b);
+        cdef->children.add(bases);
+      }
+      cdef->children.add(suite);
+    }
+  }
+  PyDAST *body = cdef->children.last();
+  if (body->kind != PY_suite) return;  // a decorated method needs a suite
+  for (int i = 0; i < body->children.n; i++) {
+    PyDAST *st = body->children[i];
+    if (st->kind != PY_decorated || st->children.last()->kind != PY_funcdef) continue;
+    PyDAST *def = st->children.last(), *decs = new_node(PY_suite, st);
+    bool abstract = false;
+    for (PyDAST *d : decorators_of(st)) {
+      if (d->children.n == 1 && member_of_text(env.abc, trimmed(d->children[0]->str_val)) == "abstractmethod")
+        abstract = true;
+      else
+        decs->add(d);
+    }
+    if (!abstract) continue;
+    abstract_defs[cdef].insert(trimmed(def->children[0]->str_val));
+    if (decs->children.n) {
+      st->children.v[0] = decs;
+      decs->parent = st;
+    } else {
+      body->children.v[i] = def;
+      def->parent = body;
+    }
+  }
+}
+
+void lower_abc(Env &env, PyDAST *n) {
+  if (n->kind == PY_classdef) lower_abc_class(env, n);
+  for (PyDAST *c : n->children) lower_abc(env, c);
+}
+
+// A file is text or binary by its mode, which decides the type `read`
+// returns, so the mode must be known here, as open()'s is
+// (python_ifa_build_if1.cc's open_binary). A call of one of these with a
+// literal mode of the kind that is not its default goes to the function
+// for that kind; the module raises for a mode only known at run time.
+struct ModeCall {
+  Binds Env::*module;
+  cchar *modname, *name;
+  int mode_arg;  // position of `mode`
+  bool binary;   // what `name` itself returns
+  cchar *other;  // the function returning the other kind
+};
+const ModeCall mode_calls[] = {
+    {&Env::tf, "tempfile", "NamedTemporaryFile", 0, true, "_NamedTemporaryFile_text"},
+    {&Env::tf, "tempfile", "TemporaryFile", 0, true, "_TemporaryFile_text"},
+    {&Env::os, "os", "fdopen", 1, false, "_fdopen_binary"},
+};
+
+void lower_mode_calls(Env &env, PyDAST *mod) {
+  std::set<std::string> imports;
+  std::function<void(PyDAST *)> walk = [&](PyDAST *n) {
+    if (!n || n->kind == PY_import_name || n->kind == PY_import_from) return;
+    for (const ModeCall &c : mode_calls) {
+      int head;
+      if (op_call(env.*c.module, n, head) != c.name) continue;
+      PyDAST *call = n->children[head - 1], *mode = nullptr;
+      Vec<PyDAST *> items = call_args(call);
+      for (int i = 0; i < items.n; i++) {
+        PyDAST *a = items[i];
+        if (a->kind == PY_star_arg) break;  // the positions after it are unknown
+        if (a->kind == PY_keyword_arg ? trimmed(a->children[0]->str_val) == "mode" : i == c.mode_arg)
+          mode = a->kind == PY_keyword_arg ? a->children[1] : a;
+      }
+      std::string text;
+      if (!literal_text(mode, text) || (text.find('b') != std::string::npos) == c.binary) break;
+      std::vector<PyDAST *> none;
+      std::string alias = std::string("__pyc_") + c.modname + "__";
+      PyDAST *callee = parse_expr(alias + "." + c.other, n, none);
+      callee->children.add(call);
+      splice_head(n, head, callee);
+      imports.insert(fmt("import %s as %s\n", c.modname, alias.c_str()));
+      break;
+    }
+    for (PyDAST *c : n->children) walk(c);
+  };
+  walk(mod);
+  if (imports.empty()) return;
+  std::string text;
+  for (const std::string &i : imports) text += i;
+  PyDAST *g = dparse_python_buf_to_ast("<mode>", text.c_str(), (int)text.size());
+  if (!g) fail("internal error: generated code does not parse (%s)", env.filename);
+  set_origin(g, env.filename, 1);
+  Vec<PyDAST *> all;
+  for (PyDAST *c : g->children) all.add(c);
+  for (PyDAST *c : mod->children) all.add(c);
+  mod->children.clear();
+  for (PyDAST *c : all) mod->add(c);
+}
+
 void scan_module_uses(PyDAST *mod, cchar *filename) {
   if (!mod || mod->kind != PY_module) return;
   Env env = module_env(mod, filename);
@@ -1681,6 +1824,7 @@ void lower_module(PyDAST *mod, cchar *filename) {
         cchar *m = trimmed(st->children[0]->str_val) == "typing" ? "typing" : "dataclasses";
         err(st, "`from %s import *` is not supported; import the names (issues/195)", m);
       }
+  lower_abc(env, mod);
   if (env.typing.mods.size() || env.typing.names.size()) lower_typing(env, mod);
   if (env.typing.mods.size() || env.typing.names.size() || env.co.mods.size() || env.co.names.size())
     lower_namedtuples(env, mod);
@@ -1690,6 +1834,8 @@ void lower_module(PyDAST *mod, cchar *filename) {
     lower_enums(env, mod);
   }
   if (env.op.mods.size() || env.op.names.size()) lower_operator(env, mod);
+  if (env.tf.mods.size() || env.tf.names.size() || env.os.mods.size() || env.os.names.size())
+    lower_mode_calls(env, mod);
   bool has_ft = env.ft.mods.size() || env.ft.names.size();
   if (!env.dc.mods.size() && !env.dc.names.size()) {
     if (has_ft) lower_total_ordering(env, mod);
@@ -1744,6 +1890,40 @@ void lower_typing_and_dataclasses(Vec<PycModule *> &mods, Vec<PyDAST *> &importe
   for (PyDAST *a : imported) scan(a, a && a->filename ? a->filename : "<imported module>");
   for (int i = 1; i < mods.n; i++) lower_module(mods[i]->pymod, mods[i]->filename);
   for (PyDAST *a : imported) lower_module(a, a && a->filename ? a->filename : "<imported module>");
+}
+
+// The abstract methods `cls` still has, sorted: its __abstractmethods__.
+// Python's rule: every name it or a class it derives from declares
+// abstract, unless the first class in the MRO that defines the name defines
+// it concretely. A property is defined by its accessors. Called for each
+// class after its bases.
+void pyc_abstract_methods(PyDAST *cdef, Sym *cls, Vec<Sym *> &mro, Vec<cchar *> &out) {
+  AbcInfo &own = abc_info[cls];
+  own.abc = abc_classes.count(cdef) != 0;
+  auto it = abstract_defs.find(cdef);
+  if (it != abstract_defs.end()) own.declared = it->second;
+  bool abc = own.abc;
+  std::set<std::string> names;
+  for (Sym *c : mro) {
+    auto i = abc_info.find(c);
+    if (i == abc_info.end()) continue;
+    abc |= i->second.abc;
+    names.insert(i->second.declared.begin(), i->second.declared.end());
+  }
+  if (!abc) return;
+  auto defines = [](Sym *c, const std::string &name) {
+    std::string getter = "__pyc_get_" + name + "__";
+    for (Sym *m : c->has)
+      if (m && m->name && m->in == c && (name == m->name || getter == m->name)) return true;
+    return false;
+  };
+  for (const std::string &name : names)
+    for (Sym *c : mro) {
+      auto i = abc_info.find(c);
+      bool declared = i != abc_info.end() && i->second.declared.count(name);
+      if (declared) out.add(dupstr(name.c_str()));
+      if (declared || defines(c, name)) break;
+    }
 }
 
 // After build_syms: the class hierarchy the lowering could not see.

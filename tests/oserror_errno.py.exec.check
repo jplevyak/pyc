@@ -1,0 +1,36 @@
+2 EAGAIN ENOENT True
+EPERM
+EXDEV
+ENOTEMPTY
+ETIMEDOUT
+ECONNREFUSED
+ENOTSUP
+FileNotFoundError 2 No such file or directory /nope/x None [Errno 2] No such file or directory: '/nope/x'
+missing
+other
+FileExistsError 17 File exists /etc None [Errno 17] File exists: '/etc'
+FileNotFoundError 2 No such file or directory /nope/a /nope/b [Errno 2] No such file or directory: '/nope/a' -> '/nope/b'
+missing
+other
+OSError 9 Bad file descriptor None None [Errno 9] Bad file descriptor
+other
+NotADirectoryError 20 Not a directory /etc/passwd None [Errno 20] Not a directory: '/etc/passwd'
+other
+FileNotFoundError 2 No such file or directory /nope None [Errno 2] No such file or directory: '/nope'
+missing
+other
+FileNotFoundError 2 No such file or directory /nope None [Errno 2] No such file or directory: '/nope'
+missing
+other
+FileNotFoundError 2 No such file or directory /nope/z None [Errno 2] No such file or directory: '/nope/z'
+missing
+other
+IsADirectoryError 21 Is a directory /etc None [Errno 21] Is a directory: '/etc'
+other
+OSError None None None None mine
+other
+4
+100250000000 1700000000500000000
+5 -1500000000
+0o100640
+300 True

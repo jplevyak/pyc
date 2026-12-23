@@ -1,0 +1,1 @@
+fail: error metaclass_refused.py:4: a metaclass other than abc.ABCMeta is not supported (issues/207)

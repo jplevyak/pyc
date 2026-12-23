@@ -103,6 +103,13 @@ long long _CG_os_isatty(long long fd);
 char *_CG_os_ttyname(long long fd);
 long long _CG_os_pipe(void);
 long long _CG_os_openpty(void);
+long long _CG_os_fdopen(long long fd, char *mode);
+long long _CG_os_winsize(long long fd);
+char *_CG_os_urandom(long long n);
+long long _CG_errno_value(char *name);
+long long _CG_errno_at(long long i);
+char *_CG_errno_name_at(long long i);
+long long _CG_temp_track(char *path, long long add);
 long long _CG_os_get_blocking(long long fd);
 long long _CG_os_set_blocking(long long fd, long long blocking);
 // platform and subprocess (pyc_runtime.c).
@@ -925,6 +932,20 @@ inline int64 _CG_os_rename(const char *a, const char *b) { return _CG_os_rc(rena
 inline int64 _CG_os_symlink(const char *a, const char *b) { return _CG_os_rc(symlink(a, b)); }
 inline int64 _CG_os_access(const char *p, int64 mode) { return access(p, (int)mode) == 0; }
 inline int64 _CG_os_utime_now(const char *p) { return _CG_os_rc(utimes(p, NULL)); }
+inline int64 _CG_os_chmod(const char *p, int64 mode) { return _CG_os_rc(chmod(p, (mode_t)mode)); }
+// os.utime with explicit times. Floored division: a time before 1970 has a
+// negative second count and a nanosecond part that is still 0..999999999.
+inline int64 _CG_os_utime_ns(const char *p, int64 atime_ns, int64 mtime_ns, int64 follow) {
+  struct timespec ts[2];
+  int64 ns[2] = {atime_ns, mtime_ns};
+  for (int i = 0; i < 2; i++) {
+    int64 q = ns[i] / 1000000000, r = ns[i] % 1000000000;
+    if (r < 0) q--, r += 1000000000;
+    ts[i].tv_sec = (time_t)q;
+    ts[i].tv_nsec = (long)r;
+  }
+  return _CG_os_rc(utimensat(AT_FDCWD, p, ts, follow ? 0 : AT_SYMLINK_NOFOLLOW));
+}
 inline int64 _CG_os_create(const char *p, int64 mode, int64 excl) {
   int fd = open(p, O_CREAT | O_WRONLY | (excl ? O_EXCL : 0), (mode_t)mode);
   if (fd < 0) return (int64)errno;

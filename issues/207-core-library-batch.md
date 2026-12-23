@@ -286,3 +286,41 @@ sweep (`a9e2b8db+a5596157`) with every verdict and warning count unchanged.
 A program that imports `time` has about 4 more EntrySets and 55 more
 CreationSets, the module `time.strptime` lives in; the others about 6
 CreationSets. Compile time of a small program is unchanged.
+
+## Batch 5 (2026-12-23): glob, shutil, tempfile, errno, stat, abc
+
+- **glob**: `glob`, `iglob`, `escape`, `has_magic`, with `root_dir`,
+  `recursive` and `include_hidden`. Not provided: `dir_fd`, bytes.
+- **shutil**: the copies, `copytree`, `ignore_patterns`, `rmtree`, `move`,
+  `which`, `get_terminal_size`. Not provided: archives, `disk_usage`, `chown`,
+  `rmtree`'s `onerror`/`onexc`; `copystat` does not copy extended attributes.
+- **tempfile**: `mkstemp`, `mkdtemp`, `mktemp`, `gettempdir`,
+  `NamedTemporaryFile`, `TemporaryFile`, `TemporaryDirectory`. Not provided:
+  `SpooledTemporaryFile`. CPython deletes what nobody closed when the object
+  is collected; pyc does it in an exit handler. These functions return a text
+  or a binary file by their mode, so the frontend picks the function from a
+  literal mode (`lower_mode_calls`), as `open()` does; a text mode known only
+  at run time raises.
+- **errno** and **stat** (new), and in `os`: `chmod`, `utime`, `urandom`,
+  `fdopen`, `get_terminal_size`.
+- **OSError** has `errno`, `strerror`, `filename` and `filename2`, `None` on
+  one the program raises. Not provided: `OSError(errno, strerror)`, which in
+  CPython makes the subclass for the errno.
+- **abc**: `ABC`, `metaclass=ABCMeta`, `@abstractmethod` on methods,
+  properties, class and static methods. The frontend takes them off
+  (`lower_abc`), and the constructor of a class with an abstract method left
+  raises CPython's TypeError before `__init__`. A base-class keyword was a
+  syntax error; any but `metaclass=ABCMeta` is now refused by name. Not
+  provided: `register()`.
+- **`...`** was a syntax error outside a subscript. It is `Ellipsis` now.
+
+Found and fixed: [232](closed/232-inherited-init-ignores-the-mro.md), which
+built an instance of the wrong class with no warning.
+
+Found, not fixed (a compile error):
+[ifa/229](../ifa/issues/229-shared-member-position-across-mixin-subclasses.md).
+
+Verified: 736 tests on each backend, the other gates, and a corpus `check`
+sweep (`4e573f8a+34c03f4b`) with every verdict and warning count unchanged.
+Every program has about 5 more CreationSets, the `OSError` attributes, and one
+that opens a file about 23.
