@@ -185,12 +185,11 @@ more than four, `min`/`max` of more than eight values (all compile errors),
 value, which only a `key` with side effects shows. Values past 64 bits
 raise OverflowError ([177](177-int64-overflow-at-run-time-is-silent.md)).
 
+`enumerate`'s `start` broke plcfrs by moving ids onto an FA defect, fixed in
+[ifa/225](../ifa/issues/closed/225-FA-a-split-edge-goes-back-by-a-recorded-route.md).
+
 Defects met on the way and not fixed:
 
-- [ifa/225](../ifa/issues/225-FA-a-default-argument-wrapper-is-not-always-split-through.md):
-  a call that omits a default argument is not always split like one that
-  passes it. `enumerate`'s `start` broke plcfrs until the frontend passed
-  the 0.
 - `*rest` in `min`'s signature made unrelated `key=` calls fail to match
   (`l.sort(key=f)`: "next() got an unexpected keyword argument 'key'"). The
   same signature in a user program is fine. `min` avoids it.

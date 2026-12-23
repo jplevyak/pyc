@@ -1,5 +1,4 @@
-# ifa/225: enumerate(x) is given its `start` by the frontend. A program's own
-# `enumerate`, at module level or local, is not the builtin.
+# A program's own `enumerate`, at module level or local, is not the builtin.
 def f(l):
     enumerate = lambda x: x[0]
     return enumerate(l)

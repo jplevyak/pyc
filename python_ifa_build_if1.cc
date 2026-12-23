@@ -1397,25 +1397,6 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
         pos_args.add(arg);
     }
   }
-  // enumerate(x): pass `start`'s default here. A call that omits an argument
-  // goes through a default_wrapper, one contour layer more, which the
-  // splitter does not always split through (ifa/225: plcfrs did not compile
-  // under half of the id orders). The library's enumerate is the one found in
-  // an imported scope (level < 0), so a program's own is left alone.
-  if (f && pos_args.n == 1 && !kw_keys.n && !ctx.is_builtin()) {
-    int level = 0;
-    PycSymbol *e = find_PycSymbol(ctx, cannonicalize_string("enumerate"), &level);
-    if (e && level < 0 && f == e->sym) {
-      Code *send = if1_send1(if1, &ast->code, ast);
-      if1_add_send_arg(if1, send, f);
-      if1_add_send_arg(if1, send, getAST(pos_args[0], ctx)->rval);
-      if1_add_send_arg(if1, send, int64_constant(0));
-      ast->rval = new_sym(ast);
-      if1_add_send_result(if1, send, ast->rval);
-      emit_exc_check(&ast->code, ast, ctx);
-      return 1;
-    }
-  }
   // issues/020: str(x) -- unlike print/super/etc., `str` is a real class
   // (__pyc__/01_str.py), not a compiler-level builtin Sym, so it isn't in
   // builtin_functions and must be resolved by name here (same pattern as
