@@ -34,7 +34,8 @@ if that did too, raise TypeError, or compare by identity for `==` and `!=`.
   reflected method one that calls it. The hook holds CPython's rule that
   arithmetic does not ask two operands of the same type twice.
 - `builtin_operators_defer` makes a builtin's operator return NotImplemented
-  for an instance of a user class: `"s" + v`, `1 - v`, `3 == v`.
+  for an instance of a user class: `"s" + v`, `1 - v`, `3 == v`. ([230](230-number-equals-an-object.md)
+  does the same for a program without NotImplemented.)
 - `x is NotImplemented` narrows `x`, as `x is None` does.
 
 All of it is only in a program that mentions the name, so other programs

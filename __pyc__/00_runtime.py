@@ -397,6 +397,12 @@ class __pyc_class_type__:
     return self
   def __pyc_deepcopy__(self):
     return self
+  # issues/229: `type(x) == int` is identity. Without these a class value
+  # reached its prototype's `__eq__`, or none.
+  def __eq__(self, x):
+    return self is x
+  def __ne__(self, x):
+    return not (self is x)
 class __pyc_function_type__:
   def __pyc_copy__(self):
     return self

@@ -1,0 +1,21 @@
+int str seq seq A bool float NoneType set bytes
+True False True
+True True
+True True False
+True False True
+True False
+True False True
+True True True
+True True False
+True False
+True False True
+int float str bool
+list tuple dict set
+int float str bool list bytes
+<class 'int'> <class 'str'> <class 'int'>
+NoneType bytes
+True False True
+[True, True] [True]
+True False
+True True False True
+<class 'int'> [<class 'int'>] <class 'list'>

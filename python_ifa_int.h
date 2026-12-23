@@ -256,6 +256,7 @@ class PycCompiler : public PycCallbacks {
   // point). See ifa.h's declaration for the general contract; see
   // this method's definition (python_ifa_sym.cc) for the specific
   // __pyc_exc__ pattern it recognizes.
+  cchar *class_display_name(Sym *s);
   AType *provably_constant_isinstance(AVar *operand_av, EntrySet *es, PNode *send_pnode);
   bool resumes_generator(Fun *f) override;
   // ifa/issues/050 (3b, stage 1): resolve a load from a module-level data

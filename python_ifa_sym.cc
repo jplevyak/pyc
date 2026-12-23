@@ -923,6 +923,14 @@ bool PycCompiler::reanalyze(Vec<ATypeViolation *> &type_violations) {
 // (Tier 2, post-clone, reads Fun::calls) but pre-clone, over the
 // live ES/AEdge graph FA's OWN fixed point maintains -- see
 // EntrySet::can_raise (fa.h) and compute_es_can_raise() (fa.cc).
+cchar *PycCompiler::class_display_name(Sym *s) {
+  if (s == sym_int64) return "int";
+  if (s == sym_float64) return "float";
+  if (s == sym_complex64) return "complex";
+  if (s == sym_nil_type) return "NoneType";
+  return s->name;
+}
+
 AType *PycCompiler::provably_constant_isinstance(AVar *operand_av, EntrySet *es, PNode *send_pnode) {
   if (!operand_av || !operand_av->var || !es || !send_pnode) return nullptr;
   PNode *def = operand_av->var->def;

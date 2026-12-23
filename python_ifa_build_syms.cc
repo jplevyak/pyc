@@ -3276,8 +3276,7 @@ static void synthesize_class_name(PycCompiler &ctx, PycAST *ast, Sym *cls, Sym *
   c3_mro(cls, mro);
   for (int i = 1; i < mro.n && !inherited; i++)
     for (Sym *m : mro[i]->has)
-      // Not `object`'s, which answers for every class already (issues/228).
-      if (m && m->name && mro[i] != sym_object && m->in == mro[i] && !strcmp(m->name, name)) {
+      if (m && m->name && m->in == mro[i] && !strcmp(m->name, name)) {
         inherited = true;
         break;
       }

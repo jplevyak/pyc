@@ -502,9 +502,9 @@ static void format_string_codegen(FILE *fp, PNode *n, Fun *f) {
 
 static void to_str_codegen(FILE *fp, PNode *n, Fun *f) {
   Var *v = n->rvals[2];
-  if (v->type->is_meta_type && v->type->name) {
+  if (Sym *c = cg_builtin_class_named(v)) {
     fputs("_CG_String(\"<class '", fp);
-    fputs(v->type->name, fp);
+    fputs(if1->callback->class_display_name(c), fp);
     fputs("'>\");", fp);
   } else
     fputs("_CG_String(\"<instance>\");", fp);
@@ -1920,29 +1920,26 @@ static void inject_notimplemented(Vec<PycModule *> &mods, Vec<PyDAST *> &importe
   char *buf = nullptr;
   size_t sz = 0;
   FILE *f = open_memstream(&buf, &sz);
-  // Copied into the builtin module. The messages name types through
-  // __pyc_class_name__: `object` reads the class object, and the builtins,
-  // which have none (type(3).__name__ does not compile, issues/229), answer
-  // with a constant.
+  // Copied into the builtin module.
   fputs("class __pyc_NotImplementedType__:\n"
         "  def __repr__(self):\n    return \"NotImplemented\"\n"
         "  def __str__(self):\n    return \"NotImplemented\"\n"
         "NotImplemented = __pyc_NotImplementedType__()\n"
         "def __pyc_unsupported_operands__(op, a, b):\n"
         "  if op == \"*\" and isinstance(b, (str, bytes, list, tuple)):\n"
-        "    raise TypeError(\"can't multiply sequence by non-int of type '\" + a.__pyc_class_name__() + \"'\")\n"
+        "    raise TypeError(\"can't multiply sequence by non-int of type '\" + type(a).__name__ + \"'\")\n"
         "  if op == \"*\" and isinstance(a, (str, bytes, list, tuple)):\n"
-        "    raise TypeError(\"can't multiply sequence by non-int of type '\" + b.__pyc_class_name__() + \"'\")\n"
+        "    raise TypeError(\"can't multiply sequence by non-int of type '\" + type(b).__name__ + \"'\")\n"
         "  if (op == \"+\" or op == \"+=\") and isinstance(a, bytes):\n"
-        "    raise TypeError(\"can't concat \" + b.__pyc_class_name__() + \" to bytes\")\n"
+        "    raise TypeError(\"can't concat \" + type(b).__name__ + \" to bytes\")\n"
         "  if (op == \"+\" or op == \"+=\") and isinstance(a, (str, list, tuple)):\n"
-        "    n = a.__pyc_class_name__()\n"
-        "    raise TypeError(\"can only concatenate \" + n + ' (not \"' + b.__pyc_class_name__() + '\") to ' + n)\n"
-        "  raise TypeError(\"unsupported operand type(s) for \" + op + \": '\" + a.__pyc_class_name__() + \"' and '\" + "
-        "b.__pyc_class_name__() + \"'\")\n"
+        "    n = type(a).__name__\n"
+        "    raise TypeError(\"can only concatenate \" + n + ' (not \"' + type(b).__name__ + '\") to ' + n)\n"
+        "  raise TypeError(\"unsupported operand type(s) for \" + op + \": '\" + type(a).__name__ + \"' and '\" + "
+        "type(b).__name__ + \"'\")\n"
         "def __pyc_unordered_operands__(op, a, b):\n"
-        "  raise TypeError(\"'\" + op + \"' not supported between instances of '\" + a.__pyc_class_name__() + \"' and '\" + "
-        "b.__pyc_class_name__() + \"'\")\n", f);
+        "  raise TypeError(\"'\" + op + \"' not supported between instances of '\" + type(a).__name__ + \"' and '\" + "
+        "type(b).__name__ + \"'\")\n", f);
   // The default hooks, once for each root class, and object's operators.
   for (int k = 0; k < 2; k++) {
     fprintf(f, "class __pyc_ni_root_%d__:\n", k);
@@ -1952,14 +1949,7 @@ static void inject_notimplemented(Vec<PycModule *> &mods, Vec<PyDAST *> &importe
       for (const ReflectedOp &r : reflected_ops)
         if (strcmp(r.op, "eq") && strcmp(r.op, "ne"))
           fprintf(f, "  def %s(self, x):\n    return NotImplemented\n", r.method);
-    if (k) fputs("  def __pyc_class_name__(self):\n    return type(self).__name__\n", f);
   }
-  static const char *const class_names[][2] = {
-      {"__pyc_any_type__", "object"}, {"__pyc_None_type__", "NoneType"}, {"__pyc_function_type__", "function"},
-      {"int", "int"}, {"float", "float"}, {"bool", "bool"}, {"str", "str"}, {"bytes", "bytes"},
-      {"list", "list"}, {"tuple", "tuple"}};
-  for (int k = 0; k < (int)(sizeof(class_names) / sizeof(*class_names)); k++)
-    fprintf(f, "class __pyc_ni_name_%d__:\n  def __pyc_class_name__(self):\n    return \"%s\"\n", k, class_names[k][1]);
   for (int k = 0; k < targets.n; k++) {
     std::set<std::string> own;
     for (PyDAST *stmt : targets[k]->children.last()->children)
@@ -2011,8 +2001,6 @@ static void inject_notimplemented(Vec<PycModule *> &mods, Vec<PyDAST *> &importe
     int k;
     if (sscanf(nm, "__pyc_ni_root_%d__", &k) == 1)
       add_methods(c, builtin_class(k ? "object" : "__pyc_any_type__"));
-    else if (sscanf(nm, "__pyc_ni_name_%d__", &k) == 1)
-      add_methods(c, builtin_class(class_names[k][0]));
     else if (sscanf(nm, "__pyc_ni_hooks_%d__", &k) == 1)
       add_methods(c, targets[k]);
     else
@@ -2024,12 +2012,37 @@ static void inject_notimplemented(Vec<PycModule *> &mods, Vec<PyDAST *> &importe
   }
 }
 
-// A builtin type's operator given an instance of a user class returns
-// NotImplemented first of all, so the operator goes on to the instance's
-// reflected method: `"s" + v`, `1 - v`, `3 == v`. (`object` is the base of
-// user classes only here; a number, str or container is none.) After
-// inject_tuple_methods_over, for the methods it generates.
-static void builtin_operators_defer(PyDAST *builtin) {
+// A builtin type's operator given an instance of a user class hands over to
+// the instance's reflected method: `"s" + v`, `1 - v`, `3 == v`. (`object` is
+// the base of user classes only here; a number, str or container is none.)
+//  - In a program that mentions NotImplemented it returns that, first of all,
+//    and the operator itself goes on (emit_operator).
+//  - In any other, nothing can decline, so it calls the reflected method
+//    (issues/230), for the operators some class in the program reflects. Not
+//    the orderings: `object`'s `__gt__` calls `__lt__` back, so for a class
+//    with neither, which is refused now, the two would call each other for
+//    ever.
+// After inject_tuple_methods_over, for the methods it generates.
+static std::set<std::string> class_defined_names(PyDAST *program) {
+  std::set<std::string> names;
+  Vec<PyDAST *> classes;
+  collect_classes(program, classes);
+  for (PyDAST *c : classes)
+    for (PyDAST *stmt : c->children.last()->children)
+      if (cchar *nm = bound_name(stmt)) names.insert(nm);
+  return names;
+}
+
+static bool op_is_reflected(const ReflectedOp &r, const std::set<std::string> &defined) {
+  if (!strcmp(r.op, "ne")) return defined.count("__ne__") || defined.count("__eq__");  // object.__ne__ asks __eq__
+  return (r.arithmetic || !strcmp(r.op, "eq")) && defined.count(r.reflected);
+}
+
+static void builtin_operators_defer(PyDAST *builtin, Vec<PyDAST *> &programs) {
+  std::set<std::string> defined;  // by some class in the program
+  if (!uses_notimplemented)
+    for (PyDAST *a : programs) defined.merge(class_defined_names(a));
+  auto reflects = [&](const ReflectedOp &r) { return uses_notimplemented || op_is_reflected(r, defined); };
   static const char *const classes[] = {"int", "float", "bool", "str", "bytes", "list", "tuple", "dict", "set",
                                         "frozenset"};
   Vec<PyDAST *> bodies;
@@ -2041,7 +2054,7 @@ static void builtin_operators_defer(PyDAST *builtin) {
     if (!wanted) continue;
     for (PyDAST *m : c->children.last()->children) {
       cchar *nm = m->kind == PY_funcdef ? m->children[0]->str_val : nullptr;
-      bool op = false;
+      const ReflectedOp *op = nullptr;
       cchar *cls = c->children[0]->str_val;
       bool format = !strcmp(cls, "str") || !strcmp(cls, "bytes");
       bool value = format || !strcmp(cls, "int") || !strcmp(cls, "float") || !strcmp(cls, "bool") || !strcmp(cls, "tuple");
@@ -2049,8 +2062,9 @@ static void builtin_operators_defer(PyDAST *builtin) {
         if (!nm || (format && !strcmp(r.op, "mod"))) continue;  // `fmt % obj` formats it
         // `lst += obj` extends with an iterable obj, so only a value type's
         // in-place method defers.
-        op |= !strcmp(r.method, nm) || (value && r.arithmetic && "__i" + std::string(r.method + 2) == nm);
+        if (!strcmp(r.method, nm) || (value && r.arithmetic && "__i" + std::string(r.method + 2) == nm)) op = &r;
       }
+      if (op && !reflects(*op)) op = nullptr;
       PyDAST *body = op ? m->children.last() : nullptr;
       PyDAST *params = op && m->children.n >= 3 ? m->children[1] : nullptr;
       while (params && params->kind == PY_parameters) params = params->children.n ? params->children[0] : nullptr;
@@ -2059,12 +2073,14 @@ static void builtin_operators_defer(PyDAST *builtin) {
       while (!x->str_val && x->children.n) x = x->children[0];
       if (!x->str_val) continue;
       text += std::string("def f(") + x->str_val + "):\n  if isinstance(" + x->str_val +
-              ", object):\n    return NotImplemented\n";
+              ", object):\n    return " +
+              (uses_notimplemented ? "NotImplemented" : std::string(x->str_val) + "." + op->reflected + "(self)") + "\n";
       bodies.add(body);
     }
   }
-  PyDAST *g = dparse_python_buf_to_ast("<notimplemented>", text.c_str(), (int)text.size());
-  if (!g) fail("internal error: NotImplemented support failed to parse");
+  if (!bodies.n) return;
+  PyDAST *g = dparse_python_buf_to_ast("<reflected>", text.c_str(), (int)text.size());
+  if (!g) fail("internal error: reflected operators failed to parse");
   int k = 0;
   for (PyDAST *d : g->children) {
     if (d->kind != PY_funcdef) continue;
@@ -2078,7 +2094,7 @@ static void builtin_operators_defer(PyDAST *builtin) {
     for (PyDAST *s : stmts) body->children.add(s);
     test->parent = body;
   }
-  if (k != bodies.n) fail("internal error: NotImplemented support lost an operator");
+  if (k != bodies.n) fail("internal error: reflected operators lost one");
 }
 
 // The REPL builds the builtin module ONCE, before any input exists, so it
@@ -2118,13 +2134,22 @@ static bool class_wants_accessors(PyDAST *n) {
   return false;
 }
 
+static bool reflects_builtin_operand(PyDAST *program) {
+  std::set<std::string> defined = class_defined_names(program);
+  for (const ReflectedOp &r : reflected_ops)
+    if (op_is_reflected(r, defined)) return true;
+  return false;
+}
+
 bool pyc_needs_whole_program_frontend(Vec<PycModule *> &mods) {
   Vec<PyDAST *> imported;
   prescan_imported_modules(mods, *make_search_path(), imported);
   for (int i = 1; i < mods.n; i++)
-    if (class_wants_accessors(mods[i]->pymod) || mentions_name(mods[i]->pymod, "NotImplemented")) return true;
+    if (class_wants_accessors(mods[i]->pymod) || mentions_name(mods[i]->pymod, "NotImplemented") ||
+        reflects_builtin_operand(mods[i]->pymod))
+      return true;
   for (PyDAST *a : imported)
-    if (class_wants_accessors(a) || mentions_name(a, "NotImplemented")) return true;
+    if (class_wants_accessors(a) || mentions_name(a, "NotImplemented") || reflects_builtin_operand(a)) return true;
   return false;
 }
 
@@ -2158,7 +2183,12 @@ int ast_to_if1(Vec<PycModule *> &mods) {
   for (PycModule *m : mods) asts.add(m->pymod);
   for (PyDAST *a : imported) asts.add(a);
   inject_tuple_methods_over(mods, asts, 0);  // issue 069: program-sized tuple __eq__/__lt__
-  if (uses_notimplemented) builtin_operators_defer(mods[0]->pymod);
+  {
+    Vec<PyDAST *> programs;
+    for (int i = 1; i < mods.n; i++) programs.add(mods[i]->pymod);
+    for (PyDAST *a : imported) programs.add(a);
+    builtin_operators_defer(mods[0]->pymod, programs);  // issues/228, issues/230
+  }
   // For the non-REPL path: build baseline for mods[0] (builtin), then extend.
   // The builtin_mods Vec is local; ctx->modules is updated to &mods by extend.
   Vec<PycModule *> builtin_mods;
