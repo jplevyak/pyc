@@ -563,7 +563,7 @@ static Sym *make_num_pyda(PyDAST *n, PycCompiler &ctx, bool negated = false) {
   // Parse str_val since is_int/int_val/float_val may not be set from grammar
   const char *s = n->str_val;
   if (!s) s = "0";
-  // Determine type: float if contains '.', 'e', 'E', or 'j'/'J' (imaginary).
+  // Determine type: float if contains '.', 'e' or 'E'.
   // has_int_literal_base_prefix: a hex literal's digits legitimately
   // include 'e'/'E' anywhere (0xEFCDAB89 starts with one) -- scanning
   // unconditionally misclassified it as float, silently routing
@@ -578,8 +578,12 @@ static Sym *make_num_pyda(PyDAST *n, PycCompiler &ctx, bool negated = false) {
   if (!has_int_literal_base_prefix(s)) {
     for (const char *p = s; *p; p++) {
       if (*p == '.' || *p == 'e' || *p == 'E') { is_float = true; break; }
-      if (*p == 'j' || *p == 'J') { is_float = true; break; }
     }
+    // issues/231: `2j` was read as the float 2.0, so `1j * 1j` was 1.0.
+    size_t len = strlen(s);
+    if (len && (s[len - 1] == 'j' || s[len - 1] == 'J'))
+      fail("error %s:%d: the complex literal '%s' is not supported: pyc has no complex type (issues/231)",
+           n->filename ? n->filename : "<input>", n->line, s);
   }
   if (n->is_int) {
     Immediate imm;

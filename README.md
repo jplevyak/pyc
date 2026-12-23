@@ -477,7 +477,7 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
 - **Decorators**: a `@property` under another decorator, `@x.getter`, and a decorated method
   that takes `*args` or uses `super()` are refused
   ([issues/007](issues/closed/007-decorators-not-applied.md)).
-- **`complex`** is not supported.
+- **`complex`** is not supported; a literal such as `2j` is refused.
 - **Class values**: `type(x)`, `x.__class__` and a class's `__name__` work for
   user and builtin classes. `type(x)` where `x` may be `None` or an instance,
   and a user class printed or used as a dict key, are refused
