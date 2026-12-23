@@ -1,0 +1,7 @@
+True None None True 1
+False 5 2.5 None 0
+True None None True 1
+1 None
+2 None
+3 4
+NotImplementedError: a subclass must override dst()

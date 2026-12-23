@@ -81,16 +81,22 @@ class int:
   # bytes %-formatting's uniform argument record (01b_bytes.py).
   def __pyc_bytes_fmtarg__(self):
     return __pyc_bytes_fmtarg__(0, self, 0.0, b"")
-#  @must_specialize("x:anynum") -- for dispatching to __radd__
-#  def __add__(self, x):
-#    return __pyc_operator__(self, "+", x)
-#  def __add__(self, x):
-#    return x.__radd__(self)
+  # A right operand that is a class instance takes the operator through its
+  # reflected method, as CPython does when int's returns NotImplemented:
+  # `2 * vector`, `3 * timedelta(1)`. `object` is the base of the classes
+  # only; a number, str or container is none here, so the test folds away
+  # (issues/207).
   def __add__(self, x):
+    if isinstance(x, object):
+      return x.__radd__(self)
     return __pyc_operator__(self, __pyc_symbol__("+"), x)
   def __sub__(self, x):
+    if isinstance(x, object):
+      return x.__rsub__(self)
     return __pyc_operator__(self, __pyc_symbol__("-"), x)
   def __mul__(self, x):
+    if isinstance(x, object):
+      return x.__rmul__(self)
     # n * [x] / n * (x,) / n * "s" / n * b"s": int has no primitive
     # multiply against a sequence, so reflect to the sequence's
     # __rmul__ (issue 025 R1 "missing sequence ops" -- rubik2/
@@ -106,6 +112,8 @@ class int:
       return x.__rmul__(self)
     return __pyc_operator__(self, __pyc_symbol__("*"), x)
   def __truediv__(self, x):
+    if isinstance(x, object):
+      return x.__rtruediv__(self)
     # Python 3 true division: int / anything yields a float. Coerce
     # BOTH operands so the `/` prim performs float division -- the
     # raw prim on two ints is C integer division (__floordiv__'s
@@ -116,6 +124,8 @@ class int:
     # coordinates instead of 0/-1.)
     return __pyc_operator__(float(self), __pyc_symbol__("/"), float(x))
   def __mod__(self, x):
+    if isinstance(x, object):
+      return x.__rmod__(self)
     # A zero divisor raises, as CPython's (issues/175); C's % traps.
     if x == 0:
       if isinstance(x, float):
@@ -123,6 +133,8 @@ class int:
       raise ZeroDivisionError("integer modulo by zero")
     return __pyc_operator__(self, __pyc_symbol__("%"), x)
   def __pow__(self, x):
+    if isinstance(x, object):
+      return x.__rpow__(self)
     return __pyc_operator__(self, __pyc_symbol__("**"), x)
   def __lshift__(self, x):
     return __pyc_operator__(self, __pyc_symbol__("<<"), x)
@@ -135,6 +147,8 @@ class int:
   def __and__(self, x):
     return __pyc_operator__(self, __pyc_symbol__("&"), x)
   def __floordiv__(self, x):
+    if isinstance(x, object):
+      return x.__rfloordiv__(self)
     # Python floors; C `/` truncates toward zero, so a bare prim gave
     # -7 // 3 == -2 instead of -3. _CG_int_floordiv truncates and steps
     # down when the signs differ and the division is inexact. (This was
@@ -306,18 +320,32 @@ class float:
   def __pyc_bytes_fmtarg__(self):
     return __pyc_bytes_fmtarg__(1, 0, self, b"")
   def __add__(self, x):
+    if isinstance(x, object):
+      return x.__radd__(self)
     return __pyc_operator__(self, __pyc_symbol__("+"), x)
   def __sub__(self, x):
+    if isinstance(x, object):
+      return x.__rsub__(self)
     return __pyc_operator__(self, __pyc_symbol__("-"), x)
   def __mul__(self, x):
+    if isinstance(x, object):
+      return x.__rmul__(self)
     return __pyc_operator__(self, __pyc_symbol__("*"), x)
   def __truediv__(self, x):
+    if isinstance(x, object):
+      return x.__rtruediv__(self)
     return __pyc_operator__(self, __pyc_symbol__("/"), x)
   def __mod__(self, x):
+    if isinstance(x, object):
+      return x.__rmod__(self)
     return __pyc_operator__(self, __pyc_symbol__("%"), x)
   def __pow__(self, x):
+    if isinstance(x, object):
+      return x.__rpow__(self)
     return __pyc_operator__(self, __pyc_symbol__("**"), x)
   def __floordiv__(self, x):
+    if isinstance(x, object):
+      return x.__rfloordiv__(self)
     # float // float is floor(a / b) AS A FLOAT (7.0 // 2.0 == 3.0), not
     # the quotient -- a bare prim `/` returned 3.5. CPython's algorithm, in
     # the runtime: `(self - self % x) / x` gave a zero the wrong sign

@@ -1,0 +1,4 @@
+None None None False True
+['x'] [2.5] [A] True False
+['a', 'b'] [0.0, 0.5, 1.0] [B, B] True False
+['x'] ['a']
