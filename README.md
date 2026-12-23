@@ -46,7 +46,7 @@ when it changes behaviour, and is refused under `--strict` (see [Modes](#modes))
   time. Partial implementations of common standard-library modules live in
   [`pyc_lib/`](pyc_lib), including `math`, `random`, `time`, `sys`, `os` and `os.path`,
   `pathlib`, `fnmatch`, `textwrap`, `collections`, `itertools`, `functools`, `bisect`,
-  `operator`, `heapq`, `statistics`, `datetime`, `csv`, `io`, `base64`, `binascii`, `shlex`, `glob`, `shutil`, `tempfile`, `errno`, `stat`, `abc`, `contextlib`, `copy`, `struct`, `string`, `socket`, `logging`, `re`, `platform` and `subprocess`
+  `operator`, `heapq`, `statistics`, `datetime`, `csv`, `io`, `base64`, `binascii`, `shlex`, `glob`, `shutil`, `tempfile`, `errno`, `stat`, `abc`, `contextlib`, `fractions`, `calendar`, `queue`, `copy`, `struct`, `string`, `socket`, `logging`, `re`, `platform` and `subprocess`
   ([issues/207](issues/207-core-library-batch.md) lists what is not there). File I/O uses `open()`, which takes a str or a `pathlib`
   path.
 - **Type hints and dataclasses**: annotations are accepted and ignored, `typing` provides its
@@ -511,6 +511,10 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   or async managers. An `__exit__` always gets `None` for the traceback. A generator abandoned
   half way is not closed, so a pending `finally` in it does not run
   ([issues/207](issues/207-core-library-batch.md)).
+- **`fractions`** raises `OverflowError` when a numerator or denominator passes 64 bits.
+  **`calendar`**'s weekdays and months are plain ints, so `repr()` shows `3`, not
+  `calendar.THURSDAY`. **`queue`** has no threads to wait for: a call that would block for ever
+  raises `RuntimeError` ([issues/207](issues/207-core-library-batch.md)).
 - **`argparse`** is refused at the import: the attributes of its `parse_args()` result are named
   and typed at run time. `getopt` and `sys.argv` work ([issues/206](issues/206-argparse.md)).
 - **Non-ASCII text**: a `str` is stored as UTF-8 bytes, and `len`, indexing, slicing and

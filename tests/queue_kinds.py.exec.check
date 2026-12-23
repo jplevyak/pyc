@@ -1,0 +1,8 @@
+(1, 'high')
+(2, 'mid')
+(3, 'low')
+c b 1
+1.5 1 False
+['start', 'x', 'y', 'z']
+Queue 1
+LifoQueue 2

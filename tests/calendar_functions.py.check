@@ -1,0 +1,3 @@
+calendar_functions.py:5: warning: PYC_CALENDAR_INT_DAY: calendar.monthrange returns the weekday as a plain int; repr() of CPython's shows calendar.MONDAY. Permissive only; PYC_CALENDAR_INT_DAY=0 or --strict refuses (issues/171)
+calendar_functions.py:12: warning: PYC_CALENDAR_INT_DAY: calendar.monthrange returns the weekday as a plain int; repr() of CPython's shows calendar.MONDAY. Permissive only; PYC_CALENDAR_INT_DAY=0 or --strict refuses (issues/171)
+calendar_functions.py:16: warning: PYC_CALENDAR_INT_DAY: calendar.monthrange returns the weekday as a plain int; repr() of CPython's shows calendar.MONDAY. Permissive only; PYC_CALENDAR_INT_DAY=0 or --strict refuses (issues/171)

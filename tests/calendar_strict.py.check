@@ -1,0 +1,3 @@
+calendar_strict.py:7: error: calendar.weekday returns a plain int; repr() of CPython's shows calendar.MONDAY; accepted only by permissive mode's PYC_CALENDAR_INT_DAY accommodation (issues/171)
+calendar_strict.py:8: error: calendar.monthrange returns the weekday as a plain int; repr() of CPython's shows calendar.MONDAY; accepted only by permissive mode's PYC_CALENDAR_INT_DAY accommodation (issues/171)
+fail: program does not type

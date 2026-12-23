@@ -813,7 +813,8 @@ class str:
     pad = width - len(self)
     if pad <= 0:
       return self
-    left = pad // 2
+    # CPython's rule: the odd space goes left when the width is odd too.
+    left = pad // 2 + (pad & width & 1)
     right = pad - left
     return (fillchar * left) + self + (fillchar * right)
 

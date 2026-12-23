@@ -353,3 +353,35 @@ exception's `args` is a string here, not a tuple.
 
 Verified: 757 tests on each backend, the other gates, and a corpus `check`
 sweep (`fbda5163+44aa345c`) with every verdict and warning count unchanged.
+
+## Batch 7 (2026-12-23): fractions, calendar, queue
+
+- **fractions**: `Fraction` with every operator, comparison and conversion,
+  parsing, `limit_denominator`, and the `f`, `F` and `%` formats. The numerator
+  and denominator are int64, and a result that does not fit raises
+  `OverflowError` ([177](177-int64-overflow-at-run-time-is-silent.md) is about
+  plain ints, which wrap). Comparing and `float()` go through 128 bits and are
+  exact. Refused: a whole-number `Fraction` as an exponent, whose result type
+  depends on its value; the `e` and `g` formats. `sum(xs)` needs
+  `Fraction(0)` as its start.
+- **calendar**: everything but the locale classes and the command line.
+  Weekdays and months are plain ints, since there is no `IntEnum`
+  ([208](208-enum.md)), so `repr()` of one, and `print(monthrange(2024, 2))`,
+  shows `3` where CPython 3.12 shows `calendar.THURSDAY`. `weekday()` and
+  `monthrange()` declare that as an accommodation (`PYC_CALENDAR_INT_DAY`): a
+  warning, and refused under `--strict`. **Not caught:** `repr()` of a constant
+  such as `calendar.MONDAY`, which is silent in both modes.
+- **queue**: `Queue`, `LifoQueue`, `PriorityQueue`, `SimpleQueue`. There are no
+  threads, so a `get()` or `put()` that would wait for ever raises
+  `RuntimeError`; one with a timeout waits and raises `Empty` or `Full`. A
+  subclass that defines `_init` is refused.
+- `sys.getdefaultencoding()`.
+
+Found and fixed: [238](closed/238-str-center-odd-space.md) and
+[239](closed/239-floor-ceil-and-divmod-ignore-an-objects-method.md).
+
+Verified: `test_pyc.py` 769/769 on C and on LLVM, and the unit, IR, V-language,
+grammar, explorer and link gates. `calendar`'s accommodation was added after
+those runs; its four tests were rerun on both backends. Corpus sweep
+`66045480+212cf549` against `fbda5163+44aa345c`: all 77 verdicts and warning
+counts the same (`othello2` differs from CPython in both).

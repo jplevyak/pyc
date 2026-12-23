@@ -700,6 +700,11 @@ def divmod(a, b):
   # CPython returns (a // b, a % b) as a tuple, and Python's floor
   # division / modulo already carry the sign conventions divmod must
   # match (divmod(-7, 3) == (-3, 2)), so no sign fixup is needed here.
+  # An object says for itself: its __divmod__, or __rdivmod__ on the right.
+  if hasattr(a, "__divmod__"):
+    return a.__divmod__(b)
+  if hasattr(b, "__rdivmod__"):
+    return b.__rdivmod__(a)
   return (a // b, a % b)
 
 def round(number, ndigits=None):

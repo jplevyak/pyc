@@ -1,0 +1,13 @@
+import calendar
+c = calendar.Calendar(6)
+print(list(c.iterweekdays()), c.firstweekday)
+print(list(c.itermonthdays(2026, 3))[:9])
+print(list(c.itermonthdays2(2026, 3))[-4:])
+print(list(c.itermonthdays3(2026, 1))[:5])
+print(list(c.itermonthdays4(2026, 12))[-5:])
+print([str(d) for d in c.itermonthdates(2026, 8)][:8])
+print(c.monthdayscalendar(2015, 2))
+print(c.monthdatescalendar(2026, 8)[0][0], c.monthdays2calendar(2026, 8)[1])
+print(c.yeardayscalendar(2026)[0][1], len(c.yeardatescalendar(2026, 4)), len(c.yeardays2calendar(2026, 5)))
+print(calendar.calendar(2026), end="")
+print(calendar.TextCalendar(6).formatyear(2027, 3, 1, 4, 4))

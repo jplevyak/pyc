@@ -252,9 +252,24 @@ def _to_int(r):
 # floor/ceil return an integer in Python 3. libc floor/ceil return a
 # double (already rounded toward -inf/+inf); int() then truncates it
 # to the integral value without changing it.
-def floor(x): return _to_int(__pyc_c_call__(float, "floor", float, float(x)))
-def ceil(x): return _to_int(__pyc_c_call__(float, "ceil", float, float(x)))
-def trunc(x): return _to_int(__pyc_c_call__(float, "trunc", float, float(x)))
+def floor(x):
+  if isinstance(x, int):
+    return int(x)
+  if hasattr(x, "__floor__"):
+    return x.__floor__()
+  return _to_int(__pyc_c_call__(float, "floor", float, float(x)))
+def ceil(x):
+  if isinstance(x, int):
+    return int(x)
+  if hasattr(x, "__ceil__"):
+    return x.__ceil__()
+  return _to_int(__pyc_c_call__(float, "ceil", float, float(x)))
+def trunc(x):
+  if isinstance(x, int):
+    return int(x)
+  if hasattr(x, "__trunc__"):
+    return x.__trunc__()
+  return _to_int(__pyc_c_call__(float, "trunc", float, float(x)))
 
 
 # Angle conversions -- pure arithmetic, no libc equivalent. Coerce

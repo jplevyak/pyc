@@ -848,6 +848,53 @@ inline int64 _CG_int_powmod(int64 base, int64 exp, int64 mod) {
   return (int64)r;
 }
 
+// fractions.Fraction (pyc_lib/fractions.py): n/d in int64, d > 0. Compared
+// and converted through 128 bits, so exact for every pair.
+inline bool _CG_mul_overflows(int64 a, int64 b) {
+  int64 r;
+  return __builtin_mul_overflow(a, b, &r);
+}
+inline bool _CG_add_overflows(int64 a, int64 b) {
+  int64 r;
+  return __builtin_add_overflow(a, b, &r);
+}
+inline int64 _CG_frac_cmp(int64 an, int64 ad, int64 bn, int64 bd) {
+  __int128 l = (__int128)an * bd, r = (__int128)bn * ad;
+  return l < r ? -1 : l > r;
+}
+// n/d against a double, which is m * 2^e exactly; 2 for a NaN.
+inline int64 _CG_frac_cmp_double(int64 n, int64 d, double x) {
+  if (x != x) return 2;
+  if (x >= 9223372036854775808.0) return -1;
+  if (x < -9223372036854775808.0) return 1;
+  int e;
+  int64 m = (int64)ldexp(frexp(x, &e), 53);  // |m| < 2^53, or 2^53 exactly
+  e -= 53;
+  __int128 l = n, r = (__int128)m * d;  // |r| <= 2^116
+  if (e > 0)
+    r *= (__int128)1 << e;  // |x| <= 2^63, so |r| <= 2^126
+  else if (n && m) {
+    int bits = 64 - __builtin_clzll(n < 0 ? 0 - (unsigned long long)n : (unsigned long long)n);
+    if (bits - e > 126) return n < 0 ? -1 : 1;  // |n| * 2^-e is past any |r|
+    l *= (__int128)1 << -e;
+  }
+  return l < r ? -1 : l > r;
+}
+// Correctly rounded, as CPython's int / int is.
+inline double _CG_frac_to_double(int64 n, int64 d) {
+  const int64 exact = (int64)1 << 53;
+  if (n <= exact && n >= -exact && d <= exact) return (double)n / (double)d;
+  unsigned long long u = n < 0 ? 0 - (unsigned long long)n : (unsigned long long)n;
+  if (!u) return 0.0;
+  // A quotient of at least 62 bits, its last bit set if anything is left over.
+  int s = 62 + __builtin_clzll(u) - __builtin_clzll((unsigned long long)d);
+  unsigned __int128 v = (unsigned __int128)u << s;
+  unsigned long long q = (unsigned long long)(v / (unsigned long long)d);
+  if (v % (unsigned long long)d) q |= 1;
+  double r = ldexp((double)q, -s);
+  return n < 0 ? -r : r;
+}
+
 // float // float, CPython's float_floor_div (Objects/floatobject.c,
 // _float_div_mod): the floored quotient as a float, with a zero result
 // signed as a / b is (-1.0 // -2.5 is 0.0, not -0.0). Division by zero is

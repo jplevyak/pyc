@@ -77,3 +77,6 @@ platform = "linux"
 stdin = __pyc_file__(__pyc_c_call__(int, "_CG_fstd", int, 0), "<stdin>", "r", "utf-8", "rb")
 stdout = __pyc_file__(__pyc_c_call__(int, "_CG_fstd", int, 1), "<stdout>", "w", "utf-8", "wb")
 stderr = __pyc_file__(__pyc_c_call__(int, "_CG_fstd", int, 2), "<stderr>", "w", "utf-8", "wb")
+
+def getdefaultencoding():
+  return "utf-8"
