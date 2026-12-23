@@ -3896,21 +3896,6 @@ void call_method(Code **code, PycAST *ast, Sym *o, Sym *m, Sym *r, int n, ...) {
   }
 }
 
-void gen_ifexpr(PycAST *ifcond, PycAST *ifif, PycAST *ifelse, PycAST *ast, bool is_bool) {
-  ast->rval = new_sym(ast);
-  if1_gen(if1, &ast->code, ifcond->code);
-  Sym *t;
-  if (is_bool) {
-    t = ifcond->rval;
-  } else {
-    t = new_sym(ast);
-    call_method(&ast->code, ast, ifcond->rval, sym___pyc_to_bool__, t, 0);
-  }
-  if1_if(if1, &ast->code, 0, t, ifif->code, ifif->rval, ifelse ? ifelse->code : 0, ifelse ? ifelse->rval : 0, ast->rval,
-         ast);
-}
-
-
 Sym *make_symbol(cchar *name) {
   return if1_make_symbol(if1, name);
 }

@@ -2130,6 +2130,8 @@ static bool holds_bool(PyDAST *n, PycCompiler &ctx) {
 static void build_list_comp_pyda(PyDAST *list_for, Vec<PyDAST *> &elts, PycAST *ast, Code **code, PycCompiler &ctx,
                                   Sym *accum_method = sym_append);
 
+static void build_test_pyda(PyDAST *n, PycAST *ast, Code **code, Label *yes, Label *no, PycCompiler &ctx);
+
 static void build_list_comp_inner_pyda(PyDAST *iter_node, Vec<PyDAST *> &elts, PycAST *ast, Code **code,
                                         PycCompiler &ctx, Sym *accum_method) {
   if (!iter_node) {
@@ -2171,24 +2173,9 @@ static void build_list_comp_inner_pyda(PyDAST *iter_node, Vec<PyDAST *> &elts, P
     build_list_comp_pyda(iter_node, elts, ast, code, ctx, accum_method);
   } else if (iter_node->kind == PY_list_if || iter_node->kind == PY_comp_if) {
     // PY_list_if / PY_comp_if: children = [test, list_iter?]
-    build_if1_pyda(iter_node->children[0], ctx);
-    PycAST *test_ast = getAST(iter_node->children[0], ctx);
-    if1_gen(if1, code, test_ast->code);
-    // Coerce the filter test to bool (mirrors build_if_pyda's
-    // __pyc_to_bool__ call) -- without it a non-bool truthy test (e.g.
-    // `if line` where line is a str) is fed straight to if1_if_goto,
-    // which requires a real bool.
-    Sym *test_bool;
-    if (holds_bool(iter_node->children[0], ctx)) {
-      test_bool = test_ast->rval;
-    } else {
-      test_bool = new_sym(ast);
-      call_method(code, ast, test_ast->rval, sym___pyc_to_bool__, test_bool, 0);
-    }
-    Label *short_circuit = if1_alloc_label(if1);
-    Code *ifcode = if1_if_goto(if1, code, test_bool, ast);
-    if1_if_label_false(if1, ifcode, short_circuit);
-    if1_if_label_true(if1, ifcode, if1_label(if1, code, ast));
+    Label *keep = if1_alloc_label(if1), *short_circuit = if1_alloc_label(if1);
+    build_test_pyda(iter_node->children[0], ast, code, keep, short_circuit, ctx);
+    if1_label(if1, code, ast, keep);
     PyDAST *next_iter = (iter_node->children.n > 1) ? iter_node->children[1] : nullptr;
     build_list_comp_inner_pyda(next_iter, elts, ast, code, ctx, accum_method);
     if1_label(if1, code, ast, short_circuit);
@@ -2373,6 +2360,63 @@ static void guard_reuse_end(int pushed, PycCompiler &ctx) {
   ctx.reuse_scope.n -= pushed;
 }
 
+// Lower `n` as a test: go to `yes` when it is true and to `no` when it is
+// false. An `and` / `or` branches at each operand, as CPython compiles it.
+// Merging the operands into one bool and testing that loses what each operand
+// established about its variable: after `while isinstance(x, A) and p:` the
+// body saw every class x can hold. `not` over an `and` / `or` swaps the
+// targets; any other `not` is a leaf, whose __not__ the analysis sees through.
+static bool is_short_circuit(PyDAST *n) {
+  while (n->kind == PY_bool_not && n->children.n) n = n->children[0];
+  return n->kind == PY_bool_and || n->kind == PY_bool_or;
+}
+static void build_test_pyda(PyDAST *n, PycAST *ast, Code **code, Label *yes, Label *no, PycCompiler &ctx) {
+  if (is_short_circuit(n)) {
+    if (n->kind == PY_bool_not) return build_test_pyda(n->children[0], ast, code, no, yes, ctx);
+    bool is_and = n->kind == PY_bool_and;
+    int reused = 0, nc = n->children.n;
+    for (int i = 0; i < nc - 1; i++) {
+      Label *next = if1_alloc_label(if1);
+      build_test_pyda(n->children[i], ast, code, is_and ? next : yes, is_and ? no : next, ctx);
+      if1_label(if1, code, ast, next);
+      Vec<PyDAST *> later;  // ifa/216: a later operand reuses this one's loads
+      for (int j = i + 1; j < nc; j++) later.add(n->children[j]);
+      reused += reuse_loads_begin(n->children[i], later, ctx);
+    }
+    build_test_pyda(n->children[nc - 1], ast, code, yes, no, ctx);
+    guard_reuse_end(reused, ctx);
+    return;
+  }
+  build_if1_pyda(n, ctx);
+  PycAST *v = getAST(n, ctx);
+  if1_gen(if1, code, v->code);
+  Sym *t = v->rval;
+  if (!holds_bool(n, ctx)) {
+    t = new_sym(ast);
+    call_method(code, ast, v->rval, sym___pyc_to_bool__, t, 0);
+  }
+  Code *ifcode = if1_if_goto(if1, code, t, ast);
+  if1_if_label_true(if1, ifcode, yes);
+  if1_if_label_false(if1, ifcode, no);
+}
+
+// `if cond: suite` / `else: chain`, appended to `code`.
+static void build_if_arm_pyda(PyDAST *cond, PyDAST *suite, Code *chain, PycAST *ast, Code **code, PycCompiler &ctx) {
+  Label *yes = if1_alloc_label(if1), *no = if1_alloc_label(if1);
+  build_test_pyda(cond, ast, code, yes, no, ctx);
+  if1_label(if1, code, ast, yes);
+  int reuse = guard_reuse_begin(cond, suite, ctx);
+  build_if1_suite_pyda(suite, code, ctx);
+  guard_reuse_end(reuse, ctx);
+  Code *skip = chain ? if1_goto(if1, code) : nullptr;
+  if (skip) skip->ast = ast;
+  if1_label(if1, code, ast, no);
+  if (chain) {
+    if1_gen(if1, code, chain);
+    if1_set_goto(if1, skip, if1_label(if1, code, ast));
+  }
+}
+
 static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
   // n is PY_if_stmt: children = [cond, suite, elif1, elif2, ..., else?]
   // Build elif/else chain inside-out: process from innermost (last) to outermost.
@@ -2392,42 +2436,12 @@ static void build_if_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
     PycAST *elif_ast = getAST(child, ctx);
     PyDAST *elif_cond = child->children[0];
     PyDAST *elif_suite = child->children[1];
-    build_if1_pyda(elif_cond, ctx);
-    PycAST *elif_cond_ast = getAST(elif_cond, ctx);
     Code *elif_chain = 0;
-    if1_gen(if1, &elif_chain, elif_cond_ast->code);
-    Sym *elif_t;
-    if (holds_bool(elif_cond, ctx)) {
-      elif_t = elif_cond_ast->rval;
-    } else {
-      elif_t = new_sym(elif_ast);
-      call_method(&elif_chain, elif_ast, elif_cond_ast->rval, sym___pyc_to_bool__, elif_t, 0);
-    }
-    Code *elif_then = 0;
-    int elif_reuse = guard_reuse_begin(elif_cond, elif_suite, ctx);
-    build_if1_suite_pyda(elif_suite, &elif_then, ctx);
-    guard_reuse_end(elif_reuse, ctx);
-    if1_if(if1, &elif_chain, 0, elif_t, elif_then, 0, chain, 0, 0, elif_ast);
+    build_if_arm_pyda(elif_cond, elif_suite, chain, elif_ast, &elif_chain, ctx);
     chain = elif_chain;
   }
   // Build outer if
-  PyDAST *cond = n->children[0];
-  PyDAST *suite = n->children[1];
-  build_if1_pyda(cond, ctx);
-  PycAST *cond_ast = getAST(cond, ctx);
-  if1_gen(if1, &ast->code, cond_ast->code);
-  Sym *t;
-  if (holds_bool(cond, ctx)) {
-    t = cond_ast->rval;
-  } else {
-    t = new_sym(ast);
-    call_method(&ast->code, ast, cond_ast->rval, sym___pyc_to_bool__, t, 0);
-  }
-  Code *then_code = 0;
-  int reuse = guard_reuse_begin(cond, suite, ctx);
-  build_if1_suite_pyda(suite, &then_code, ctx);
-  guard_reuse_end(reuse, ctx);
-  if1_if(if1, &ast->code, 0, t, then_code, 0, chain, 0, 0, ast);
+  build_if_arm_pyda(n->children[0], n->children[1], chain, ast, &ast->code, ctx);
 }
 
 // Flatten a left-folded PY_binop('|') tree (python.g's
@@ -4614,21 +4628,9 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
 
     case PY_while_stmt: {
       // children: [cond, PY_suite, PY_else_clause?]
-      build_if1_pyda(n->children[0], ctx);
-      PycAST *t = getAST(n->children[0], ctx);
-      // Coerce the condition to bool each iteration (mirrors build_if_pyda's
-      // __pyc_to_bool__ call) -- without it a non-bool condition value (e.g.
-      // the int literal in `while (1):`) is fed straight to if1_if_goto,
-      // which requires a real bool.
-      Code *cond_code = 0;
-      if1_gen(if1, &cond_code, t->code);
-      Sym *cond_bool;
-      if (holds_bool(n->children[0], ctx)) {
-        cond_bool = t->rval;
-      } else {
-        cond_bool = new_sym(ast);
-        call_method(&cond_code, ast, t->rval, sym___pyc_to_bool__, cond_bool, 0);
-      }
+      Label *lbody = if1_alloc_label(if1), *lexit = if1_alloc_label(if1);
+      if1_label(if1, &ast->code, ast, ast->label[0]);
+      build_test_pyda(n->children[0], ast, &ast->code, lbody, lexit, ctx);
       Code *body = 0, *orelse = 0;
       ctx.loop_depth++;
       build_if1_suite_pyda(n->children[1], &body, ctx);
@@ -4636,9 +4638,8 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       if (n->children.n > 2 && n->children[2]->kind == PY_else_clause)
         build_if1_suite_pyda(n->children[2]->children[0], &orelse, ctx);
       // issues/159: a loop's `else` runs ONLY if the loop finished without
-      // `break`. `if1_loop` uses one label for both the normal exit and the
-      // break target (`if1_if_label_false(brk)` then `if1_label(brk)`), so
-      // appending `orelse` after it put the else on the BREAK path too.
+      // `break`. The normal exit and the break target used to be one
+      // label, so `orelse` after it ran on the BREAK path too.
       //
       // Measured: `for e in xs: d = e.d; break` / `else: raise AssertionError`
       // then `return d` -- CPython prints the value, pyc's binary printed
@@ -4648,14 +4649,12 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       //
       // Give the loop its own exit label, emit `orelse` there, and place the
       // BREAK label after it, so break jumps past the else.
-      if (orelse) {
-        Label *lexit = if1_alloc_label(if1);
-        if1_loop(if1, &ast->code, ast->label[0], lexit, cond_bool, 0, cond_code, 0, body, ast);
-        if1_gen(if1, &ast->code, orelse);
-        if1_label(if1, &ast->code, ast, ast->label[1]);
-      } else {
-        if1_loop(if1, &ast->code, ast->label[0], ast->label[1], cond_bool, 0, cond_code, 0, body, ast);
-      }
+      if1_label(if1, &ast->code, ast, lbody);
+      if1_gen(if1, &ast->code, body);
+      if1_goto(if1, &ast->code, ast->label[0]);
+      if1_label(if1, &ast->code, ast, lexit);
+      if1_gen(if1, &ast->code, orelse);
+      if1_label(if1, &ast->code, ast, ast->label[1]);
       return 0;
     }
 
@@ -5888,11 +5887,21 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
 
     case PY_ternary: {
       // children: [body_if_true, condition, else_val]
-      build_if1_pyda(n->children[0], ctx);  // body
-      build_if1_pyda(n->children[1], ctx);  // cond
-      build_if1_pyda(n->children[2], ctx);  // orelse
-      gen_ifexpr(getAST(n->children[1], ctx), getAST(n->children[0], ctx), getAST(n->children[2], ctx), ast,
-                 holds_bool(n->children[1], ctx));
+      ast->rval = new_sym(ast);
+      Label *yes = if1_alloc_label(if1), *no = if1_alloc_label(if1), *end = if1_alloc_label(if1);
+      build_test_pyda(n->children[1], ast, &ast->code, yes, no, ctx);
+      for (int side = 0; side < 2; side++) {
+        PyDAST *arm = n->children[side ? 2 : 0];
+        if1_label(if1, &ast->code, ast, side ? no : yes);
+        int reuse = side ? 0 : guard_reuse_begin(n->children[1], arm, ctx);
+        build_if1_pyda(arm, ctx);
+        guard_reuse_end(reuse, ctx);
+        PycAST *v = getAST(arm, ctx);
+        if1_gen(if1, &ast->code, v->code);
+        if1_move(if1, &ast->code, v->rval, ast->rval, ast);
+        if (!side) if1_goto(if1, &ast->code, end)->ast = ast;
+      }
+      if1_label(if1, &ast->code, ast, end);
       return 0;
     }
 
@@ -6253,20 +6262,9 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // false branch (not evaluated eagerly before the check), matching
       // real Python's `assert cond, msg` never evaluating `msg` unless
       // the assertion fails.
-      build_if1_pyda(n->children[0], ctx);
-      PycAST *cond_ast = getAST(n->children[0], ctx);
-      if1_gen(if1, &ast->code, cond_ast->code);
-      Sym *cond_bool;
-      if (holds_bool(n->children[0], ctx)) {
-        cond_bool = cond_ast->rval;
-      } else {
-        cond_bool = new_sym(ast);
-        call_method(&ast->code, ast, cond_ast->rval, sym___pyc_to_bool__, cond_bool, 0);
-      }
-      Label *cont_label = if1_alloc_label(if1);
-      Code *ifcode = if1_if_goto(if1, &ast->code, cond_bool, ast);
-      if1_if_label_true(if1, ifcode, cont_label);
-      if1_if_label_false(if1, ifcode, if1_label(if1, &ast->code, ast));
+      Label *cont_label = if1_alloc_label(if1), *fail_label = if1_alloc_label(if1);
+      build_test_pyda(n->children[0], ast, &ast->code, cont_label, fail_label, ctx);
+      if1_label(if1, &ast->code, ast, fail_label);
       Sym *msg_val;
       if (n->children.n > 1) {
         build_if1_pyda(n->children[1], ctx);
@@ -6283,10 +6281,15 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       if1_add_send_arg(if1, send, fail_fn->sym);
       if1_add_send_arg(if1, send, msg_val);
       if1_add_send_result(if1, send, new_sym(ast));
-      // issue 011: __pyc_assert_fail__ always directly raises, so
-      // this always still emits (can_raise resolves true) -- passed
-      // through mainly for consistency with the general call site.
+      // issue 011: __pyc_assert_fail__ always raises, so the check always
+      // propagates. Its "nothing pending" edge never runs, and it leaves
+      // too: falling through to cont_label brought the operand back
+      // un-narrowed, and after `assert isinstance(x, A)` x was still any
+      // class. The check itself stays: it is what FA keeps live after a
+      // call that never returns (ifa/049).
       emit_exc_check(&ast->code, ast, ctx, resolve_plain_callee(fail_fn->sym, ctx));
+      if (!ctx.is_builtin() && pyc_program_has_raise)
+        if (Label *target = exc_transfer_target(ctx)) goto_exc_target(&ast->code, ast, ctx, target);
       if1_label(if1, &ast->code, ast, cont_label);
       return 0;
     }

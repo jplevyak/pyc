@@ -717,3 +717,97 @@ prints it if the assertion fails again.
 
 Every `make test` gate passes. Corpus `check__default__d6a1895b+e5f76047`
 against `+5024f187`: identical in every column on 77 programs.
+
+**`gen200b`: past the crash, then stuck in call matching (2026-12-22).** The
+assertion no longer fires. Pass 149 ended at 220 violations as before, and
+the next pass ran for 3 h 25 min without finishing, so the run was aborted
+with a core. It has no error lines. The core shows one attribute read
+in the property getter `__pyc_get_name__`, inside nested
+`partial_application`:
+
+- the attribute's value has 701 types and the receiver 11;
+- four closures deep, the called value has 728 types at every level, and
+  each level adds one captured argument with 727 types: 11, 727, 727, 727,
+  727;
+- `Matcher::find_best_matches` enumerates over those arguments.
+
+So a field that should hold a name holds nearly every type in the program,
+including closures that capture the same union. The slow matching is the
+symptom. What put the union there is not known; it appears after the
+VIOLATION stage's split at pass 146.
+
+**`gen200c`: the same stall with ifa/225 fixed.** The same run on `d22051b3`
+(with [ifa/225](../ifa/issues/closed/225-FA-a-split-edge-goes-back-by-a-recorded-route.md)
+fixed) stalled after pass 138, for at least 30 minutes, so that defect is
+not the cause. Both stalls come three passes after the VIOLATION stage's
+first split:
+
+| | `gen200b` | `gen200c` |
+| --- | --- | --- |
+| VIOLATION stage first acts | pass 146, 58 EntrySets | pass 135, 34 EntrySets |
+| violations, then | 77, 154, 220 | 76, 117, 168 |
+| last pass finished | 149 | 138 |
+
+In `gen200c` every added violation is in `visit` (`ast_utils.py:160`):
+`PRIMITIVE_ARGUMENT` on `method` goes 16, 39, 56 and `NOTYPE` 32, 50, 84. All
+others are unchanged. `method` is `"visit_" + node.__class__.__name__`, the
+selector of a `getattr`, so before the split 16 contours already have a
+selector that is not a constant, and the split multiplies them instead of
+fixing them. In the stalled pass the EntrySet and CreationSet counts are
+those of pass 138 (`visit`: 145 contours) and the violations have reached
+1,021: contours are not being added, types are spreading.
+
+Hypothesis, not shown: a `getattr` with an unknown selector yields every
+attribute, and that is the union seen in `gen200b`'s core. The question to
+answer is why those 16 `visit` contours have no constant `method`.
+`cap135` runs the same tree with `IFA_PASS_LIMIT=135` to get the error list
+from before the split.
+
+**`cap135`: 19 error lines at five places, and what three share
+(2026-12-22).** The cap overshot by the split it was meant to avoid (it
+ended at pass 138, 168 violations), so the ten `ast_utils.py:166` lines are
+inflated. The others: `python.py:591` (7, `mv.exc_names`, an empty dict's
+key) and three unions of scalars and AST nodes at `python.py:515`,
+`python.py:517` and `graph.py:1039`. Those three read `.value` after an
+`isinstance(x, ast.Attribute)` test. Only a `Constant`'s value is a scalar,
+so the test was not narrowing. Two defects, each reproduced in ten lines:
+
+1. **An `and` / `or` test was merged into one bool, then branched on.** What
+   each operand established is lost at the merge. `while isinstance(x, A)
+   and p: x = x.value` then reads `C.value`. Outside a loop, contour
+   splitting usually hid it. Conditions (`if`, `elif`, `while`, `assert`,
+   comprehension filters, ternaries) now branch at each operand, as CPython
+   compiles them (`build_test_pyda`).
+2. **A failed `assert` could fall through.** The check after
+   `__pyc_assert_fail__` had a "nothing pending" edge to the next statement,
+   and the un-narrowed operand came back over it. That edge now leaves too.
+
+Sharing a branch target exposed a C backend bug: an `if` that folds to a
+block already written emitted no jump (`write_c_pnode`). `match` guards
+still go through a merged bool.
+
+Tests: `tests/narrow_and_condition.py`, `tests/narrow_after_assert.py`,
+`tests/short_circuit_conditions.py`, `tests/assert_or_shared_target.py`.
+It does not give `visit` its constant `method` (`cond2`, below).
+
+It also exposed one in dead-code removal, which gave wrong output: a branch
+was kept only if live code was dominated by it, and in `if a or b: S` b's
+test does not dominate S, so b was dropped and S ran or not by whatever the
+C writer fell into (`tests/short_circuit_narrows_module_global.py` printed
+4 for 0). A branch is now also live when live code is control dependent on
+it (`mark_live_pnodes`, the reverse dominance frontier).
+
+**Verification.** Every `make test` gate passes (699 tests on each backend).
+Corpus `check__default__d22051b3+54c2bdf0` against `b277615b+84b94fe7`: no
+verdict or warning count changed on 77 programs; EntrySets 37372 -> 37352,
+CreationSets 160880 -> 160759 (`dijkstra` -18 / -64).
+
+**`cond2`: the stall is unchanged (2026-12-23).** The same shedskin run with
+these fixes, cap 200. Before the split it holds 70 violations (`gen200c`: 76),
+and `visit` still has 16 contours whose `method` is not constant, stable over
+passes 107 to 110. The VIOLATION stage first acts at pass 109 (56 EntrySets,
+earlier than `gen200c`'s 135); `method` goes 16 -> 59 and the total 70 -> 171,
+then 159. The pass after 112 had not finished 30 minutes in, when a backtrace
+showed call matching (`Matcher::update_match_map`) under
+`add_prim_send_constraints`. So the narrowing defects were real but are not
+the cause of the stall; the 16 `visit` contours remain the thing to explain.
