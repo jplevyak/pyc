@@ -39,10 +39,10 @@ const OPTIONS: [string, string][] = [
 ];
 
 const SUPPORTED: [string, string][] = [
-  ['Classes', 'Inheritance, super(), class attributes, operator overloading, __str__/__repr__, __iter__/__next__, __enter__/__exit__, @property (getters, setters, deleters), @staticmethod, @classmethod (cls(...))'],
+  ['Classes', 'Inheritance, super(), class attributes, operator overloading, __str__/__repr__, __iter__/__next__, __enter__/__exit__, abstract classes (abc), @property (getters, setters, deleters), @staticmethod, @classmethod (cls(...))'],
   ['Functions', 'Closures, nonlocal/global, lambdas, default and mutable default arguments, *args, **kwargs, keyword-only parameters, nested functions, local classes'],
   ['Exceptions', 'try/except/else/finally, raise, user hierarchies, built-in exceptions raised by the runtime'],
-  ['Generators', 'yield, yield from, send(), return values'],
+  ['Generators', 'yield, yield from, send(), throw(), close(), return values'],
   ['async / await', "Compiled to coroutines and run on pyc's own event loop (no asyncio module yet)"],
   ['Control flow', 'if/elif/else, for/while with else, with, match/case (all PEP 634 patterns), comprehensions, generator expressions, starred assignment'],
   ['Built-in types', 'int (64-bit), float, bool, str, bytes, bytearray, list, tuple, dict, set, range, slice, None'],
@@ -210,13 +210,6 @@ def sqrt(x): return __pyc_c_call__(float, "sqrt", float, x)
           </li>
           <li>
             <code>complex</code>
-          </li>
-          <li>
-            A class&apos;s <code>__name__</code> (
-            <a href={repo('blob/main/issues/190-class-name-attribute.md')}>
-              issues/190
-            </a>
-            )
           </li>
           <li>
             Integers past 64 bits. Literals that don&apos;t fit are warned, and refused under{' '}

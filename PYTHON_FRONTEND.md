@@ -804,6 +804,26 @@ it. A class with one in its MRO gets no `__new__` wrapper
 name, as `len(C)` looks on `type(C)`. Design and limits:
 [issues/208](issues/208-enum.md).
 
+### 11.4 `contextlib`, `abc`, and leaving a `with` or `finally`
+
+`python_ifa_dataclass.cc` lowers two more modules, for the same reason: what
+CPython does with a run-time decorator or metaclass has to be known per class.
+
+- `lower_contextmanager`: the generator keeps its body under a hidden name,
+  and the function returns `_GeneratorContextManager` over a call of it, with
+  the same parameters and defaults. `lower_suppress` makes each `suppress(A)`
+  call site a class of its own, whose `__exit__` names the exceptions.
+- `lower_abc` takes `metaclass=ABCMeta` and `@abstractmethod` off the class
+  and remembers them. `gen_class_pyda` asks `pyc_abstract_methods`, once the
+  bases are known, whether the constructor must raise.
+
+`return`, `break` and `continue` leave the enclosing `with` and
+`try ... finally` statements innermost first (`emit_leave`, over the
+`WithCleanup` stack in `python_ifa_int.h`). A `finally` suite is emitted once,
+however it is reached; a variable told apart by class says how the statement
+is being left, so the analysis sees which ways happen (`emit_finally`).
+See [issues/207](issues/207-core-library-batch.md), batch 6.
+
 ---
 
 ## 12. The DParser grammar (`python.g`)

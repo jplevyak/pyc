@@ -35,7 +35,7 @@ when it changes behaviour, and is refused under `--strict` (see [Modes](#modes))
 - **Exceptions**: `try`/`except`/`else`/`finally`, `raise`, user exception hierarchies, and
   CPython's built-in exceptions raised by the runtime (`ValueError` from `int("x")`,
   `IndexError`, `KeyError`, `StopIteration`, …).
-- **Generators**: `yield`, `yield from`, `send()`, and return values.
+- **Generators**: `yield`, `yield from`, `send()`, `throw()`, `close()`, and return values.
 - **`async`/`await`**, run on pyc's own event loop (there is no `asyncio` module).
 - **Control flow**: `if`/`elif`/`else`, `for`/`while` with `break`/`continue`/`else`, `with`,
   `match`/`case` (all PEP 634 pattern kinds), comprehensions and generator expressions,
@@ -44,11 +44,18 @@ when it changes behaviour, and is refused under `--strict` (see [Modes](#modes))
   `tuple`, `dict`, `set`, `range`, `slice`, `None`, with `%`-formatting and f-strings.
 - **Modules**: `import`, `from … import`, packages and relative imports, all resolved at compile
   time. Partial implementations of common standard-library modules live in
-  [`pyc_lib/`](pyc_lib), including `math`, `random`, `time`, `sys`, `os` and `os.path`,
-  `pathlib`, `fnmatch`, `textwrap`, `collections`, `itertools`, `functools`, `bisect`,
-  `operator`, `heapq`, `statistics`, `datetime`, `csv`, `io`, `base64`, `binascii`, `shlex`, `glob`, `shutil`, `tempfile`, `errno`, `stat`, `abc`, `contextlib`, `fractions`, `calendar`, `queue`, `copy`, `struct`, `string`, `socket`, `logging`, `re`, `platform` and `subprocess`
-  ([issues/207](issues/207-core-library-batch.md) lists what is not there). File I/O uses `open()`, which takes a str or a `pathlib`
-  path.
+  [`pyc_lib/`](pyc_lib) ([issues/207](issues/207-core-library-batch.md) lists what is not there):
+  - *numbers*: `math`, `random`, `statistics`, `fractions`, `operator`
+  - *containers and iteration*: `collections`, `itertools`, `functools`, `heapq`, `bisect`,
+    `queue`, `array`, `copy`, `enum`
+  - *text and data*: `string`, `re`, `textwrap`, `shlex`, `csv`, `io`, `struct`, `base64`,
+    `binascii`, `hashlib`
+  - *dates*: `time`, `datetime`, `calendar`
+  - *files and the system*: `os`, `os.path`, `pathlib`, `glob`, `fnmatch`, `shutil`, `tempfile`,
+    `stat`, `errno`, `sys`, `platform`, `subprocess`, `socket`, `select`
+  - *program structure*: `contextlib`, `abc`, `logging`, `getopt`, `ast`
+
+  File I/O uses `open()`, which takes a str or a `pathlib` path.
 - **Type hints and dataclasses**: annotations are accepted and ignored, `typing` provides its
   names (`TYPE_CHECKING` blocks are skipped, `TypeAlias` assignments dropped), and `@dataclass`
   generates `__init__`, `__repr__`, `__eq__` and `__hash__` as CPython does, with `field()`
@@ -411,7 +418,7 @@ make test-links      # every relative Markdown link resolves (needs no build)
 ```
 
 The end-to-end suite compiles each `tests/*.py`, runs it, and compares its output with the
-expected output and with CPython's. When green it reports 613 passed and 18 known issues on each
+expected output and with CPython's. When green it reports 770 passed and 15 known issues on each
 backend. Tests carrying a `.known_issue` sidecar are filed bugs with CPython's answer as the
 expected output; they report `KNOWN` and flip to `PASS` once fixed. `make test` stops at the first
 failing group, so check its exit status rather than reading the tail of its output.
@@ -424,14 +431,15 @@ backend, while `make -C ifa test_llvm` is the V-language smoke (`make test-ifa-l
 [`shedskin_examples/`](shedskin_examples) holds shedskin's 77 example programs, pyc's larger
 benchmark. `./corpus_sweep.sh -m check` compiles and runs each one and compares its output with
 CPython's. Results are cached under [`sweeps/`](sweeps/INDEX.md), keyed on the source tree. As of
-2026-11-10:
+2026-12-23:
 
 - All 77 programs compile. The largest, `othello3`, takes about 170 s; it exceeded the 400 s
   compile cap until call matching and the stages after flow analysis were made cheaper
   ([ifa/207](ifa/issues/207-FA-call-matching-re-matches-a-whole-union-per-member.md), [ifa/186](ifa/issues/186-FA-pass-one-confluence-through-shared-builtins.md)).
 - All 77 binaries run to completion.
-- 59 print output byte-identical to CPython's, and 1 (`othello2`) differs.
-- The other 17 can't be compared because CPython itself exceeds the 120 s run cap.
+- 64 print output byte-identical to CPython's, and 1 (`othello2`) differs.
+- The other 12 can't be compared: CPython itself exceeds the 120 s run cap on 10, exits with an
+  error on 1 (`msp_ss`), and `chaos` has no deterministic output.
 
 ## Architecture
 
@@ -491,8 +499,7 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   `NamedTuple` and `collections.namedtuple` are supported at module level, with constant
   field names (their instances are tuples); `_replace`, `_asdict`, `_make` and the functional
   form of `NamedTuple` are refused ([issues/220](issues/closed/220-a-tuple-that-carries-its-class.md)). `@dataclass` must be on a class at module level, a subclass of a dataclass must be
-  one itself, and `order`, `kw_only`, `slots`, `InitVar`, `fields()`, `asdict()` and `replace()`
-  are refused ([issues/195](issues/195-typing-and-dataclasses.md)).
+  one itself, and `order`, `kw_only`, `slots`, `InitVar` and `is_dataclass()` are refused ([issues/195](issues/195-typing-and-dataclasses.md)).
 - **`logging`** covers loggers, levels, `basicConfig`, `%`-style `Formatter`s, `Filter`s and the
   stream, file and null handlers. A format naming the caller's location (`%(lineno)d`,
   `%(funcName)s`, …), `exception()`, `exc_info`/`extra`, the `{`/`$` styles, `LoggerAdapter`

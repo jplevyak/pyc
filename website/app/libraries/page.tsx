@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { Code } from '@/components/Code';
 import { Callout, DocLayout, PageHero } from '@/components/DocPage';
 import { MODULES, WANTED } from '@/content/libraries';
-import { repo } from '@/content/site';
+import { RELEASE, repo } from '@/content/site';
 
 export const metadata: Metadata = {
   title: 'Libraries',
@@ -53,6 +54,12 @@ export default function Libraries() {
         </p>
 
         <h2 id="modules">Modules today</h2>
+        <p>
+          This table describes the <code>main</code> branch. Modules added after release{' '}
+          {RELEASE} are marked, and need a{' '}
+          <Link href="/install/">build from source</Link> until the next release. Some older
+          modules have also gained functions since then.
+        </p>
         <div className="table-wrap">
           <table>
             <thead>
@@ -77,6 +84,12 @@ export default function Libraries() {
                   </td>
                   <td>
                     {m.covers}
+                    {m.unreleased && (
+                      <>
+                        <br />
+                        <span className="muted small">New since {RELEASE}: build from main.</span>
+                      </>
+                    )}
                     {m.note && (
                       <>
                         <br />

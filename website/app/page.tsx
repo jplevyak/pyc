@@ -111,7 +111,7 @@ export default function Home() {
           </div>
           <div className="stat">
             <div className="num">{FACTS.corpusMatch}</div>
-            <div className="label">print output byte-identical to CPython; 17 more can&apos;t be compared because CPython hits the time cap</div>
+            <div className="label">print output byte-identical to CPython; 12 more have no output to compare, mostly because CPython hits the time cap</div>
           </div>
           <div className="stat">
             <div className="num">{FACTS.e2ePass}</div>
@@ -231,7 +231,8 @@ $ pyc --strict counter.py
               <p>
                 {FACTS.libModules} standard-library modules ship today, from <code>math</code>{' '}
                 and <code>random</code> (true MT19937) to <code>itertools</code>,{' '}
-                <code>functools</code>, <code>collections</code> and <code>pathlib</code>. Each one is real or it raises. None returns made-up values.
+                <code>functools</code>, <code>collections</code>, <code>datetime</code>, <code>csv</code>,{' '}
+                <code>contextlib</code> and <code>pathlib</code>. Each one is real or it raises. None returns made-up values.
               </p>
               <p>
                 <Link href="/libraries/">Library status →</Link>

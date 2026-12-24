@@ -84,7 +84,7 @@ export const TRACKS: Track[] = [
   {
     id: 'libraries',
     title: 'Libraries',
-    summary: 'Grow pyc_lib from 30 modules toward the part of the standard library real programs use.',
+    summary: 'Grow pyc_lib toward the part of the standard library real programs use.',
     milestones: [
       {
         title: 'The core library',
@@ -98,6 +98,10 @@ export const TRACKS: Track[] = [
           're: findall, finditer, sub, split, named groups, flags, lookaround',
           'struct: every format code, with typed fields; array: the float typecodes',
           'operator: attrgetter and methodcaller with constant names',
+          'collections.namedtuple and typing.NamedTuple',
+          'Files: glob, shutil, tempfile, stat, errno, csv, base64, shlex',
+          'datetime and calendar; statistics and fractions; queue',
+          'contextlib, with contextmanager; abc',
         ],
       },
       {
@@ -105,7 +109,6 @@ export const TRACKS: Track[] = [
         state: 'active',
         items: [
           'functools.partial with keyword arguments (issues/189)',
-          'collections: namedtuple',
         ],
       },
       {
@@ -123,7 +126,7 @@ export const TRACKS: Track[] = [
         items: [
           'json',
           'asyncio front end over pyc’s event loop',
-          'statistics, fractions, decimal',
+          'decimal, pprint',
           'unittest, so the same tests run compiled and under CPython',
         ],
       },

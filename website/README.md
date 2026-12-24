@@ -33,5 +33,5 @@ The site makes claims about the compiler. They go stale, so:
 - **Figures** (corpus counts, test counts) come from [../README.md](../README.md) and
   `sweeps/`. Update `content/site.ts` when they change.
 - **Library status** follows `pyc_lib/`. Adding a module means adding a row to
-  `content/libraries.ts`.
+  `content/libraries.ts`, marked `unreleased` until a release has it.
 - **Benchmarks** are re-measured, never edited by hand. Record the date, commit and machine.
