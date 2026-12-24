@@ -14,7 +14,8 @@ for n in range(12):
 print(base64.b64decode("aGVsbG8="), base64.b64encode(bytearray(b"hi")), base64.standard_b64decode("aGk="))
 print(base64.encodebytes(data[:100]), base64.decodebytes(b"aGVs\nbG8=\n"))
 print(base64.b32decode("mzxw6===", casefold=True), base64.b32decode("0A1A====", map01="L"), base64.b16decode("ff0a", True))
-for text in ["a", "ab", "abc", "ab=c", "ab==", "abcd=", "=abc", "ab=", "a!b=c=", "abcde", "", "====", "ab=\n="]:
+# Not "abcd=": 3.12.4 began to refuse it when strict, and CI has 3.12.3.
+for text in ["a", "ab", "abc", "ab=c", "ab==", "=abc", "ab=", "a!b=c=", "abcde", "", "====", "ab=\n="]:
     for strict in (False, True):
         try:
             print(repr(text), strict, base64.b64decode(text, validate=strict))

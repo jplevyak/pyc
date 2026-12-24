@@ -365,7 +365,7 @@ def utime(path, times=None, *, ns=None, follow_symlinks=True):
         a = m = __pyc_c_call__(int, "_CG_clock_ns", int, 0)
     e = __pyc_c_call__(int, "_CG_os_utime_ns", str, path, int, a, int, m, int, 1 if follow_symlinks else 0)
     if e != 0:
-        _fail(e, path)
+        _fail_fd(e)  # 3.12's error does not name the path (3.13's does)
 
 
 # An open file over a descriptor. A mode with "b" gives a binary file, and

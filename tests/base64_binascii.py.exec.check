@@ -35,8 +35,6 @@ b'foo' b'p\x16' b'\xff\n'
 'ab=c' True Error Discontinuous padding not allowed
 'ab==' False b'i'
 'ab==' True b'i'
-'abcd=' False b'i\xb7\x1d'
-'abcd=' True Error Excess padding not allowed
 '=abc' False Error Incorrect padding
 '=abc' True Error Leading padding not allowed
 'ab=' False Error Incorrect padding

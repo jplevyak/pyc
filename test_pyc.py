@@ -16,11 +16,9 @@ def parse_args():
     parser.add_argument("-k", "--keep", action="store_true", help="keep tests/build/ after run")
     parser.add_argument("-b", "--bail", action="store_true", help="stop at first failure")
     parser.add_argument("--no-cpython", action="store_true", help="skip CPython cross-verify")
-    # Worker count (default: ThreadPoolExecutor's, cpu+4). Some compiles peak
-    # near 4 GB (ast_bridge, ast_unparse), so a small box wants fewer:
-    # PYC_TEST_JOBS=8 or -j 8.
-    parser.add_argument("-j", "--jobs", type=int, default=int(os.environ.get("PYC_TEST_JOBS", "0")) or None,
-                        help="parallel tests (env PYC_TEST_JOBS; default cpu count + 4)")
+    # Worker count: see default_jobs. PYC_TEST_JOBS=8 or -j 8 overrides it.
+    parser.add_argument("-j", "--jobs", type=int, default=int(os.environ.get("PYC_TEST_JOBS", "0")) or default_jobs(),
+                        help="parallel tests (env PYC_TEST_JOBS; default cpu count + 4, less if memory is short)")
     parser.add_argument("-t", "--timeout", type=float, default=float(os.environ.get("TIMEOUT", "60")), help="per-step timeout in seconds")
     parser.add_argument("pattern", nargs="?", default="", help="only run tests whose name matches pattern")
     return parser.parse_args()
@@ -300,6 +298,18 @@ def _run_test(g, args, envs):
 # tests' check files record. Stated once here; scripts/gen_ast_module.py is
 # run with this version.
 TARGET_PYTHON = "3.12"
+
+
+def default_jobs():
+    """cpu count + 4, but no more than memory holds: one per 4.5 GB. The ast_*
+    tests peak at 4.3 GB each and run next to each other, so CI's 8 jobs on
+    16 GB swapped and timed out (2026-12-23)."""
+    jobs = min(32, (os.cpu_count() or 1) + 4)
+    try:
+        ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (ValueError, OSError):
+        return jobs
+    return max(1, min(jobs, int(ram / 4.5e9)))
 
 
 def main():
