@@ -1,0 +1,12 @@
+D with its own long text
+{'one': 1,
+ 'two': 2}
+{0.5: 1,
+ 1.5: 2}
+{'a',
+ 'b'}
+{K2: 'two',
+ K1: 'one'}
+[ONE,
+ TWO,
+ THREE]

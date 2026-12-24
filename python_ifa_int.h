@@ -397,6 +397,7 @@ cchar *resolve_relative_module(cchar *mod, PycCompiler &ctx);
 // python_ifa_ctypes.cc: lower the static ctypes subset to pyc Python plus a C
 // shim, before build_syms. pyc_ffi_shim is the shim's text, or null.
 void lower_ctypes(Vec<PycModule *> &mods, Vec<PyDAST *> &imported);
+bool mentions_name(PyDAST *n, cchar *name);  // python_ifa_main.cc
 void lower_typing_and_dataclasses(Vec<PycModule *> &mods, Vec<PyDAST *> &imported);  // issues/195
 // The abstract methods a class cannot be instantiated with (issues/207).
 void pyc_abstract_methods(PyDAST *cdef, Sym *cls, Vec<Sym *> &mro, Vec<cchar *> &out);

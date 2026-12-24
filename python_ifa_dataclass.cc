@@ -225,6 +225,8 @@ struct DC {
   std::vector<Field> fields;  // in __init__ order, inherited first
   std::set<std::string> defines;  // methods the class body defines
   bool post_init = false;         // it or a dataclass base defines __post_init__
+  // Its __repr__ is a generated one, its own or a dataclass base's.
+  bool generated_repr() const { return !defines.count("__repr__") && (repr || (base && base->generated_repr())); }
 };
 
 std::vector<DC *> all_dcs;  // every dataclass in the program, for pyc_dataclass_check
@@ -235,6 +237,7 @@ int next_id = 1;
 // replaced in another. Each generated method exists only when used.
 struct Uses {
   bool fields = false, astuple = false, asdict = false;
+  bool pprint = false;  // it loads pyc_lib/pprint.py (issues/207)
   std::vector<std::vector<std::string>> replace_sets;  // sorted keyword names, one method each
   int replace_id(const std::vector<std::string> &names) {
     for (size_t i = 0; i < replace_sets.size(); i++)
@@ -507,6 +510,19 @@ std::string generate_methods(DC *d) {
   if (uses.asdict)
     s += "    def __pyc_dc_asdict__(self):\n        return " +
          per_field("{", "\"%s\": __pyc_dc_asdict_value__(self.%s), ", "}") + "\n";
+  // pprint: CPython's _pprint_dataclass takes the fields of an object whose
+  // __repr__ is the generated one. f(name, value) for each, in the field's own
+  // type. A class with its own __repr__ answers -1, which also hides the
+  // methods it may inherit.
+  if (uses.pprint) {
+    int n = 0;
+    std::string calls;
+    for (Field &f : d->fields)
+      if (f.repr) calls += fmt("        f(\"%s\", self.%s)\n", f.name.c_str(), f.name.c_str()), n++;
+    if (!d->generated_repr()) n = -1, calls.clear();
+    s += fmt("    def __pyc_dc_pprint_n__(self):\n        return %d\n    def __pyc_dc_pprint__(self, f):\n", n) +
+         (calls.empty() ? "        pass\n" : calls);
+  }
   // replace(obj, **changes): CPython's _replace, for each set of keywords
   // the program passes. A name that is not an init field raises what
   // CPython's does.
@@ -2127,6 +2143,9 @@ void lower_typing_and_dataclasses(Vec<PycModule *> &mods, Vec<PyDAST *> &importe
   auto scan = [](PyDAST *mod, cchar *filename) { scan_module_uses(mod, filename); };
   for (int i = 1; i < mods.n; i++) scan(mods[i]->pymod, mods[i]->filename);
   for (PyDAST *a : imported) scan(a, a && a->filename ? a->filename : "<imported module>");
+  // pprint asks for a dataclass's fields by the method generated here.
+  for (PyDAST *a : imported) uses.pprint = uses.pprint || mentions_name(a, "__pyc_dc_pprint__");
+  for (int i = 1; i < mods.n; i++) uses.pprint = uses.pprint || mentions_name(mods[i]->pymod, "__pyc_dc_pprint__");
   for (int i = 1; i < mods.n; i++) lower_module(mods[i]->pymod, mods[i]->filename);
   for (PyDAST *a : imported) lower_module(a, a && a->filename ? a->filename : "<imported module>");
   Vec<PyDAST *> program;

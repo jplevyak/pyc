@@ -940,7 +940,7 @@ static void scan_star_args(PyDAST *n, bool &has_star, int &max_call_args, bool s
 
 // Whether `n` contains the identifier `name` (a generated intrinsic's call
 // site, not a user name).
-static bool mentions_name(PyDAST *n, cchar *name) {
+bool mentions_name(PyDAST *n, cchar *name) {
   if (!n) return false;
   if (n->str_val && !strcmp(n->str_val, name)) return true;
   for (PyDAST *c : n->children)

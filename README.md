@@ -48,8 +48,8 @@ when it changes behaviour, and is refused under `--strict` (see [Modes](#modes))
   - *numbers*: `math`, `random`, `statistics`, `fractions`, `operator`
   - *containers and iteration*: `collections`, `itertools`, `functools`, `heapq`, `bisect`,
     `queue`, `array`, `copy`, `enum`
-  - *text and data*: `string`, `re`, `textwrap`, `shlex`, `csv`, `io`, `struct`, `base64`,
-    `binascii`, `hashlib`
+  - *text and data*: `string`, `re`, `textwrap`, `shlex`, `csv`, `pprint`, `io`, `struct`,
+    `base64`, `binascii`, `hashlib`
   - *dates*: `time`, `datetime`, `calendar`
   - *files and the system*: `os`, `os.path`, `pathlib`, `glob`, `fnmatch`, `shutil`, `tempfile`,
     `stat`, `errno`, `sys`, `platform`, `subprocess`, `socket`, `select`
@@ -522,6 +522,8 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   **`calendar`**'s weekdays and months are plain ints, so `repr()` shows `3`, not
   `calendar.THURSDAY`. **`queue`** has no threads to wait for: a call that would block for ever
   raises `RuntimeError` ([issues/207](issues/207-core-library-batch.md)).
+- **`pprint`** sorts keys with `<`: keys that have none need `sort_dicts=False`
+  ([issues/207](issues/207-core-library-batch.md)).
 - **`argparse`** is refused at the import: the attributes of its `parse_args()` result are named
   and typed at run time. `getopt` and `sys.argv` work ([issues/206](issues/206-argparse.md)).
 - **Non-ASCII text**: a `str` is stored as UTF-8 bytes, and `len`, indexing, slicing and

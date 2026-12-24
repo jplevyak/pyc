@@ -1,0 +1,5 @@
+set() set() [set()]
+{1}
+set() set()
+range(0, 3) range(1, 9, 2) range(2, 5) range(0, 0) [range(0, 1)] range(5, 0, -1)
+range(0, 2) and range(0, 2) range(0, 4)

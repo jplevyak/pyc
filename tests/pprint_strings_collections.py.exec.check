@@ -1,0 +1,72 @@
+('The quick brown fox jumped over the lazy dog, and then it jumped again.\n'
+ 'Two lines\n'
+ 'of text word word word word word word word word word word word word word '
+ 'word word word word word word word ')
+('The quick brown fox jumped '
+ 'over the lazy dog, and '
+ 'then it jumped again.\n'
+ 'Two lines\n'
+ 'of text word word word '
+ 'word word word word word '
+ 'word word word word word '
+ 'word word word word word '
+ 'word word ')
+['The quick brown fox jumped over the '
+ 'lazy dog, and then it jumped again.\n'
+ 'Two lines\n'
+ 'of text word word word word word '
+ 'word word word word word word word '
+ 'word word word word word word word '
+ 'word ',
+ 'short']
+{'k': 'The quick brown fox jumped over '
+      'the lazy dog, and then it '
+      'jumped again.\n'
+      'Two lines\n'
+      'of text word word word word '
+      'word word word word word word '
+      'word word word word word word '
+      'word word word word '}
+(b'some bytes that '
+ b'are long enough '
+ b'to be wrapped')
+[b'some bytes that '
+ b'are long enough '
+ b'to be wrapped']
+bytearray(b'some bytes that are long'
+          b' enough to be wrapped')
+('éè 中文 éè 中文 éè 中文 éè 中文 éè '
+ '中文 éè 中文 éè 中文 éè 中文 éè '
+ '中文 ')
+'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
+''
+OrderedDict([('one',
+              1),
+             ('two',
+              2),
+             ('three',
+              3)])
+OrderedDict({'one': 1})
+Counter({'a': 5,
+         'b': 2,
+         'r': 2,
+         'c': 1,
+         'd': 1})
+deque([10,
+       20,
+       30,
+       40])
+deque([10,
+       20,
+       30,
+       40],
+      maxlen=6)
+ChainMap({'a': 1,
+          'b': 2},
+         {'c': 3})
+{10,
+ 20,
+ 30}
+frozenset({10,
+           20,
+           30})

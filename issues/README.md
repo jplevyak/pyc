@@ -131,6 +131,9 @@ many libraries but are representation decisions, taken separately.
 | issue | what |
 | --- | --- |
 | [218](218-list-index-bounds-check-without-the-cost.md) | the list bounds check's cost (landed 2026-12-04; every out-of-range index raises): corpus wall within 1 % of no check, but timsort on C about 11 % slower and score4 on C about 5 %. Where that goes is unmeasured. |
+| [240](240-dict-views-are-one-shot-iterators.md) | `d.keys()`, `values()` and `items()` are one-shot iterators: a saved one is empty the second time and prints `<instance>`, silently. |
+| [241](241-slice-objects-carry-sentinel-bounds.md) | a slice given to a user's `__getitem__` has made-up bounds in place of None, and no `start` or `stop`. |
+| [242](242-subclasses-of-list-set-and-tuple.md) | a subclass of `list` crashes pyc or prints wrong; of `set`, prints the wrong name; of `tuple`, is refused. |
 | [187](187-self-import-overflows-the-frontend.md) | `import X` from `X.py` recurses without bound in the frontend. |
 | [217](217-which-library-gaps-are-necessarily-dynamic.md) | tracking: which `pyc_lib` gaps are necessarily dynamic under `--strict` (only `argparse` as a whole) and which are porting work or general pyc fixes. |
 | [209](209-star-call-of-a-float-tuple-into-a-none-method.md) | `p.g(*t)` with a float tuple into a method returning None emits an invalid cast on both backends (C clang error, LLVM verifier). |

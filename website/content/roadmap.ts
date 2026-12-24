@@ -126,7 +126,7 @@ export const TRACKS: Track[] = [
         items: [
           'json',
           'asyncio front end over pyc’s event loop',
-          'decimal, pprint',
+          'decimal',
           'unittest, so the same tests run compiled and under CPython',
         ],
       },

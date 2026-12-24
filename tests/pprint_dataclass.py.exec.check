@@ -1,0 +1,38 @@
+Point(x=1, y=2.5, label='origin')
+Point(x=1,
+      y=2.5,
+      label='origin')
+Shape(name='triangle',
+      points=[Point(x=0, y=0.0, label='p0'),
+              Point(x=1, y=0.5, label='p1'),
+              Point(x=2, y=1.0, label='p2')],
+      meta={'area': 'large', 'color': 'red'})
+Shape(name='triangle',
+      points=[Point(x=0,
+                    y=0.0,
+                    label='p0'),
+              Point(x=1,
+                    y=0.5,
+                    label='p1'),
+              Point(x=2,
+                    y=1.0,
+                    label='p2')],
+      meta={'area': 'large',
+            'color': 'red'})
+[Point(x=1,
+       y=2.5,
+       label='origin'),
+ Point(x=1,
+       y=2.5,
+       label='origin')]
+Own<1 and 2, a long text of its own>
+Child(a=1,
+      b=2,
+      c=3)
+quiet and long enough to be too long
+Empty()
+(Point(x=1,
+       y=2.5,
+       label='origin'),
+ 'x',
+ 3)

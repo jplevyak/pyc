@@ -1,0 +1,19 @@
+{'a': {...}}
+{'a': {'b': {...}}}
+(1, (2, (...)))
+[[...], [...]]
+{'a': 2, 'b': 1} True False
+False False
+[1, 2]
+[ 100,
+  200,
+  300]
+
+{ 'x': [ 1000,
+         2000]} True False
+width must be != 0
+indent must be >= 0
+depth must be > 0
+True False
+True
+True

@@ -385,3 +385,36 @@ grammar, explorer and link gates. `calendar`'s accommodation was added after
 those runs; its four tests were rerun on both backends. Corpus sweep
 `66045480+212cf549` against `fbda5163+44aa345c`: all 77 verdicts and warning
 counts the same (`othello2` differs from CPython in both).
+
+## Batch 8 (2026-12-23): pprint
+
+`pprint`, `pp`, `pformat`, `saferepr`, `isreadable`, `isrecursive` and
+`PrettyPrinter`, whose `format` a subclass may override. A port of CPython 3.12's
+module that picks the layout from the object's class instead of its `__repr__`:
+
+- a mixed tuple's elements are laid out each in its own type, through
+  `tuple.__pyc_map__`;
+- a dataclass whose `__repr__` is the generated one hands over its fields through
+  `__pyc_dc_pprint__`, a method the lowering adds when the program loads
+  `pprint` (`python_ifa_dataclass.cc`), so a program without it is unchanged;
+- `OrderedDict`, `Counter`, `deque` and `ChainMap` have CPython's layouts.
+
+Not there: sorting keys that have no `<`, which raises (CPython orders them by
+address; `sort_dicts=False` prints them); a `defaultdict`, refused as its
+`repr()` is; a dict or list of mixed value types, which pyc cannot hold.
+
+Found and fixed: [243](closed/243-empty-set-and-range-text.md), and
+[244](closed/244-a-store-in-a-shared-init-was-dropped.md), a store pyc dropped
+when a base class and its subclass share an `__init__`. Found and filed:
+[240](240-dict-views-are-one-shot-iterators.md),
+[241](241-slice-objects-carry-sentinel-bounds.md),
+[242](242-subclasses-of-list-set-and-tuple.md). Also seen: `sorted([])` on a
+literal that is never filled is a compile error, and a set of ints prints in
+insertion order, not CPython's.
+
+Verified on the final code: `test_pyc.py` 776/776 on C and on LLVM, and the unit,
+IR, V-language, grammar, explorer and link gates. On Python 3.12 with clang 20,
+785/785 on LLVM and 784 on C, where `datetime_datetime` timed out on a loaded
+machine and passes alone (27 s to compile, 26 s before). Corpus sweep
+`ff3e860e+eb20b86c` against `66045480+212cf549`: all 77 verdicts and warning
+counts the same.

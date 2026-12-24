@@ -329,6 +329,8 @@ class set:
     self.symmetric_difference_update(other)
     return self
   def __str__(self):
+    if self._len == 0:
+      return "set()"
     x = "{"
     i = 0
     while i < self._len:

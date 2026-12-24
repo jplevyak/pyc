@@ -142,6 +142,13 @@ class range:
     if x > self.i or x <= self.j:
       return False
     return (0 - d) % (0 - self.s) == 0
+  def __str__(self):
+    return self.__repr__()
+  def __repr__(self):
+    x = "range(" + repr(self.i) + ", " + repr(self.j)
+    if self.s != 1:
+      x += ", " + repr(self.s)
+    return x + ")"
   def __pyc_tolist__(self):
     # list(range(...)) -- see the list() intercept in
     # python_ifa_build_if1.cc (issue 025).

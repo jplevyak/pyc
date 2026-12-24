@@ -56,6 +56,7 @@ export const MODULES: LibModule[] = [
   { name: 'datetime', status: 'partial', unreleased: true, covers: 'timedelta, date, time, datetime, tzinfo and timezone, with strftime, strptime and the ISO formats', note: 'CPython’s arithmetic and error messages. Storing an attribute, which CPython refuses, is not detected, and there is no pickling.' },
   { name: 'calendar', status: 'partial', unreleased: true, covers: 'Calendar, TextCalendar, HTMLCalendar and the module functions', note: 'Weekdays and months are plain ints, since there is no IntEnum. weekday() and monthrange() say so with a warning and are refused under --strict (PYC_CALENDAR_INT_DAY). The locale classes are not provided.' },
   { name: 'csv', status: 'partial', unreleased: true, covers: 'reader, writer, DictReader, DictWriter, dialects and every quoting mode for writing', note: 'Write a row that mixes types from a tuple. Sniffer and a QUOTE_NONNUMERIC reader are not provided.' },
+  { name: 'pprint', status: 'partial', unreleased: true, covers: 'pprint, pp, pformat, saferepr, isreadable, isrecursive and PrettyPrinter, with every option', note: 'Mixed tuples, dataclasses and the collections types are laid out as CPython does. Sorting keys that have no < raises TypeError; sort_dicts=False prints them.' },
   { name: 'contextlib', status: 'partial', unreleased: true, covers: 'contextmanager, closing, suppress, nullcontext, redirect_stdout, redirect_stderr, chdir, AbstractContextManager', note: 'contextmanager works as a decorator only. ExitStack, ContextDecorator and the async managers are not provided.' },
   { name: 'queue', status: 'partial', unreleased: true, covers: 'Queue, LifoQueue, PriorityQueue, SimpleQueue, Empty, Full', note: 'pyc has no threads, so a get() or put() that would wait for ever raises RuntimeError; one with a timeout waits, then raises Empty or Full.' },
   { name: 'glob', status: 'partial', unreleased: true, covers: 'glob, iglob, escape, has_magic, with recursive patterns', note: 'dir_fd and bytes patterns are not provided.' },
@@ -82,6 +83,5 @@ export const WANTED: Wanted[] = [
   { name: 'json', why: 'Serialization of typed records, and parsing into a declared shape.' },
   { name: 'asyncio', why: 'A CPython-compatible front end for the event loop async/await already compiles to.' },
   { name: 'decimal', why: 'Exact decimal arithmetic, beside fractions and statistics.' },
-  { name: 'pprint', why: 'Readable output for nested containers.' },
   { name: 'unittest', why: 'Test the compiled program with the same tests that run under CPython.' },
 ];
