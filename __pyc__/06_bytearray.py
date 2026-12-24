@@ -58,13 +58,19 @@ class bytearray:
     else:
       c = (i - j - s - 1) // (-s) if j < i else 0
     return (i, c)
-  def __pyc_getslice__(self, i, j, s):
+  def __pyc_getslice__(self, i, j, s, a, b, c):
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     start, c = self.__pyc_slice_bounds__(i, j, s)
     r = bytearray(c)
     for k in range(c):
       r[k] = self[start + k * s]
     return r
-  def __pyc_setslice__(self, i, j, s, v):
+  def __pyc_setslice__(self, i, j, s, a, b, c, v):
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     # softrender's `self.components[:] = self.reset` (an unresolved
     # __pyc_setslice__ before this existed). A bytearray here has a
     # fixed-size vector (it has no append/extend/insert either), so an

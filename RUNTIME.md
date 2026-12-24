@@ -40,7 +40,7 @@ pyc/
 │   ├── 00_runtime.py        __pyc_any_type__, object, __pyc_None_type__, bool, __base_iter__
 │   ├── 01_str.py            str
 │   ├── 02_numeric.py        int, float
-│   ├── 03_slice.py          __slice_iter__, slice
+│   ├── 03_slice.py          slice
 │   ├── 04_sequence.py       __list_iter__, list, __tuple_iter__, tuple
 │   ├── 05_builtins.py       abs, all, any, bin, exit, range, len, chr, ord, hex, isinstance, issubclass
 │   ├── 06_bytearray.py      bytearray
@@ -296,7 +296,7 @@ The directory layout (8 files):
 00_runtime.py    __pyc_any_type__, object, __pyc_None_type__, bool, __base_iter__
 01_str.py        str
 02_numeric.py    int, float
-03_slice.py      __slice_iter__, slice
+03_slice.py      slice
 04_sequence.py   __list_iter__, list, __tuple_iter__, tuple
 05_builtins.py   abs, all, any, bin, exit, range, len, chr, ord, hex, isinstance, issubclass
 06_bytearray.py  bytearray

@@ -10,4 +10,4 @@
 
 Test: `tests/set_and_range_text.py`. Two more classes print `<instance>` for
 reasons that go deeper: dict views ([240](240-dict-views-are-one-shot-iterators.md))
-and slices ([241](../241-slice-objects-carry-sentinel-bounds.md)).
+and slices ([241](241-slice-objects-carry-sentinel-bounds.md)).

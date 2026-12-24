@@ -339,5 +339,5 @@ def input(prompt=""):
   l = __pyc_c_call__(str, "_CG_freadline", int, __pyc_c_call__(int, "_CG_fstd", int, 0))
   n = len(l)
   if n > 0 and l[n - 1] == "\n":
-    return l.__pyc_getslice__(0, n - 1, 1)
+    return l.__pyc_getslice__(0, n - 1, 1, None, None, None)
   return l

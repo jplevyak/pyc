@@ -71,8 +71,17 @@ class __pyc_any_type__:
   # !a and %a of a literal format.
   def __pyc_ascii__(self):
     return __pyc_fmt_ascii__(self.__repr__())
-  def __pyc_getslice__(self, i, j, s):
-    return self.__getitem__(slice(i,j,s))
+  # issues/241: a subscript slice arrives twice. i, j and s are ints, with
+  # INT_MIN, INT_MAX and 1 for a missing bound, which is what the built-in
+  # sequences' C helpers take; a, b and c are the bounds as written, None
+  # for a missing one, which is what a class's own __getitem__ sees in its
+  # slice, as CPython's.
+  def __pyc_getslice__(self, i, j, s, a, b, c):
+    return self.__getitem__(slice(a, b, c))
+  def __pyc_setslice__(self, i, j, s, a, b, c, v):
+    return self.__setitem__(slice(a, b, c), v)
+  def __pyc_delslice__(self, i, j, s, a, b, c):
+    return self.__delitem__(slice(a, b, c))
   def __repr__(self):
     return self.__str__()
   def __hash__(self):

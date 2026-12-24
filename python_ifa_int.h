@@ -120,6 +120,7 @@ class PycCompiler : public PycCallbacks {
   // back, so the bounds are evaluated once.
   bool building_augassign_target = false;
   Sym *aug_slice_obj = nullptr, *aug_slice_l = nullptr, *aug_slice_u = nullptr, *aug_slice_s = nullptr;
+  Sym *aug_slice_ol = nullptr, *aug_slice_ou = nullptr, *aug_slice_os = nullptr;
   void *node;
   PycModule *mod, *package;
   Vec<PycModule *> *modules;
@@ -354,6 +355,7 @@ bool pyc_is_property_name(cchar *name);  // issues/171 #13 (python_ifa_main.cc)
 struct PycFormalDispatch {
   int arity;
   bool class_typed;
+  bool slice_typed;  // to `slice` (inject_slice_key_methods)
 };
 PycFormalDispatch *pyc_formal_dispatch(PyDAST *param);  // python_ifa_main.cc
 

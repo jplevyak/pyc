@@ -19,7 +19,11 @@ class str:
     if key >= n or key < -n:
       raise IndexError("string index out of range")
     return __pyc_primitive__(__pyc_symbol__("index_object"), self, key)
-  def __pyc_getslice__(self, i, j, s):
+  def __pyc_getslice__(self, i, j, s, a, b, c):
+    # issues/241: a bound may be a variable holding None (`xs[None:n]`).
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     # issue 025: str had no __pyc_getslice__ of its own (unlike
     # list/range/bytearray) -- `text[i:j]` fell through to
     # __pyc_any_type__'s generic self.__getitem__(slice(i,j,s))

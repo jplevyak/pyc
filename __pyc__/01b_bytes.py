@@ -88,7 +88,10 @@ class bytes:
     if key >= n or key < -n:
       raise IndexError("index out of range")
     return __pyc_primitive__(__pyc_symbol__("index_object"), self, key)
-  def __pyc_getslice__(self, i, j, s):
+  def __pyc_getslice__(self, i, j, s, a, b, c):
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     # Mirrors str.__pyc_getslice__ exactly -- same buffer layout, slicing
     # never touches a single element so the str/int split doesn't apply.
     return __pyc_c_call__(bytes, "_CG_string_getslice", bytes, self, int, i, int, j, int, s)
@@ -172,7 +175,7 @@ class bytes:
       if k == m:
         break
       j -= 1
-    return self.__pyc_getslice__(0, j, 1)
+    return self.__pyc_getslice__(0, j, 1, None, None, None)
   # msp_ss strips the CR-LF from each Intel-HEX line it reads in binary
   # mode (`l = l.strip()`). Same default set as rstrip.
   def lstrip(self, chars=b" \t\n\r\x0b\x0c"):
@@ -187,7 +190,7 @@ class bytes:
       if k == m:
         break
       i += 1
-    return self.__pyc_getslice__(i, n, 1)
+    return self.__pyc_getslice__(i, n, 1, None, None, None)
   def strip(self, chars=b" \t\n\r\x0b\x0c"):
     return self.rstrip(chars).lstrip(chars)
   def upper(self):
@@ -292,12 +295,12 @@ class bytes:
         if i >= n:
           break
         if maxsplit >= 0 and len(r) == maxsplit:
-          r.append(self.__pyc_getslice__(i, n, 1))
+          r.append(self.__pyc_getslice__(i, n, 1, None, None, None))
           break
         j = i
         while j < n and not (self[j] == 32 or (self[j] >= 9 and self[j] <= 13)):
           j += 1
-        r.append(self.__pyc_getslice__(i, j, 1))
+        r.append(self.__pyc_getslice__(i, j, 1, None, None, None))
         i = j
       return r
     m = len(sep)
@@ -308,9 +311,9 @@ class bytes:
       k = self.find(sep, start)
       if k < 0:
         break
-      r.append(self.__pyc_getslice__(start, k, 1))
+      r.append(self.__pyc_getslice__(start, k, 1, None, None, None))
       start = k + m
-    r.append(self.__pyc_getslice__(start, n, 1))
+    r.append(self.__pyc_getslice__(start, n, 1, None, None, None))
     return r
   def replace(self, old, new):
     # Same length-prefixed buffer as str, so str's one-pass helper serves.

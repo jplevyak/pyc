@@ -75,7 +75,7 @@ class struct_time:
     def __getitem__(self, i):
         return self._t[i]
 
-    def __pyc_getslice__(self, i, j, s):
+    def __pyc_getslice__(self, i, j, s, a, b, c):
         return self._t[i:j:s]
 
     def __len__(self):

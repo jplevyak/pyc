@@ -90,13 +90,13 @@ class array:
     # omitted-bound sentinels. A slice is an array of the same typecode, as
     # in CPython -- this class had no slicing, so `header[:18]` fell through
     # to __getitem__ and came back an int (rdb).
-    def __pyc_getslice__(self, i, j, s):
+    def __pyc_getslice__(self, i, j, s, a, b, c):
         r = array(self.typecode)
-        r.data = self.data.__pyc_getslice__(i, j, s)
+        r.data = self.data.__pyc_getslice__(i, j, s, None, None, None)
         return r
 
-    def __pyc_delslice__(self, i, j, s):
-        self.data.__pyc_delslice__(i, j, s)
+    def __pyc_delslice__(self, i, j, s, a, b, c):
+        self.data.__pyc_delslice__(i, j, s, None, None, None)
 
     def tolist(self):
         return list(self.data)
@@ -195,9 +195,9 @@ class _floatarray(array):
     def __setitem__(self, i, v):
         self.data[i] = self._fit(v)
 
-    def __pyc_getslice__(self, i, j, s):
+    def __pyc_getslice__(self, i, j, s, a, b, c):
         r = _floatarray(self.typecode)
-        r.data = self.data.__pyc_getslice__(i, j, s)
+        r.data = self.data.__pyc_getslice__(i, j, s, None, None, None)
         return r
 
     def tobytes(self):

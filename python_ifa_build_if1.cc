@@ -4787,8 +4787,9 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // into the slice unread, so `a[1:3] += [10, 20]` acted like `=`.
           Sym *result = new_sym(ast);
           emit_inplace_operator(&ast->code, ast, ctx, op, t->rval, v->rval, result);
-          call_method(&ast->code, ast, ctx.aug_slice_obj, sym___pyc_setslice__, (ast->rval = new_sym(ast)), 4,
-                      ctx.aug_slice_l, ctx.aug_slice_u, ctx.aug_slice_s, result);
+          call_method(&ast->code, ast, ctx.aug_slice_obj, sym___pyc_setslice__, (ast->rval = new_sym(ast)), 7,
+                      ctx.aug_slice_l, ctx.aug_slice_u, ctx.aug_slice_s, ctx.aug_slice_ol, ctx.aug_slice_ou,
+                      ctx.aug_slice_os, result);
           emit_exc_check(&ast->code, ast, ctx);  // issues/175
           ctx.aug_slice_obj = nullptr;
         } else if (t->is_slice) {
@@ -5838,6 +5839,10 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             // (was a plain 0, indistinguishable from a user-supplied
             // 0 and always wrong for a negative step).
             Sym *l = int64_constant(INT_MIN), *u = int64_constant(INT_MAX), *s = nullptr;
+            // issues/241: the same bounds as written, None for an omitted one:
+            // what a class's own __getitem__ sees (__pyc_any_type__'s
+            // __pyc_getslice__). The built-in sequences ignore them.
+            Sym *ol = sym_nil, *ou = sym_nil, *os = sym_nil;
             int cidx = 0;
             // Check if last child is PY_slice (the sliceop/step)
             bool has_step = (sub_node->children.n > 0 &&
@@ -5848,20 +5853,20 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
               if (sliceop->children.n > 0) {
                 build_if1_pyda(sliceop->children[0], ctx);
                 if1_gen(if1, &ast->code, getAST(sliceop->children[0], ctx)->code);
-                s = getAST(sliceop->children[0], ctx)->rval;
+                os = s = getAST(sliceop->children[0], ctx)->rval;
               } else
                 s = int64_constant(1);
             }
             if (has_lower && cidx < value_children) {
               build_if1_pyda(sub_node->children[cidx], ctx);
               if1_gen(if1, &ast->code, getAST(sub_node->children[cidx], ctx)->code);
-              l = getAST(sub_node->children[cidx], ctx)->rval;
+              ol = l = getAST(sub_node->children[cidx], ctx)->rval;
               cidx++;
             }
             if (has_upper && cidx < value_children) {
               build_if1_pyda(sub_node->children[cidx], ctx);
               if1_gen(if1, &ast->code, getAST(sub_node->children[cidx], ctx)->code);
-              u = getAST(sub_node->children[cidx], ctx)->rval;
+              ou = u = getAST(sub_node->children[cidx], ctx)->rval;
             }
             ast->is_object_index = 1;
             ast->is_slice = 1;
@@ -5879,18 +5884,19 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             // this code (find_send), so the assignment emits that check
             // after it. An item subscript gets its check below.
             if (store && ctx.building_del_target) {
-              call_method(&ast->code, ast, cur_val, sym___pyc_delslice__, (ast->rval = new_sym(ast)), 3, l, u, s);
+              call_method(&ast->code, ast, cur_val, sym___pyc_delslice__, (ast->rval = new_sym(ast)), 6, l, u, s, ol, ou, os);
               emit_exc_check(&ast->code, ast, ctx);
             } else if (store && ctx.building_augassign_target) {
               // issues/043: `o[i:j] op= x` reads the slice here; PY_augassign
               // applies the operator to it and writes the result back.
-              call_method(&ast->code, ast, cur_val, sym___pyc_getslice__, (ast->rval = new_sym(ast)), 3, l, u, s);
+              call_method(&ast->code, ast, cur_val, sym___pyc_getslice__, (ast->rval = new_sym(ast)), 6, l, u, s, ol, ou, os);
               emit_exc_check(&ast->code, ast, ctx);
               ctx.aug_slice_obj = cur_val, ctx.aug_slice_l = l, ctx.aug_slice_u = u, ctx.aug_slice_s = s;
+              ctx.aug_slice_ol = ol, ctx.aug_slice_ou = ou, ctx.aug_slice_os = os;
             } else if (store)
-              call_method(&ast->code, ast, cur_val, sym___pyc_setslice__, (ast->rval = new_sym(ast)), 3, l, u, s);
+              call_method(&ast->code, ast, cur_val, sym___pyc_setslice__, (ast->rval = new_sym(ast)), 6, l, u, s, ol, ou, os);
             else {
-              call_method(&ast->code, ast, cur_val, sym___pyc_getslice__, (ast->rval = new_sym(ast)), 3, l, u, s);
+              call_method(&ast->code, ast, cur_val, sym___pyc_getslice__, (ast->rval = new_sym(ast)), 6, l, u, s, ol, ou, os);
               emit_exc_check(&ast->code, ast, ctx);
             }
             cur_val = ast->rval;

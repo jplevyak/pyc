@@ -2168,11 +2168,52 @@ bool pyc_needs_whole_program_frontend(Vec<PycModule *> &mods) {
   return false;
 }
 
+// issues/241: `xs[s]`, `xs[s] = ys` and `del xs[s]` with a `slice` object, for
+// the builtin sequences: a second version of each method, whose key is a
+// `slice`, chosen by dispatch. Not a test inside the ordinary ones: a folded
+// `isinstance(key, slice)` still kept `list.__getitem__` from being inlined at
+// every index (linalg: 0 emitted copies to 53). Only for a program that names
+// `slice` or defines an indexing method, which could forward one: an overload
+// costs analysis time where it is never called.
+static void inject_slice_key_methods(Vec<PycModule *> &mods, Vec<PyDAST *> &programs, bool always) {
+  bool wanted = always;
+  for (PyDAST *a : programs)
+    for (cchar *name : {"slice", "__getitem__", "__setitem__", "__delitem__"}) wanted = wanted || mentions_name(a, name);
+  if (!wanted) return;
+  static const struct { cchar *cls, *src; } kMethods[] = {
+      {"str", "g"}, {"bytes", "g"}, {"tuple", "g"}, {"list", "gsd"}, {"bytearray", "gs"}};
+  for (auto &m : kMethods) {
+    std::string src = "class __pyc_slice_key__:\n";
+    for (cchar *p = m.src; *p; p++)
+      src += *p == 'g'   ? "  def __getitem__(self, key):\n    return key.__pyc_get__(self)\n"
+             : *p == 's' ? "  def __setitem__(self, key, value):\n    return key.__pyc_set__(self, value)\n"
+                         : "  def __delitem__(self, key):\n    return key.__pyc_del__(self)\n";
+    PyDAST *gen = dparse_python_buf_to_ast("<slice_key>", src.c_str(), (int)src.size());
+    assert(gen);
+    PyDAST *body = nullptr;
+    for (PyDAST *c : mods[0]->pymod->children) {
+      if (c->kind == PY_decorated && c->children.n) c = c->children.last();  // bytearray
+      if (c->kind == PY_classdef && c->children.n && c->children[0]->str_val && !strcmp(c->children[0]->str_val, m.cls))
+        body = c->children.last();
+    }
+    assert(body);
+    for (PyDAST *c : gen->children) {
+      if (c->kind != PY_classdef) continue;
+      for (PyDAST *meth : c->children.last()->children) {
+        if (meth->kind != PY_funcdef) continue;
+        formal_dispatch.put(meth->children[1]->children[0]->children[1], new PycFormalDispatch{-1, false, true});
+        body->children.add(meth);
+      }
+    }
+  }
+}
+
 void inject_tuple_methods(Vec<PycModule *> &mods, int min_arity) {
   Vec<PyDAST *> asts;
   for (PycModule *m : mods) asts.add(m->pymod);
   prescan_imported_modules(mods, *make_search_path(), asts);
   inject_tuple_methods_over(mods, asts, min_arity);
+  inject_slice_key_methods(mods, asts, true);
 }
 
 int ast_to_if1(Vec<PycModule *> &mods) {
@@ -2208,6 +2249,7 @@ int ast_to_if1(Vec<PycModule *> &mods) {
     Vec<PyDAST *> programs;
     for (int i = 1; i < mods.n; i++) programs.add(mods[i]->pymod);
     for (PyDAST *a : imported) programs.add(a);
+    inject_slice_key_methods(mods, programs, false);  // issues/241
     builtin_operators_defer(mods[0]->pymod, programs);  // issues/228, issues/230
   }
   // For the non-REPL path: build baseline for mods[0] (builtin), then extend.

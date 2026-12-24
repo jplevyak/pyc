@@ -69,7 +69,10 @@ class list:
   # `if` made every l[i] a call: timsort +44 %, softrender undispatchable).
   def __getitem__(self, key):
     return __pyc_primitive__(__pyc_symbol__("index_object_checked"), self, key, __pyc_list_index_error__)
-  def __pyc_getslice__(self, i, j, s):
+  def __pyc_getslice__(self, i, j, s, a, b, c):
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     return __pyc_c_call__(__pyc_primitive__(__pyc_symbol__("merge"), self, self),
                           "_CG_list_getslice",
                           list, self,
@@ -77,7 +80,10 @@ class list:
                           int, i,
                           int, j,
                           int, s)
-  def __pyc_setslice__(self, i, j, s, v):
+  def __pyc_setslice__(self, i, j, s, a, b, c, v):
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     # issues/166: `s` was accepted and then DROPPED -- the C call passed
     # only (i, j, v), so every strided store `a[i:j:k] = v` executed as the
     # contiguous splice `a[i:i+len(v)] = v`, silently truncating the list.
@@ -94,7 +100,10 @@ class list:
   def __setitem__(self, key, value):
     return __pyc_primitive__(__pyc_symbol__("set_index_object_checked"), self,
                              key, value, __pyc_list_assignment_index_error__)
-  def __pyc_delslice__(self, i, j, s):
+  def __pyc_delslice__(self, i, j, s, a, b, c):
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     # ifa/133: deletion cannot ADD an element type, so the constraint
     # must be a SELF-merge (as append uses), not merge_in(self, v).
     # Routing through __pyc_setslice__ asserted that the empty literal's
@@ -128,7 +137,7 @@ class list:
       key += n
     if key < 0 or key >= n:
       raise IndexError("list assignment index out of range")
-    return self.__pyc_delslice__(key, key + 1, 1)
+    return self.__pyc_delslice__(key, key + 1, 1, None, None, None)
   def remove(self, item):
     i = 0
     while i < self.__len__():
@@ -265,7 +274,7 @@ class list:
     # with no diagnostic.
     k = len(self)
     if n <= 0:
-      self.__pyc_delslice__(0, k, 1)
+      self.__pyc_delslice__(0, k, 1, None, None, None)
       return self
     i = 1
     while i < n:
@@ -662,7 +671,10 @@ class tuple:
   # subclass's own __repr__ is what str() and print show (issues/220).
   def __str__(self):
     return self.__repr__()
-  def __pyc_getslice__(self, i, j, s):
+  def __pyc_getslice__(self, i, j, s, a, b, c):
+    if i is None: i = -2147483648
+    if j is None: j = 2147483647
+    if s is None: s = 1
     # ifa/issues/109: a tuple slice has a RUNTIME arity, which a
     # fixed-arity record cannot express -- but a tuple does not have to
     # stay a record. `sizeof_element` here reads the generic element,
