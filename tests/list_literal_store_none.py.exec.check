@@ -1,0 +1,8 @@
+['z', None] True
+[None, None]
+['c', None] c
+True 2
+[[1, 2], None]
+[None, (2, 'b'), None]
+[b'x', None]
+[None, {3: 4}]
