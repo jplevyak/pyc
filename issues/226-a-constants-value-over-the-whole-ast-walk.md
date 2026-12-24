@@ -807,7 +807,82 @@ these fixes, cap 200. Before the split it holds 70 violations (`gen200c`: 76),
 and `visit` still has 16 contours whose `method` is not constant, stable over
 passes 107 to 110. The VIOLATION stage first acts at pass 109 (56 EntrySets,
 earlier than `gen200c`'s 135); `method` goes 16 -> 59 and the total 70 -> 171,
-then 159. The pass after 112 had not finished 30 minutes in, when a backtrace
-showed call matching (`Matcher::update_match_map`) under
-`add_prim_send_constraints`. So the narrowing defects were real but are not
+then 159. The next pass took about 6.5 hours, in call matching (`Matcher::update_match_map`
+under `add_prim_send_constraints`, by a backtrace), and ended with 53,041
+violations and 53,203 CreationSets (from about 38,400). So this is an
+explosion, not a hang, and `gen200b` and `gen200c`, stopped earlier, may have
+been in such a pass rather than stuck. So the narrowing defects were real but are not
 the cause of the stall; the 16 `visit` contours remain the thing to explain.
+
+`viol1` (started 2026-12-23) repeats `cond2` with a print-only probe, kept in
+`b`'s copy only, that lists the types and callers of the `visit` contours
+whose `method` is not constant, and exits after pass 111. A constant `method`
+needs `node` to hold exactly one class (`P_prim_class_name`, `P_prim_strcat`),
+so the question is which contours merge several, and who calls them.
+
+**Result** (2026-12-23, two hours; every PASSEND line equals `cond2`'s).
+Before the split, passes 107 to 110, the 16 contours are 2 `ModuleVisitor`
+CreationSets times 8 groups of `node` types: the statement lists (57 and 28
+types), the expressions (68), and two small groups with None (4 and 2). All
+are called from `graph.py:210`, whose own `visit` contours hold the same
+unions. So the merge is the AST itself: one call passes a child of any type.
+
+After it, at pass 111, 55 of the 59 contours hold ONE class, in two or more
+CreationSets (`YieldFrom#30880 YieldFrom#50968`), and `method` is still plain
+`str` in each. The split did what the demand asked and the demand did not go
+away; `cond2` still counts 55 at pass 112. This is the open question:
+`"visit_" + node.__class__.__name__` should be a constant for one class.
+
+Not the cause, by reading and by test: `P_prim_class_name` and
+`P_prim_typeof` work per class, not per CreationSet. A 40-line visitor over
+`ast.parse` with this `visit` compiles and matches CPython. The probe prints
+only named variables, so it does not show which step loses the constant.
+
+Next: print the types of the unnamed temporaries (the results of `typeof`,
+`class_name` and `strcat`) for the single-class contours at pass 111.
+
+`viol2` (2026-12-23) was meant to be that run and was launched without
+`PYC_CSOWNER_DEFS1_UNGATED=1` and `IFA_PASS_LIMIT=200`, so it took another path
+from pass 1: 9,332 violations at pass 52 against `viol1`'s 89, passes of 7 to
+28 minutes, stopped after 62. It says nothing about `visit`. Five short
+repeats, three with random addresses, were identical to it, so the analysis
+does not depend on memory layout; with the two flags a repeat matches `viol1`.
+`viol3` is the corrected run.
+
+**Result of `viol3`** (2026-12-23, 1 h 54 min; every PASSEND line equals
+`viol1`'s). At pass 111, in all 55 single-class contours of `visit`:
+
+| step | value |
+| --- | --- |
+| `node` | one class, in 1 or 2 CreationSets |
+| `typeof` | that class |
+| `class_name` | its constant, `'Break'` |
+| `"visit_" + ...` | plain `str` |
+
+So the constant is lost in the addition, and nowhere before it. `+` is a call
+of `str.__add__` (`__pyc__/01_str.py`), a function every string addition
+shares, and `P_prim_strcat` inside it gives a constant only when each operand
+is ONE constant. The likely cause, not yet confirmed: the `__add__` contour
+these calls reach still merges the class names, so the split that separated
+`visit` did not reach its callee. The probe printed `visit`'s contours, not
+`__add__`'s.
+
+The pattern alone is fine: a generated visitor over 8, 30 and 60 classes
+compiles and matches CPython. What differs in shedskin is open. Next: print
+the `str.__add__` contours that `visit` calls, with their other callers, and
+whether the demand on `getattr`'s name reaches them.
+
+**Result of `add1`** (2026-12-24, passes 110 to 112; every PASSEND line equals
+`viol3`'s). The likely cause above is wrong: the split does reach `__add__`, one
+pass after it separates `visit`, and `viol3` stopped at pass 111.
+
+| pass | additions in `visit` with a constant class name | `__add__` contours they reach |
+| --- | --- | --- |
+| 110 | 4 of 16 | 2, shared |
+| 111 | 55 of 59 | 1, shared by all |
+| 112 | 55 of 55 | 55, one each: `'visit_'` and one name |
+
+The 55 contours were made at the end of pass 112, where the run's own stop
+(`STOPPASS`) ended it, so their results were still empty. Whether `"visit_" + name`
+is then a constant, and what the violation count (171, then 159) does, needs a run
+that goes past pass 113.
