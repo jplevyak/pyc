@@ -886,3 +886,32 @@ The 55 contours were made at the end of pass 112, where the run's own stop
 (`STOPPASS`) ended it, so their results were still empty. Whether `"visit_" + name`
 is then a constant, and what the violation count (171, then 159) does, needs a run
 that goes past pass 113.
+
+**Result of `add2`** (2026-12-24; same path, past `add1`'s stop). The constant
+arrives. The pass after the split ran from 02:38 to 09:18, the same pass that took
+6.5 hours in `cond2`, and ended with the same 53,041 violations and 53,203
+CreationSets. Of the `visit` contours:
+
+| after | `method` not constant |
+| --- | --- |
+| pass 111 | 59 |
+| pass 112 | 55 |
+| the re-analysis of 112 | 13 |
+
+In the 13, one of the four `__add__` contours they reach still has several
+callers, some with a constant name and some with `str`. For the rest `getattr`
+now finds shedskin's own methods (`visit_ClassDef`, `visit_ListComp` and others
+are called, each from its own class), so the violations are what the analysis says
+of code it reaches for the first time, not a failure of the split.
+
+**Where the 6.5 hours go.** Of 11 stack samples, 9 are in the garbage collector,
+on one thread. Three samples in a row, 5 s apart, are the same collection, so one
+collection of the 22 GB heap takes over 10 s. What sets one off is whichever
+allocation comes next: 5 of the 9 are `Matcher::prefilter_candidates`
+(`ifa/if1/pattern.cc`), 3 `match_cache_hit` (that one collection) and 1
+`update_match_map`. With no candidate list, every function being visible, the
+prefilter copied the whole set a later position admits, thousands of functions,
+for each dispatch. It now walks the position that admits the fewest and probes the
+others, and builds no such set. `add3` is the same run with that.
+Locally the generated C is the same for go, sunfish, msp_ss and othello3; analysis
+is 12% faster on sunfish, 7% on msp_ss, unchanged on the other two.
