@@ -915,3 +915,22 @@ for each dispatch. It now walks the position that admits the fewest and probes t
 others, and builds no such set. `add3` is the same run with that.
 Locally the generated C is the same for go, sunfish, msp_ss and othello3; analysis
 is 12% faster on sunfish, 7% on msp_ss, unchanged on the other two.
+
+**Parallel marking removes it (`add4`).** The Boehm GC in `/usr/local/lib` on that
+machine marks on one thread. The distribution's `libgc.so.1`, preloaded, with
+`GC_start_mark_threads()` called at startup and `GC_MARKERS=12`:
+
+| | reach pass 112 | the re-analysis of 112 | resident |
+| --- | --- | --- | --- |
+| `add2`, one thread | 1 h 49 min | 6 h 30 min | 25 GB |
+| `add4`, 12 threads, and the prefilter change | 55 min | 41 min | 36 GB |
+
+Both end with 53,041 violations. `add3`, the prefilter change on one thread, was
+stopped at the start of that pass to free memory, so how the gain divides between
+the two changes was not measured there; it reached pass 112 no faster than `add2`
+(other jobs were running), and `add4` ran the same binary as `add3`.
+
+`add4` was killed at the run script's 40 GB limit 19 minutes into the pass after
+that, so whether the violations come down is still open. `add5` repeats it with a
+55 GB limit and `GC_FREE_SPACE_DIVISOR=6`, which collects more often to keep the
+heap smaller.

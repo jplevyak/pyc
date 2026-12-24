@@ -29,9 +29,9 @@ one of a `defaultdict` shared a `_d` and their contents mixed. The lists' types 
 what separates them.
 
 Not provided: `.mapping`, and CPython's RuntimeError when a dict changes size while
-it is walked. Still refused, as before: `items()` of two dicts with swapped key and
-value types, where one is a subclass
-([ifa/231](../../ifa/issues/231-FA-two-instances-with-swapped-list-types.md)).
+it is walked. `items()` of two dicts with swapped key and value types, where one is a
+subclass, was refused until later the same day
+([ifa/231](../../ifa/issues/closed/231-FA-two-instances-with-swapped-list-types.md)).
 
 **Verified.** `tests/dict_views.py`, `tests/dict_views_ordereddict.py`. Six tests
 that print their call count went up by 3 each, for the three classes; the C
