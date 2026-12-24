@@ -31,8 +31,8 @@ export const FACTS = {
   corpusCompile: 77,
   corpusRun: 77,
   corpusMatch: 64,
-  // README.md "Testing": test_pyc.py on each backend (2026-12-23)
-  e2ePass: 770,
+  // README.md "Testing": test_pyc.py on each backend, in CI (2e3a3df1, 2026-12-23)
+  e2ePass: 779,
   // the rows of content/libraries.ts, one per pyc_lib/ module or package
   libModules: MODULES.length,
 };
