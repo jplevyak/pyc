@@ -9,5 +9,5 @@
   CPython's `__repr__`, `range(0, 3)`, with the step when it is not 1.
 
 Test: `tests/set_and_range_text.py`. Two more classes print `<instance>` for
-reasons that go deeper: dict views ([240](../240-dict-views-are-one-shot-iterators.md))
+reasons that go deeper: dict views ([240](240-dict-views-are-one-shot-iterators.md))
 and slices ([241](../241-slice-objects-carry-sentinel-bounds.md)).

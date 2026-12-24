@@ -1,0 +1,3 @@
+odict_keys(['b', 'a']) odict_values([1, 2]) odict_items([('b', 1), ('a', 2)])
+odict_keys(['b', 'a', 'c']) 3 ['b', 'a', 'c'] ['b', 'a', 'c'] [('c', 3), ('a', 2), ('b', 1)]
+odict_keys(['a', 'c']) {'a'} True

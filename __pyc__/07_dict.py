@@ -102,6 +102,213 @@ class __dict_items_iter__:
       i += 1
     return False
 
+# issues/240: d.keys(), d.values() and d.items(). Each holds the dict and reads
+# its storage when asked, so it can be walked again and sees later changes. They
+# read `_keys` and call dict's own methods, not the receiver's, as CPython's do:
+# a subclass's `__contains__` may itself ask `key in self.keys()`.
+#
+# keys and items are sets to the operators. As for `set`, the other operand of a
+# comparison must be a set or a view (`__pyc_set_len__`); of `& | - ^`, any
+# iterable.
+#
+# `_k` and `_v` are never read. dict and its subclasses are one family, so a view
+# of a dict and one of a defaultdict may share a `_d`; the lists' own types are
+# what tells the analysis that the two hold different things.
+class __dict_keys__:
+  def __init__(self, d):
+    self._d = d
+    self._k = d._keys
+  def __len__(self):
+    return self._d._len
+  def __pyc_set_len__(self):
+    return self._d._len
+  def __pyc_to_bool__(self):
+    return self._d._len != 0
+  def __iter__(self):
+    return __dict_iter__(self._d._keys, self._d._len)
+  def __pyc_tolist__(self):
+    return dict.__pyc_tolist__(self._d)
+  def __contains__(self, key):
+    return dict.__contains__(self._d, key)
+  def __pyc_reversed__(self):
+    r = self.__pyc_tolist__()
+    r.reverse()
+    return r
+  def __eq__(self, other):
+    return self.__len__() == other.__pyc_set_len__() and self.__le__(other)
+  def __ne__(self, other):
+    return not self.__eq__(other)
+  def __le__(self, other):
+    if self.__len__() > other.__pyc_set_len__():
+      return False
+    for x in self:
+      if not other.__contains__(x):
+        return False
+    return True
+  def __lt__(self, other):
+    return self.__len__() < other.__pyc_set_len__() and self.__le__(other)
+  def __ge__(self, other):
+    return other.__le__(self)
+  def __gt__(self, other):
+    return other.__lt__(self)
+  def isdisjoint(self, other):
+    for x in other:
+      if self.__contains__(x):
+        return False
+    return True
+  def __and__(self, other):
+    r = set()
+    for x in other:
+      if self.__contains__(x):
+        r.add(x)
+    return r
+  def __or__(self, other):
+    r = set()
+    for x in self:
+      r.add(x)
+    for x in other:
+      r.add(x)
+    return r
+  def __sub__(self, other):
+    r = set()
+    for x in self:
+      r.add(x)
+    for x in other:
+      r.discard(x)
+    return r
+  def __xor__(self, other):
+    r = set()
+    for x in self:
+      r.add(x)
+    for x in __pyc_set_from_iterable__(set(), other):
+      if r.__contains__(x):
+        r.discard(x)
+      else:
+        r.add(x)
+    return r
+  def __str__(self):
+    return self.__repr__()
+  def __repr__(self):
+    return self._d.__pyc_view_prefix__() + "_keys(" + self.__pyc_tolist__().__repr__() + ")"
+
+class __dict_values__:
+  def __init__(self, d):
+    self._d = d
+    self._v = d._vals
+  def __len__(self):
+    return self._d._len
+  def __pyc_to_bool__(self):
+    return self._d._len != 0
+  def __iter__(self):
+    return __dict_iter__(self._d._vals, self._d._len)
+  def __pyc_tolist__(self):
+    r = []
+    i = 0
+    while i < self._d._len:
+      r = r.append(self._d._vals[i])
+      i += 1
+    return r
+  def __contains__(self, value):
+    i = 0
+    while i < self._d._len:
+      if self._d._vals[i] == value:
+        return True
+      i += 1
+    return False
+  def __pyc_reversed__(self):
+    r = self.__pyc_tolist__()
+    r.reverse()
+    return r
+  def __str__(self):
+    return self.__repr__()
+  def __repr__(self):
+    return self._d.__pyc_view_prefix__() + "_values(" + self.__pyc_tolist__().__repr__() + ")"
+
+class __dict_items__:
+  def __init__(self, d):
+    self._d = d
+    self._k = d._keys
+    self._v = d._vals
+  def __len__(self):
+    return self._d._len
+  def __pyc_set_len__(self):
+    return self._d._len
+  def __pyc_to_bool__(self):
+    return self._d._len != 0
+  def __iter__(self):
+    return __dict_items_iter__(self._d._keys, self._d._vals, self._d._len)
+  def __pyc_tolist__(self):
+    r = []
+    i = 0
+    while i < self._d._len:
+      r = r.append((self._d._keys[i], self._d._vals[i]))
+      i += 1
+    return r
+  def __contains__(self, item):
+    if not dict.__contains__(self._d, item[0]):
+      return False
+    return dict.__getitem__(self._d, item[0]) == item[1]
+  def __pyc_reversed__(self):
+    r = self.__pyc_tolist__()
+    r.reverse()
+    return r
+  def __eq__(self, other):
+    return self.__len__() == other.__pyc_set_len__() and self.__le__(other)
+  def __ne__(self, other):
+    return not self.__eq__(other)
+  def __le__(self, other):
+    if self.__len__() > other.__pyc_set_len__():
+      return False
+    for x in self:
+      if not other.__contains__(x):
+        return False
+    return True
+  def __lt__(self, other):
+    return self.__len__() < other.__pyc_set_len__() and self.__le__(other)
+  def __ge__(self, other):
+    return other.__le__(self)
+  def __gt__(self, other):
+    return other.__lt__(self)
+  def isdisjoint(self, other):
+    for x in other:
+      if self.__contains__(x):
+        return False
+    return True
+  def __and__(self, other):
+    r = set()
+    for x in other:
+      if self.__contains__(x):
+        r.add(x)
+    return r
+  def __or__(self, other):
+    r = set()
+    for x in self:
+      r.add(x)
+    for x in other:
+      r.add(x)
+    return r
+  def __sub__(self, other):
+    r = set()
+    for x in self:
+      r.add(x)
+    for x in other:
+      r.discard(x)
+    return r
+  def __xor__(self, other):
+    r = set()
+    for x in self:
+      r.add(x)
+    for x in __pyc_set_from_iterable__(set(), other):
+      if r.__contains__(x):
+        r.discard(x)
+      else:
+        r.add(x)
+    return r
+  def __str__(self):
+    return self.__repr__()
+  def __repr__(self):
+    return self._d.__pyc_view_prefix__() + "_items(" + self.__pyc_tolist__().__repr__() + ")"
+
 class dict:
   def __init__(self):
     # issues/017: without this, _keys/_vals/_len would need to be bare
@@ -399,20 +606,16 @@ class dict:
       r.append(k)
     r.reverse()
     return r
+  # Live views, as CPython's (issues/240).
   def keys(self):
-    # issues/025 "has no type" bucket: dict had no .keys()/.values()/
-    # .items() at all (loop, mastermind2, plcfrs, sunfish all hit this
-    # exact gap independently). Not a live view (unlike real Python's
-    # dict_keys/dict_values/dict_items) -- a fresh snapshot iterator,
-    # matching this file's existing __iter__ and __pyc__'s established
-    # eager-not-lazy convention (see 08_set.py, genexpr handling);
-    # every corpus usage found iterates immediately without mutating
-    # the dict mid-iteration, so this is observably identical there.
-    return __dict_iter__(self._keys, self._len)
+    return __dict_keys__(self)
   def values(self):
-    return __dict_iter__(self._vals, self._len)
+    return __dict_values__(self)
   def items(self):
-    return __dict_items_iter__(self._keys, self._vals, self._len)
+    return __dict_items__(self)
+  # What a view's repr calls its dict's type: OrderedDict's say "odict".
+  def __pyc_view_prefix__(self):
+    return "dict"
   def __contains__(self, key):
     if self._mask == 0:
       return False

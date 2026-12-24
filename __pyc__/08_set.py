@@ -115,6 +115,9 @@ class set:
     return self.copy()
   def __len__(self):
     return self._len
+  # A set or a dict view: what a set can be compared with.
+  def __pyc_set_len__(self):
+    return self._len
   def __contains__(self, item):
     if self._mask == 0:
       return False
@@ -198,7 +201,7 @@ class set:
   def __pyc_to_bool__(self):
     return self._len != 0
   def __eq__(self, other):
-    if self._len != other._len:
+    if self._len != other.__pyc_set_len__():
       return False
     for item in self:
       if not other.__contains__(item):
@@ -220,14 +223,14 @@ class set:
   def issubset(self, other):
     return self.__le__(__pyc_set_from_iterable__(set(), other))
   def __le__(self, other):
-    if self._len > other._len:
+    if self._len > other.__pyc_set_len__():
       return False
     for item in self:
       if not other.__contains__(item):
         return False
     return True
   def __lt__(self, other):
-    return self._len < other._len and self.__le__(other)
+    return self._len < other.__pyc_set_len__() and self.__le__(other)
   def __ge__(self, other):
     return other.__le__(self)
   def __gt__(self, other):
@@ -384,6 +387,9 @@ class frozenset:
     return self
   def __len__(self):
     return self._len
+  # A set or a dict view: what a set can be compared with.
+  def __pyc_set_len__(self):
+    return self._len
   def __contains__(self, item):
     if self._mask == 0:
       return False
@@ -420,7 +426,7 @@ class frozenset:
   def __pyc_to_bool__(self):
     return self._len != 0
   def __eq__(self, other):
-    if self._len != other._len:
+    if self._len != other.__pyc_set_len__():
       return False
     for item in self:
       if not other.__contains__(item):
@@ -442,14 +448,14 @@ class frozenset:
   def issubset(self, other):
     return self.__le__(__pyc_set_from_iterable__(set(), other))
   def __le__(self, other):
-    if self._len > other._len:
+    if self._len > other.__pyc_set_len__():
       return False
     for item in self:
       if not other.__contains__(item):
         return False
     return True
   def __lt__(self, other):
-    return self._len < other._len and self.__le__(other)
+    return self._len < other.__pyc_set_len__() and self.__le__(other)
   def __ge__(self, other):
     return other.__le__(self)
   def __gt__(self, other):

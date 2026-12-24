@@ -1,0 +1,22 @@
+dict_keys([1, 2]) dict_values(['a', 'b']) dict_items([(1, 'a'), (2, 'b')])
+[1, 2] [1, 2] 2 2 2
+[1, 2, 3] ['a', 'b', 'c'] [(1, 'a'), (2, 'b'), (3, 'c')]
+dict_keys([2, 3]) False True True False True False False
+[2, 3] 3 b 5 [3, 2] [(3, 'c'), (2, 'b')]
+[(2, 'b'), (3, 'c')] [(0, 'b'), (1, 'c')] b,c (2, 3) [4, 6]
+dict_keys([2, 3]) dict_values(['b', 'c']) dict_items([(2, 'b'), (3, 'c')]) dict_keys([2, 3])
+True False
+2 2;2 3;3 2;3 3;
+[2] [2, 3, 5] [3] [3, 5]
+[3] [2, 3, 7] [2] [9] [2, 3, 9]
+True True True True False True False True
+{(2, 'b')} [(3, 'c')] True True False
+dict_keys(['x', 'y']) dict_values([1.5, 2.5]) dict_items([('x', 1.5), ('y', 2.5)]) [1.5, 2.5]
+p [1, 0]
+q [2, 3, 0]
+dict_values([[1, 0], [2, 3, 0]])
+dict_keys(['a', 'b', 'c', 'z']) [('a', 2), ('b', 1), ('c', 1), ('z', 1)]
+dict_values([[4]]) 1
+True False dict_keys(['ab'])
+2 7 4
+[] 0 dict_keys([])

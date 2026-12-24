@@ -423,6 +423,9 @@ class OrderedDict(dict):
     def copy(self):
         return OrderedDict(self)
 
+    def __pyc_view_prefix__(self):
+        return "odict"
+
     def popitem(self, last=True):
         if not self:
             raise KeyError("dictionary is empty")

@@ -406,7 +406,7 @@ address; `sort_dicts=False` prints them); a `defaultdict`, refused as its
 Found and fixed: [243](closed/243-empty-set-and-range-text.md), and
 [244](closed/244-a-store-in-a-shared-init-was-dropped.md), a store pyc dropped
 when a base class and its subclass share an `__init__`. Found and filed:
-[240](240-dict-views-are-one-shot-iterators.md),
+[240](closed/240-dict-views-are-one-shot-iterators.md),
 [241](241-slice-objects-carry-sentinel-bounds.md),
 [242](242-subclasses-of-list-set-and-tuple.md). Also seen: `sorted([])` on a
 literal that is never filled is a compile error, and a set of ints prints in
