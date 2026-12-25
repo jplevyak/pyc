@@ -2,7 +2,8 @@
 
 **Status:** closed 2026-12-25. Found 2026-12-24 with
 [249](249-a-methods-name-in-its-class-body-calls-it.md). A silent wrong answer. What is
-refused is [251](../251-a-call-that-chooses-between-a-captured-function-and-a-method.md).
+refused is [252](../252-a-class-attribute-whose-function-the-class-does-not-tell.md);
+[251](251-a-call-that-chooses-between-a-captured-function-and-a-method.md) is closed.
 
 ## Symptom
 

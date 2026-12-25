@@ -2103,7 +2103,7 @@ static PyDAST *operator_forwarder(PyDAST *st, cchar *name) {
   if (v->kind != PY_power || v->children.last()->kind != PY_call) return nullptr;
   if (!strcmp(name, "__init__") || !strcmp(name, "__new__") || !strcmp(name, "__call__"))
     fail("%s:%d: error: '%s' is the result of a call, whose parameters pyc does not know; write it as a def "
-         "(issues/251)", st->filename ? st->filename : "?", st->line, name);
+         "(issues/252)", st->filename ? st->filename : "?", st->line, name);
   if (!args) return nullptr;
   std::string hidden = std::string("__pyc_value_") + (name + 2);
   std::string src = std::string("class __pyc_prop__:\n  def ") + name + (args == 2 ? "(self, other)" : "(self)") +
