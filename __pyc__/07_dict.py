@@ -59,7 +59,7 @@ class __dict_iter__:
     # matching dict.__contains__'s own style below -- this is a
     # snapshot, not CPython's O(1) hash-backed view.
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if self._keys[i] == key:
         return True
       i += 1
@@ -81,7 +81,7 @@ class __dict_items_iter__:
     self._len = n
     self._pos = 0
   def __pyc_more__(self):
-    return self._pos < self._len
+    return self._len != 0 and self._pos < self._len
   def __next__(self):
     self._pos += 1
     return (self._keys[self._pos - 1], self._vals[self._pos - 1])
@@ -96,7 +96,7 @@ class __dict_items_iter__:
     # `(k, v) in d.items()` -- same gap/rationale as
     # __dict_iter__.__contains__ above.
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if self._keys[i] == item[0] and self._vals[i] == item[1]:
         return True
       i += 1
@@ -204,13 +204,13 @@ class __dict_values__:
   def __pyc_tolist__(self):
     r = []
     i = 0
-    while i < self._d._len:
+    while self._d._len != 0 and i < self._d._len:
       r = r.append(self._d._vals[i])
       i += 1
     return r
   def __contains__(self, value):
     i = 0
-    while i < self._d._len:
+    while self._d._len != 0 and i < self._d._len:
       if self._d._vals[i] == value:
         return True
       i += 1
@@ -240,7 +240,7 @@ class __dict_items__:
   def __pyc_tolist__(self):
     r = []
     i = 0
-    while i < self._d._len:
+    while self._d._len != 0 and i < self._d._len:
       r = r.append((self._d._keys[i], self._d._vals[i]))
       i += 1
     return r
@@ -344,6 +344,10 @@ class dict:
     self._len = 0
     self._index = []
     self._mask = 0
+  # issues/247: a loop over the storage tests `self._len != 0` first. It
+  # folds to False for a dict that never gets an item (ifa/175), so the
+  # body, whose keys have no type there, is dead. `i < self._len` alone
+  # does not fold.
   # issues/118: a hash index over insertion-ordered storage -- the same
   # layout as `set` (__pyc__/08_set.py, which explains it): `_keys` /
   # `_vals` in insertion order, `_index` slot -> position + 1, `_mask`
@@ -595,7 +599,7 @@ class dict:
     # CreationSets on a churning final pass (see CreationSet::seq_src).
     r = []
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       r = r.append(self._keys[i])
       i += 1
     return r
@@ -633,7 +637,7 @@ class dict:
     if self._len != len(d):
       return False
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       k = self._keys[i]
       if not d.__contains__(k):
         return False
@@ -652,7 +656,7 @@ class dict:
   def __repr__(self):
     x = "{"
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if i:
         x += ", "
       x += self._keys[i].__repr__()

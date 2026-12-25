@@ -460,13 +460,13 @@ class list:
     n = len(self)
     bs = 20
     a = 0
-    while a < n:
+    while n != 0 and a < n:  # `!= 0`: ifa/175, dead for a list never written
       b = a + bs
       if b > n:
         b = n
       self.__pyc_isort__(a, b, key, reverse)
       a = b
-    while bs < n:
+    while n != 0 and bs < n:
       a = 0
       while a + bs < n:
         b = a + 2 * bs

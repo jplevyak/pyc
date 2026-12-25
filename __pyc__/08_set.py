@@ -194,7 +194,7 @@ class set:
     # set's internal _items.
     r = []
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       r.append(self._items[i])
       i += 1
     return r
@@ -245,7 +245,7 @@ class set:
     # loop __contains__ (no iterator on either operand).
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if not other.__contains__(self._items[i]):
         r.add(self._items[i])
       i += 1
@@ -255,7 +255,7 @@ class set:
   def intersection(self, other):
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if other.__contains__(self._items[i]):
         r.add(self._items[i])
       i += 1
@@ -265,7 +265,7 @@ class set:
   def union(self, other):
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       r.add(self._items[i])
       i += 1
     for item in other:
@@ -276,7 +276,7 @@ class set:
   def symmetric_difference(self, other):
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if not other.__contains__(self._items[i]):
         r.add(self._items[i])
       i += 1
@@ -297,7 +297,7 @@ class set:
   def intersection_update(self, other):
     keep = []
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if other.__contains__(self._items[i]):
         keep.append(self._items[i])
       i += 1
@@ -336,7 +336,7 @@ class set:
       return "set()"
     x = "{"
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if i:
         x += ", "
       x += self._items[i].__repr__()
@@ -409,7 +409,7 @@ class frozenset:
   def __hash__(self):
     h = __pyc_c_call__(int, "_CG_hash_mix", int, 0, int, self._len)
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       e = __pyc_c_call__(int, "_CG_hash_mix", int, 1, int, self._items[i].__hash__())
       h = h ^ __pyc_c_call__(int, "_CG_hash_mix", int, e, int, e >> 17)
       i += 1
@@ -419,7 +419,7 @@ class frozenset:
   def __pyc_tolist__(self):
     r = []
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       r.append(self._items[i])
       i += 1
     return r
@@ -463,7 +463,7 @@ class frozenset:
   def difference(self, other):
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if not other.__contains__(self._items[i]):
         r.add(self._items[i])
       i += 1
@@ -473,7 +473,7 @@ class frozenset:
   def intersection(self, other):
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if other.__contains__(self._items[i]):
         r.add(self._items[i])
       i += 1
@@ -483,7 +483,7 @@ class frozenset:
   def union(self, other):
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       r.add(self._items[i])
       i += 1
     for item in other:
@@ -494,7 +494,7 @@ class frozenset:
   def symmetric_difference(self, other):
     r = set()
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if not other.__contains__(self._items[i]):
         r.add(self._items[i])
       i += 1
@@ -509,7 +509,7 @@ class frozenset:
       return "frozenset()"
     x = "frozenset({"
     i = 0
-    while i < self._len:
+    while self._len != 0 and i < self._len:
       if i:
         x += ", "
       x += self._items[i].__repr__()
