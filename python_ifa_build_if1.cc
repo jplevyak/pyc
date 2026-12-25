@@ -3700,6 +3700,8 @@ Sym *pyc_read_captured(PycScope *scope, Sym *s, Code **code, PycAST *ast, PycCom
 // setter or the default one, which stores the field -- the store-side twin
 // of the @property read. `at` is the target, whose origin exempts the
 // default accessors' own `self.ATTR = v`.
+Vec<Code *> pyc_attribute_stores;  // the program's own `obj.ATTR = val`
+
 static void emit_member_store(Code **code, PycAST *ast, PyDAST *at, Sym *obj, Sym *attr, Sym *val, Sym *result,
                               PycCompiler &ctx) {
   if (attr && attr->name && pyc_is_setter_name(attr->name) && !(at && at->is_raw_field) &&
@@ -3710,7 +3712,9 @@ static void emit_member_store(Code **code, PycAST *ast, PyDAST *at, Sym *obj, Sy
     emit_exc_check(code, ast, ctx);  // a user setter can raise; a missing one does
     return;
   }
-  if1_send(if1, code, 5, 1, sym_operator, obj, sym_setter, attr, val, result)->ast = ast;
+  Code *store = if1_send(if1, code, 5, 1, sym_operator, obj, sym_setter, attr, val, result);
+  store->ast = ast;
+  if (!ctx.mod->is_builtin) pyc_attribute_stores.set_add(store);
 }
 
 static void emit_assign_to_target(PyDAST *tgt, Sym *val, Code **code, PycAST *ast, PycCompiler &ctx) {

@@ -138,6 +138,7 @@ void compute_fun_can_raise();
 // __pyc_accommodation__ (python_ifa_main.cc): report the accommodations the
 // analysed program reaches; false when --strict (or FLAG=0) refuses one.
 bool pyc_report_accommodations();
+bool pyc_report_method_stores();
 
 // Stage-3 REPL: split ast_to_if1 into a one-time baseline (builtin module
 // only) and a per-iteration extend (user module).  The REPL parent calls

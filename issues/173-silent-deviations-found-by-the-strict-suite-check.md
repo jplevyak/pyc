@@ -79,6 +79,29 @@ structurally: a `setter` whose receiver can be a class prototype
 CreationSet, found by FA, not a scan for `Name.attr =` in the source.
 Everything else keeps the copy, which is exact for it.
 
+**A store through `cls` is lost (measured 2026-12-25).** Copying does not
+explain this one: the class itself does not see the store.
+
+```python
+class W:
+    n = 0
+    @classmethod
+    def inc(cls):
+        cls.n += 1
+        return cls.n
+print(W.inc(), W.inc(), W.n)    # CPython: 1 2 2.   pyc: 0 0 0
+```
+
+`self.__class__.n += 1` and `type(self).n += 1` are lost the same way. The
+setter's receiver is the class value (its `is_meta_type` CreationSet), not
+the prototype that a read of the class goes to.
+
+**A function stored on a class** is refused since 2026-12-25 where an
+instance reads it ([253](closed/253-assigning-a-function-over-a-method-is-ignored.md)).
+`pyc_report_method_stores` finds the stores on a class and the instance reads
+that see them from FA's types, which is also the question either design needs
+answered.
+
 **Corpus: no witness.** The two programs that mutate class attributes
 (`chull`'s `Edge.enumm += 1`, `bh`'s `BH.nbody = ...`) read them back
 through the class itself, which is correct today. Priority is the suite

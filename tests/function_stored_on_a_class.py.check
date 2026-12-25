@@ -1,0 +1,2 @@
+function_stored_on_a_class.py:17: error: a function is assigned to 'g' of class 'W', whose instances read it: only a def in the class body makes a method (issues/253)
+fail: program does not type

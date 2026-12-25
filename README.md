@@ -535,7 +535,8 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
 - **Class attributes stored through the class after it is used**: an instance or a subclass keeps
   the value the class had when the instance or subclass was made, so `C.k += 1` is not seen
   through `self.k`, nor `A.n = 4` through `B.n`. CPython looks the attribute up when it is read.
-  A silent difference ([issues/173](issues/173-silent-deviations-found-by-the-strict-suite-check.md)
+  A store through `cls` in a classmethod (`cls.n += 1`) is lost. A function stored on a class
+  (`W.g = h`) is refused if an instance reads it. The others are silent differences ([issues/173](issues/173-silent-deviations-found-by-the-strict-suite-check.md)
   item 1).
 - **Cross-class method assignment**: `a.x = b.x`, where `a` and `b` are instances of unrelated
   classes, is refused at compile time

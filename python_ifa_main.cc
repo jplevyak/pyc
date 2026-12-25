@@ -494,6 +494,91 @@ static cchar *accommodation_arg(PNode *pn, int i) {
   return pn->rvals[i]->sym->constant;
 }
 
+// issues/253: a function stored on a class (`W.g = h`) is a method of its
+// instances in CPython. An instance here holds a copy of its class's attributes
+// (issues/173), and a call reaches the method the class body defined, so where
+// an instance reads that name the store is refused, not ignored.
+extern Vec<Code *> pyc_attribute_stores;
+
+// The class whose attributes a store or a read through `v` reaches, when the
+// value is the class itself (`W`, or a class value) and not an instance.
+static Sym *class_accessed(Var *v, CreationSet *cs) {
+  if (cs->sym->is_meta_type) return cs->sym->meta_type;
+  return cs->sym->self && cs->sym->self != cs->sym && v->sym == cs->sym->self ? cs->sym : nullptr;
+}
+
+bool pyc_report_method_stores() {
+  struct Store {
+    Sym *cls;
+    cchar *name;
+    Code *code;
+  };
+  std::vector<Store> stores;
+  auto each = [](Fun *f, Var *v, auto fn) {
+    for (EntrySet *es : f->ess)
+      if (es)
+        for (CreationSet *cs : make_AVar(v, es)->out->sorted)
+          if (cs && cs->sym) fn(cs);
+  };
+  auto symbol = [](Var *v) { return v && v->sym && v->sym->is_symbol ? if1_cannonicalize_string(if1, v->sym->name) : nullptr; };
+  for (Fun *f : fa->funs)
+    for (PNode *p : f->fa_all_PNodes) {
+      if (!p->fa_live || !p->prim || p->prim->index != P_prim_setter || !pyc_attribute_stores.set_in(p->code)) continue;
+      cchar *name = symbol(p->rvals[3]);
+      bool fun = false;
+      each(f, p->rvals[4], [&](CreationSet *cs) { fun = fun || cs->sym->fun || cs->sym->is_closure_class || cs->sym == sym_closure; });
+      if (!name || !fun) continue;
+      each(f, p->rvals[1], [&](CreationSet *cs) {
+        if (Sym *cls = class_accessed(p->rvals[1], cs)) stores.push_back({cls, name, p->code});
+      });
+    }
+  if (stores.empty()) return true;
+  // Does an instance of `cls` get `name` from a class one of the stores changes?
+  std::set<Code *> refused;
+  auto read = [&](Sym *cls, cchar *name) {
+    Vec<Sym *> mro;
+    c3_mro(cls, mro);
+    if (!mro.n) mro.add(cls);
+    for (Sym *k : mro) {
+      bool stored = false;
+      for (Store &s : stores)
+        if (s.cls == k && s.name == name) {
+          refused.insert(s.code);
+          stored = true;
+        }
+      if (stored) return;
+      for (Sym *m : k->has)
+        if (m && m->name && m->in == k && if1_cannonicalize_string(if1, m->name) == name) return;
+    }
+  };
+  for (Fun *f : fa->funs)
+    for (PNode *p : f->fa_all_PNodes) {
+      if (!p->fa_live || !p->code || p->code->kind != Code_SEND || p->rvals.n < 2) continue;
+      bool period = p->prim && p->prim->index == P_prim_period;
+      cchar *name = period ? symbol(p->rvals[3]) : symbol(p->rvals[0]);
+      if (!name) continue;
+      bool any = false;
+      for (Store &s : stores) any = any || s.name == name;
+      if (!any) continue;
+      each(f, p->rvals[1], [&](CreationSet *cs) {
+        if (class_accessed(p->rvals[1], cs)) return;
+        Sym *aspect = p->rvals[1]->sym->aspect;  // `super().g`
+        read(aspect ? aspect : cs->sym, name);
+      });
+    }
+  std::set<std::string> printed;
+  for (Store &s : stores)
+    if (refused.count(s.code)) {
+      cchar *path = s.code->pathname() ? s.code->pathname() : "?", *cls = s.cls->name ? s.cls->name : "?";
+      if (!printed.insert(std::string(path) + ":" + std::to_string(s.code->line()) + ":" + s.name + ":" + cls).second)
+        continue;  // one store in several contours
+      fprintf(stderr, "%s:%d: error: a function is assigned to '%s' of class '%s', whose instances read it: only a def "
+                      "in the class body makes a method (issues/253)\n",
+              path, s.code->line(), s.name, cls);
+    }
+  return refused.empty();
+}
+
 // Reports each accommodation the analysed program reaches, at each call
 // into the contour that reached it. Returns false when one is refused.
 bool pyc_report_accommodations() {
