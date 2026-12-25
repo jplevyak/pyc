@@ -1,7 +1,7 @@
 # 186 — a class that defines a method twice is refused as an ambiguous call
 
-**Status:** open. Found 2026-10-08 in the sunfish work
-([ifa/closed/185](../ifa/issues/closed/185-FA-merged-tuple-receiver-makes-the-arity-unroll-live.md)
+**Status:** closed 2026-12-24. Found 2026-10-08 in the sunfish work
+([ifa/closed/185](../../ifa/issues/closed/185-FA-merged-tuple-receiver-makes-the-arity-unroll-live.md)
 item 5); filed here 2026-11-03. A refusal of a valid program, not a wrong
 answer.
 
@@ -33,3 +33,16 @@ is a structural test, not a name test.
 
 The repro prints `2` on both backends; `tests/tuple_eq_arity_dispatch.py`
 and the per-arity tuple tests still pass.
+
+## Resolution (2026-12-24)
+
+`rename_shadowed_methods` (`python_ifa_main.cc`), over the parse tree of every class outside
+the builtin module, after the property pass. A binding that a later one replaces gets a
+private name, and so do the class-level reads up to the next binding, so `g = f` between two
+`def f` still means the first. The earlier `def` is not dropped, because its decorators and
+defaults run. A plain assignment counts as a binding too: `f = 3` after `def f`, or before
+it. A generated overload is recognised by its formals' dispatch specs, not by its name.
+
+Still refused as ambiguous: two defs of one name in the branches of an `if` in a class body.
+
+Test: `tests/class_redefines_method.py`.

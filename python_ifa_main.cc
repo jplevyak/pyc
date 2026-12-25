@@ -1863,6 +1863,96 @@ static void collect_classes(PyDAST *n, Vec<PyDAST *> &out) {
   for (PyDAST *c : n->children) collect_classes(c, out);
 }
 
+// issues/186: a class body that binds one name twice keeps the last binding.
+// Every method def registers a dispatch candidate, so two defs of one name
+// were an ambiguous call. Each earlier binding gets a private name of its
+// own, and so do the class-level reads up to the next one: they run before
+// it and mean the earlier value (`g = f` between two `def f`). Nothing is
+// dropped, since a decorator or a default may have an effect. The property
+// pass has run, so a property's getter and setter are different names here.
+static void rename_class_level_reads(PyDAST *n, cchar *from, cchar *to) {
+  switch (n->kind) {
+    case PY_name:
+      if (n->str_val && !strcmp(n->str_val, from)) n->str_val = to;
+      return;
+    case PY_attribute:
+    case PY_lambda:
+    case PY_classdef:  // a function's or another class's own scope
+      return;
+    case PY_funcdef:  // its defaults run here, its body does not
+      rename_class_level_reads(n->children[1], from, to);
+      return;
+    case PY_varargslist:
+      for (PyDAST *c : n->children)
+        if (c->kind == PY_arg_default) rename_class_level_reads(c->children[1], from, to);
+      return;
+    case PY_keyword_arg:
+      rename_class_level_reads(n->children[1], from, to);
+      return;
+    default:
+      for (PyDAST *c : n->children) rename_class_level_reads(c, from, to);
+  }
+}
+
+// A generated overload (a dataclass's, a NamedTuple's) is one of several on
+// purpose: its formals carry dispatch specs.
+static bool is_generated_overload(PyDAST *def) {
+  if (def->children.n < 2 || !def->children[1]->children.n) return false;
+  for (PyDAST *p : def->children[1]->children[0]->children)
+    if (pyc_formal_dispatch(p)) return true;
+  return false;
+}
+
+static void rename_shadowed_methods(PyDAST *body) {
+  static int n_shadowed = 0;
+  Vec<cchar *> names;
+  for (PyDAST *st : body->children) {
+    PyDAST *def = st->kind == PY_decorated ? st->children.last() : st;
+    if (def->kind != PY_funcdef || is_generated_overload(def)) continue;
+    if (cchar *nm = bound_name(st))
+      if (!name_in(names, nm)) names.add(nm);
+  }
+  for (cchar *nm : names) {
+    // The binding that stays: the last def, or a plain assignment after it.
+    // `f = d(f)` reads the def, so there the def keeps its name.
+    int last = -1, binds = 0;
+    for (int i = 0; i < body->children.n; i++) {
+      PyDAST *st = body->children[i];
+      cchar *b = bound_name(st);
+      if (!b || strcmp(b, nm)) continue;
+      if (st->kind == PY_assign && last >= 0 && mentions_name(st->children.last(), nm)) continue;
+      last = i;
+      binds++;
+    }
+    if (binds < 2) continue;
+    cchar *hidden = nullptr;
+    for (int i = 0; i <= last; i++) {
+      PyDAST *st = body->children[i];
+      cchar *b = bound_name(st);
+      bool binding = b && !strcmp(b, nm);
+      if (hidden) {
+        if (binding && st->kind == PY_assign)
+          for (int k = 1; k < st->children.n; k++) rename_class_level_reads(st->children[k], nm, hidden);
+        else
+          rename_class_level_reads(st, nm, hidden);
+      }
+      if (!binding || i == last) continue;
+      char buf[32];
+      snprintf(buf, sizeof buf, "__pyc_shadowed_%d_", ++n_shadowed);
+      hidden = dupstr((std::string(buf) + nm + "__").c_str());
+      PyDAST *def = st->kind == PY_decorated ? st->children.last() : st;
+      def->children[0]->str_val = hidden;
+    }
+  }
+}
+
+static void keep_last_definitions(Vec<PycModule *> &mods, Vec<PyDAST *> &imported) {
+  Vec<PyDAST *> classes;
+  for (int i = 1; i < mods.n; i++) collect_classes(mods[i]->pymod, classes);
+  for (PyDAST *a : imported) collect_classes(a, classes);
+  for (PyDAST *c : classes) rename_shadowed_methods(c->children.last());
+}
+
 // `...` parses as the name Ellipsis (python.g). Its object is added to the
 // builtin module only for a program that names it (issues/207).
 static void inject_ellipsis(Vec<PycModule *> &mods) {
@@ -2356,6 +2446,7 @@ int ast_to_if1(Vec<PycModule *> &mods) {
     for (PyDAST *a : added) imported.add(a);
   }
   inject_property_accessors(mods, imported);  // issues/171 #13: @property getters
+  keep_last_definitions(mods, imported);      // issues/186
   if (uses_notimplemented) inject_notimplemented(mods, imported);  // issues/228
   {
     bool named = false;
