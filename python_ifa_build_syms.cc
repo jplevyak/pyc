@@ -1959,6 +1959,12 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
         if (!base->type_kind && !base->is_constant)
           fail("error line %d, base '%s' of class '%s' is not a class (undefined, or not a type)", ctx.lineno,
                base->name ? base->name : "<anonymous>", cdef_ast->sym->name);
+        // issues/242. A generated NamedTuple derives from tuple too, and has
+        // the constructor that makes one.
+        if (!ctx.is_builtin() && (base == sym_list || (base == sym_tuple && !ctx.meta_call_classes.set_in(cdef_ast->sym))))
+          fail("error line %d: class '%s': a subclass of %s is not supported (issues/242)%s", cdef->line,
+               cdef_ast->sym->name, base->name,
+               base == sym_list ? "; keep a list in a field instead" : "; a NamedTuple is");
       };
       bool any_base = false;
       for (int i = 1; i < cdef->children.n - 1; i++) {
@@ -3593,6 +3599,15 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
   // only the wrapper's PARAMETER LIST needed the real Sym.
   PycSymbol *init_fun = ctx.scope_stack.last()->map.get(sym___init__->name);
   Sym *init_sym = init_fun ? init_fun->sym->alias : 0;
+  Vec<Sym *> *more_inits = nullptr;  // an inherited builtin's, all of them (issues/242)
+  int inits_done = 0;
+  if (ctx.is_builtin() && init_fun && init_fun->previous) {
+    Vec<Sym *> *all = new Vec<Sym *>;
+    for (PycSymbol *p = init_fun; p; p = p->previous) all->add(p->sym->alias);
+    ctx.init_overloads.put(cls, all);
+  }
+  if (ctx.is_builtin() && ctx.scope_stack.last()->map.get(cannonicalize_string("__pyc_storage__")))
+    ctx.storage_classes.set_add(cls);
   if (!init_sym) {
     // The first class in the MRO that defines one. Asking each base in turn
     // found object's through a base without its own, before a later base's
@@ -3610,6 +3625,7 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
         if (inc->has[j]->name == sym___init__->name && inc->has[j]->alias && inc->has[j]->alias->is_fun &&
             (!own || inc->has[j]->in == inc)) {
           init_sym = inc->has[j]->alias;
+          if (Vec<Sym *> *all = ctx.init_overloads.get(inc)) more_inits = all;
           break;
         }
       }
@@ -3643,10 +3659,13 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
       if (ctx.meta_call_classes.set_in(c)) meta_call = true;
   }
   Vec<cchar *> abstract;
+  bool storage = false;
   if (is_record) {
     Vec<Sym *> mro;
     c3_mro(cls, mro);
     if (!mro.n) mro.add(cls);
+    for (Sym *c : mro)
+      if (ctx.storage_classes.set_in(c)) storage = true;
     pyc_abstract_methods(cdef, cls, mro, abstract);
   }
   while (1) {
@@ -3729,6 +3748,7 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
         if1_closure(if1, fn, body, as.n, as.v);
         break;
       }
+      if (storage) call_method(&body, ast, t, if1_make_symbol(if1, "__pyc_storage__"), new_sym(ast), 0);
       Code *send = if1_send(if1, &body, 2, 1, sym___init__, t, new_sym(ast));
       send->ast = ast;
       // A keyword-only formal takes no positional actual: name those. But
@@ -3744,7 +3764,9 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
       if1_send(if1, &body, 4, 0, sym_primitive, sym_reply, fn->cont, fn->ret)->ast = ast;
       if1_closure(if1, fn, body, as.n, as.v);
     }
-    if (init_fun && init_fun->previous) {
+    if (more_inits && ++inits_done < more_inits->n) {
+      init_sym = more_inits->v[inits_done];
+    } else if (init_fun && init_fun->previous) {
       init_fun = init_fun->previous;
       init_sym = init_fun->sym->alias;
     } else

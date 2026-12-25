@@ -1,0 +1,13 @@
+{'q': 2, 'z': 5} 2 True True
+{'a': 1, 'b': 2} ['a', 'b'] 2 {'a': 1, 'b': 2}
+{1: 'b'}
+set z
+{'q': 2, 'z': 5}
+{'a': 1} t 1
+{'first': 7, 'b': 1} 2
+S({1, 2, 4}) 7 True S() True {1}
+Tagged({3}) x
+Pair({5, 6}) 5 {6}
+<1> <2> [<1>]
+F({1, 2}) 2 F() frozenset({1, 2, 3}) frozenset({1}) {F({1, 2}): 1}
+{'a': 1} hi True MS({2}) hi 1

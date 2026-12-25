@@ -1,0 +1,1 @@
+fail: error line 1: class 'Stack': a subclass of list is not supported (issues/242); keep a list in a field instead

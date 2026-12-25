@@ -1772,8 +1772,15 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
   if (f && f->name && !strcmp(f->name, "dict")) {
     PycSymbol *dict_cls = make_PycSymbol(ctx, "dict", PYC_USE);
     if (dict_cls && f == dict_cls->sym) {
+      // issues/242: `dict(a=1)` and `dict(xs, a=1)` dropped the keywords.
+      auto add_keywords = [&](Sym *d) {
+        for (int i = 0; i < kw_keys.n; i++)
+          call_method(&ast->code, ast, d, sym___setitem__, new_sym(ast), 2, make_string(kw_keys[i]->str_val),
+                      getAST(kw_vals[i], ctx)->rval);
+      };
       if (pos_args.n == 0) {
         ast->rval = emit_make_dict(ctx, ast, &ast->code, dict_cls->sym);
+        add_keywords(ast->rval);
         return 1;
       }
       if (pos_args.n == 1) {
@@ -1788,6 +1795,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
         if1_add_send_arg(if1, send, a0->rval);
         Sym *ret = new_sym(ast);
         if1_add_send_result(if1, send, ret);
+        add_keywords(dict_inst);
         return 1;
       }
     }

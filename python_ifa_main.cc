@@ -2153,12 +2153,22 @@ static bool reflects_builtin_operand(PyDAST *program) {
   return false;
 }
 
+static bool derives_from_container(PyDAST *n) {
+  if (n->kind == PY_classdef)
+    for (int i = 1; i < n->children.n - 1; i++)
+      for (cchar *b : {"dict", "set", "frozenset"})
+        if (mentions_name(n->children[i], b)) return true;  // inject_container_bases
+  for (PyDAST *c : n->children)
+    if (derives_from_container(c)) return true;
+  return false;
+}
+
 bool pyc_needs_whole_program_frontend(Vec<PycModule *> &mods) {
   Vec<PyDAST *> imported;
   prescan_imported_modules(mods, *make_search_path(), imported);
   for (int i = 1; i < mods.n; i++)
     if (class_wants_accessors(mods[i]->pymod) || mentions_name(mods[i]->pymod, "NotImplemented") ||
-        mentions_name(mods[i]->pymod, "Ellipsis") ||
+        mentions_name(mods[i]->pymod, "Ellipsis") || derives_from_container(mods[i]->pymod) ||
         reflects_builtin_operand(mods[i]->pymod))
       return true;
   for (PyDAST *a : imported)
@@ -2166,6 +2176,165 @@ bool pyc_needs_whole_program_frontend(Vec<PycModule *> &mods) {
         reflects_builtin_operand(a))
       return true;
   return false;
+}
+
+// ---- subclasses of dict, set and frozenset (issues/242)
+
+static void tree_leaves(PyDAST *n, Vec<PyDAST *> &out) {
+  if (!n->children.n) out.add(n);
+  for (PyDAST *c : n->children) tree_leaves(c, out);
+}
+
+// Is `stmt` the call `super().__init__()` or `BASE.__init__(self)`: the
+// base's constructor, given nothing?
+static bool is_bare_base_init(PyDAST *stmt, const std::set<std::string> &bases) {
+  Vec<PyDAST *> l;
+  tree_leaves(stmt, l);
+  auto is = [&](int i, cchar *s) { return l[i]->str_val && !strcmp(l[i]->str_val, s); };
+  if (l.n == 4) return is(0, "super") && l[1]->kind == PY_call && is(2, "__init__") && l[3]->kind == PY_call;
+  return l.n == 3 && l[0]->str_val && bases.count(l[0]->str_val) && is(1, "__init__") && l[2]->str_val;
+}
+
+static int count_name(PyDAST *n, cchar *name) {
+  int r = n->str_val && !strcmp(n->str_val, name);
+  for (PyDAST *c : n->children) r += count_name(c, name);
+  return r;
+}
+
+// A class body that builds its instances by a constructor beginning with the
+// bare base call needs nothing more of the base (pyc_lib/collections).
+static bool plain_base_init(PyDAST *cls, const std::set<std::string> &bases) {
+  PyDAST *body = cls->children.last();
+  if (body->kind != PY_suite) return false;
+  for (PyDAST *m : body->children) {
+    if (m->kind != PY_funcdef || !m->children[0]->str_val || strcmp(m->children[0]->str_val, "__init__")) continue;
+    PyDAST *b = m->children.last(), *first = b->kind == PY_suite ? (b->children.n ? b->children[0] : nullptr) : b;
+    return first && is_bare_base_init(first, bases) && count_name(body, "__init__") == 2;
+  }
+  return false;
+}
+
+// Does a call of one of `classes`, or of an `__init__`, pass a keyword?
+static bool passes_keywords(PyDAST *n, const std::set<std::string> &classes) {
+  if (n->kind == PY_power) {
+    bool named = false;
+    for (PyDAST *c : n->children) {
+      if (c->kind == PY_call && named && c->children.n)
+        for (PyDAST *a : c->children[0]->children)
+          if (a->kind == PY_keyword_arg || a->kind == PY_dstar_arg) return true;
+      if (c->kind == PY_call) continue;
+      Vec<PyDAST *> l;
+      tree_leaves(c, l);
+      for (PyDAST *x : l) named |= x->str_val && (classes.count(x->str_val) || !strcmp(x->str_val, "__init__"));
+    }
+  }
+  for (PyDAST *c : n->children)
+    if (passes_keywords(c, classes)) return true;
+  return false;
+}
+
+static void all_classdefs(PyDAST *n, Vec<PyDAST *> &out) {
+  if (n->kind == PY_classdef && n->children.n >= 2) out.add(n);
+  for (PyDAST *c : n->children) all_classdefs(c, out);
+}
+
+// What dict, set and frozenset need for the program's subclasses of them, and
+// only for a program that has one:
+//  - storage made by `__new__`, before any __init__, as CPython's is
+//    (`__pyc_storage__`, which gen_class_pyda's wrapper calls): a subclass's
+//    own __init__ need not call the base's;
+//  - `__init__(self, xs)`. A call naming `dict` or `set` itself is lowered in
+//    build_builtin_call_pyda, which a subclass's constructor and
+//    `super().__init__(xs)` do not reach. It fills a plain one and takes its
+//    storage: CPython's does not go through a subclass's __setitem__ or add;
+//  - set's and frozenset's text with the class's name, `S({1})`.
+// The class names are matched only to decide whether to add these: adding
+// them to a program that does not need them is harmless.
+static void inject_container_bases(Vec<PycModule *> &mods, Vec<PyDAST *> &programs) {
+  Vec<PyDAST *> classes;
+  for (PyDAST *a : programs) all_classdefs(a, classes);
+  static const struct { cchar *cls; bool storage; } kinds[] = {{"dict", true}, {"set", true}, {"frozenset", false}};
+  for (auto &k : kinds) {
+    std::set<std::string> derived = {k.cls};
+    bool any = false, wanted = false;
+    for (bool again = true; again;) {
+      again = false;
+      for (PyDAST *c : classes) {
+        if (!c->children[0]->str_val) continue;
+        for (int i = 1; i < c->children.n - 1; i++) {
+          Vec<PyDAST *> l;
+          tree_leaves(c->children[i], l);
+          for (PyDAST *b : l)
+            if (b->str_val && derived.count(b->str_val)) {
+              any = true;
+              again |= derived.insert(c->children[0]->str_val).second;
+              // One with no __init__ of its own takes its base's: the
+              // builtin's only when that is the base named.
+              bool own = false;
+              if (c->children.last()->kind == PY_suite)
+                for (PyDAST *m : c->children.last()->children)
+                  own |= m->kind == PY_funcdef && m->children[0]->str_val && !strcmp(m->children[0]->str_val, "__init__");
+              if (own ? !plain_base_init(c, derived) : !strcmp(b->str_val, k.cls)) wanted = true;
+            }
+        }
+      }
+    }
+    if (!any) continue;
+    PyDAST *body = nullptr;
+    for (PyDAST *c : mods[0]->pymod->children)
+      if (c->kind == PY_classdef && c->children[0]->str_val && !strcmp(c->children[0]->str_val, k.cls)) body = c->children.last();
+    assert(body);
+    std::string src;
+    std::string cls = k.cls;
+    auto rename = [&](cchar *from, cchar *to) {
+      for (PyDAST *m : body->children)
+        if (m->kind == PY_funcdef && !strcmp(m->children[0]->str_val, from)) {
+          m->children[0]->str_val = dupstr(to);
+          return;
+        }
+      fail("internal error: the builtin class %s has no %s", k.cls, from);
+    };
+    if (wanted && k.storage) {
+      rename("__init__", "__pyc_storage__");
+      if (cls == "dict") {
+        // The constructor that takes keywords is for a program that passes some:
+        // its str keys would be every such dict's.
+        bool kw = false;
+        for (PyDAST *a : programs) kw |= passes_keywords(a, derived);
+        std::string take = kw ? "    d.update(kwds)\n" : "";
+        take += "    if self._len:\n"
+                "      e = dict(self)\n      e.update(d)\n      d = e\n"
+                "    self._keys = d._keys\n    self._vals = d._vals\n    self._len = d._len\n"
+                "    self._index = d._index\n    self._mask = d._mask\n";
+        if (!kw) src += "  def __init__(self):\n    pass\n";
+        // CPython's source is positional-only: `D(xs=1)` is a key.
+        src += std::string("  def __init__(self, __pyc_xs") + (kw ? "=(), **kwds" : "") + "):\n    d = dict(__pyc_xs)\n" + take;
+      } else
+        src += "  def __init__(self):\n    self.__pyc_storage__()\n"  // set's empties it
+               "  def __init__(self, xs):\n"
+               "    s = set(xs)\n"
+               "    self._items = s._items\n    self._len = s._len\n"
+               "    self._index = s._index\n    self._mask = s._mask\n";
+    }
+    if (cls != "dict") {
+      rename("__str__", "__pyc_plain_repr__");
+      src += "  def __repr__(self):\n"
+             "    s = self.__pyc_plain_repr__()\n"
+             "    if type(self) is " + cls + ":\n      return s\n"
+             "    n = type(self).__name__\n"
+             "    if self._len == 0:\n      return n + \"()\"\n" +
+             (cls == "set" ? "    return n + \"(\" + s + \")\"\n" : "    return n + s[9:]\n") +
+             "  def __str__(self):\n    return self.__repr__()\n";
+    }
+    if (src.empty()) continue;
+    src = "class __pyc_container_base__:\n" + src;
+    PyDAST *g = dparse_python_buf_to_ast("<container_base>", src.c_str(), (int)src.size());
+    if (!g) fail("internal error: the additions to %s do not parse", k.cls);
+    for (PyDAST *c : g->children)
+      if (c->kind == PY_classdef)
+        for (PyDAST *m : c->children.last()->children)
+          if (m->kind == PY_funcdef) body->children.add(m);
+  }
 }
 
 // issues/241: `xs[s]`, `xs[s] = ys` and `del xs[s]` with a `slice` object, for
@@ -2250,6 +2419,7 @@ int ast_to_if1(Vec<PycModule *> &mods) {
     for (int i = 1; i < mods.n; i++) programs.add(mods[i]->pymod);
     for (PyDAST *a : imported) programs.add(a);
     inject_slice_key_methods(mods, programs, false);  // issues/241
+    inject_container_bases(mods, programs);           // issues/242
     builtin_operators_defer(mods[0]->pymod, programs);  // issues/228, issues/230
   }
   // For the non-REPL path: build baseline for mods[0] (builtin), then extend.

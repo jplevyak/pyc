@@ -199,6 +199,13 @@ class PycCompiler : public PycCallbacks {
   // of the class (or of a subclass) goes to it, as to a metaclass __call__,
   // and gen_class_pyda builds no __new__ wrapper for them.
   Vec<Sym *> meta_call_classes;
+  // issues/242: a builtin class's `__init__`s, latest first (dict's and set's
+  // take a source too, in a program that subclasses them): a subclass without
+  // its own constructor takes them all.
+  Map<Sym *, Vec<Sym *> *> init_overloads;
+  // The builtin classes whose storage `__new__` makes, before any __init__
+  // (`__pyc_storage__`, inject_container_bases).
+  Vec<Sym *> storage_classes;
 
   // Per plain-def GENERATOR's coroutine-body Fun, its __pyc_generator__
   // wrapper Fun -- created BEFORE the body is walked, so a recursive
