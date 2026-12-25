@@ -1946,11 +1946,193 @@ static void rename_shadowed_methods(PyDAST *body) {
   }
 }
 
-static void keep_last_definitions(Vec<PycModule *> &mods, Vec<PyDAST *> &imported) {
-  Vec<PyDAST *> classes;
-  for (int i = 1; i < mods.n; i++) collect_classes(mods[i]->pymod, classes);
-  for (PyDAST *a : imported) collect_classes(a, classes);
-  for (PyDAST *c : classes) rename_shadowed_methods(c->children.last());
+// issues/249: `g = f` in a class body, `f` a method or a module's function,
+// and `g = lambda self: ...` define a method. As a class attribute holding a
+// function, `g` answered a call only when no base class had a method `g`:
+// dispatch finds a method first, so `__repr__ = __str__` was object's repr.
+// The assignment becomes the def it amounts to, a copy of the function under
+// the new name. A name no base can have a method of overrides nothing, and
+// its method or lambda stays an attribute, which dispatch then finds; a
+// decorated method or a module's function has to be a method either way.
+static PyDAST *copy_pyast(PyDAST *n) {
+  PyDAST *r = new PyDAST(*n);
+  r->children.clear();
+  for (PyDAST *c : n->children) r->add(copy_pyast(c));
+  return r;
+}
+
+static PyDAST *new_name(PyDAST *at, cchar *name) {
+  PyDAST *r = new PyDAST;
+  r->kind = PY_name;
+  r->filename = at->filename;
+  r->line = at->line;
+  r->col = at->col;
+  r->str_val = name;
+  return r;
+}
+
+// Both functions share the defaults, which run once, at the first def: one
+// that is not a literal moves into a variable in front of it.
+static void share_defaults(PyDAST *body, PyDAST *stmt, PyDAST *def) {
+  static int n_defaults = 0;
+  if (!def->children[1]->children.n) return;
+  Vec<PyDAST *> before;
+  for (PyDAST *p : def->children[1]->children[0]->children) {
+    if (p->kind != PY_arg_default) continue;
+    PyDAST *d = p->children[1];
+    bool literal = d->kind == PY_number || d->kind == PY_string ||
+                   (d->kind == PY_name && d->str_val && (!strcmp(d->str_val, "None") || !strcmp(d->str_val, "True") ||
+                                                         !strcmp(d->str_val, "False")));
+    if (literal || d->is_default_factory || d->is_call_site_default) continue;
+    char buf[48];
+    snprintf(buf, sizeof buf, "__pyc_default_%d__", ++n_defaults);
+    cchar *name = dupstr(buf);
+    PyDAST *asgn = new_name(d, nullptr);
+    asgn->kind = PY_assign;
+    asgn->add(new_name(d, name));
+    asgn->children[0]->ctx = PY_STORE;
+    asgn->add(d);
+    before.add(asgn);
+    p->children.v[1] = new_name(d, name);
+    p->children[1]->parent = p;
+  }
+  if (!before.n) return;
+  Vec<PyDAST *> all;
+  all.move(body->children);
+  for (PyDAST *st : all) {
+    if (st == stmt)
+      for (PyDAST *b : before) body->add(b);
+    body->add(st);
+  }
+}
+
+// Does anything store to an attribute `.name`? Then it is a field that may
+// hold another function later.
+static bool stores_attribute(PyDAST *n, cchar *name) {
+  if (n->kind == PY_power && n->ctx == PY_STORE && n->children.last()->kind == PY_attribute &&
+      n->children.last()->children.n && n->children.last()->children[0]->str_val &&
+      !strcmp(n->children.last()->children[0]->str_val, name))
+    return true;
+  for (PyDAST *c : n->children)
+    if (stores_attribute(c, name)) return true;
+  return false;
+}
+
+// The one statement of `body` that binds `name`, when it is a def.
+static PyDAST *only_def(PyDAST *body, cchar *name) {
+  PyDAST *found = nullptr;
+  for (PyDAST *st : body->children) {
+    cchar *b = bound_name(st);
+    if (!b || strcmp(b, name)) continue;
+    if (found) return nullptr;
+    found = st;
+  }
+  PyDAST *def = found && found->kind == PY_decorated ? found->children.last() : found;
+  return def && def->kind == PY_funcdef && def->children.n >= 3 && !is_generated_overload(def) ? found : nullptr;
+}
+
+static bool only_marker_decorators(PyDAST *stmt) {
+  if (stmt->kind != PY_decorated) return true;
+  for (int i = 0; i < stmt->children.n - 1; i++) {
+    PyDAST *c = stmt->children[i];
+    Vec<PyDAST *> decs;
+    if (c->kind == PY_suite) decs.copy(c->children);
+    else decs.add(c);
+    for (PyDAST *d : decs) {
+      char *dn = plain_decorator_name(d);
+      if (!dn || (strcmp(dn, "staticmethod") && strcmp(dn, "classmethod"))) return false;
+    }
+  }
+  return true;
+}
+
+static void collect_method_names(PyDAST *cls, std::set<std::string> &out) {
+  for (PyDAST *st : cls->children.last()->children)
+    if (st->kind != PY_assign)
+      if (cchar *b = bound_name(st)) out.insert(b);
+}
+
+// `inherited`: the method names a base of this class may define.
+static void lower_function_attributes(PyDAST *body, PyDAST *module, bool module_level, Vec<PyDAST *> &programs,
+                                      const std::set<std::string> &inherited) {
+  Vec<PyDAST *> stmts;
+  stmts.copy(body->children);
+  for (PyDAST *st : stmts) {
+    if (st->kind != PY_assign || st->children.n != 2 || st->children[0]->kind != PY_name) continue;
+    cchar *name = st->children[0]->str_val;
+    PyDAST *v = st->children[1], *made = nullptr;
+    // The library calls a special method by dispatch (`iter(x)`), but asks a
+    // reflected one of its operand by name, which finds an attribute.
+    bool special = strlen(name) > 4 && !strncmp(name, "__", 2) && !strcmp(name + strlen(name) - 2, "__");
+    for (const ReflectedOp &r : reflected_ops)
+      if (r.arithmetic && !strcmp(r.reflected, name)) special = false;
+    bool overrides = special || inherited.count(name), stored = false;
+    for (PyDAST *p : programs) stored = stored || stores_attribute(p, name);
+    if (stored) continue;
+    if (v->kind == PY_lambda) {
+      // `lambda: 1` cannot be called through an instance: not a method.
+      if (!overrides || v->children.n < 2 || v->children[0]->kind != PY_varargslist || !v->children[0]->children.n) continue;
+      made = new_name(st, nullptr);
+      made->kind = PY_funcdef;
+      made->add(new_name(st, name));
+      PyDAST *params = new_name(v, nullptr);
+      params->kind = PY_parameters;
+      params->add(v->children[0]);
+      made->add(params);
+      PyDAST *ret = new_name(v, nullptr);
+      ret->kind = PY_return_stmt;
+      ret->add(v->children.last());
+      PyDAST *suite = new_name(v, nullptr);
+      suite->kind = PY_suite;
+      suite->add(ret);
+      made->add(suite);
+    } else if (v->kind == PY_name && v->str_val && strcmp(v->str_val, name)) {
+      PyDAST *home = body, *src = only_def(body, v->str_val);
+      if (!src && module_level) {
+        for (PyDAST *b : body->children)
+          if (cchar *bn = bound_name(b))
+            if (!strcmp(bn, v->str_val)) home = nullptr;
+        if (home) src = only_def(home = module, v->str_val);
+      }
+      if (!src || !only_marker_decorators(src)) continue;
+      if (!overrides && home == body && src->kind != PY_decorated) continue;
+      PyDAST *def = src->kind == PY_decorated ? src->children.last() : src;
+      share_defaults(home, src, def);
+      made = copy_pyast(src);
+      (made->kind == PY_decorated ? made->children.last() : made)->children[0]->str_val = name;
+    }
+    if (!made) continue;
+    made->parent = body;
+    body->children.v[body->children.index(st)] = made;
+  }
+}
+
+// What a class body binds, made one method per name.
+static void lower_class_bindings(Vec<PycModule *> &mods, Vec<PyDAST *> &imported) {
+  Vec<PyDAST *> programs;
+  for (int i = 1; i < mods.n; i++) programs.add(mods[i]->pymod);
+  for (PyDAST *a : imported)
+    if (!programs.in(a)) programs.add(a);
+  // A class with no bases written out inherits from `object` (and the root
+  // every builtin type shares) alone. Its other bases are not resolved yet:
+  // take every class's methods for them.
+  std::set<std::string> of_object, of_any;
+  Vec<PyDAST *> all;
+  collect_classes(mods[0]->pymod, all);
+  for (PyDAST *c : all)
+    if (!strcmp(c->children[0]->str_val, "object") || !strcmp(c->children[0]->str_val, "__pyc_any_type__"))
+      collect_method_names(c, of_object);
+  for (PyDAST *m : programs) collect_classes(m, all);
+  for (PyDAST *c : all) collect_method_names(c, of_any);
+  for (PyDAST *m : programs) {
+    Vec<PyDAST *> classes;
+    collect_classes(m, classes);
+    for (PyDAST *c : classes) {
+      rename_shadowed_methods(c->children.last());
+      bool module_level = c->parent == m || (c->parent && c->parent->kind == PY_decorated && c->parent->parent == m);
+      lower_function_attributes(c->children.last(), m, module_level, programs, c->children.n > 2 ? of_any : of_object);
+    }
+  }
 }
 
 // `...` parses as the name Ellipsis (python.g). Its object is added to the
@@ -2446,7 +2628,7 @@ int ast_to_if1(Vec<PycModule *> &mods) {
     for (PyDAST *a : added) imported.add(a);
   }
   inject_property_accessors(mods, imported);  // issues/171 #13: @property getters
-  keep_last_definitions(mods, imported);      // issues/186
+  lower_class_bindings(mods, imported);  // issues/186, issues/249
   if (uses_notimplemented) inject_notimplemented(mods, imported);  // issues/228
   {
     bool named = false;

@@ -2878,6 +2878,20 @@ static void emit_inplace_operator(Code **code, PycAST *ast, PycCompiler &ctx, in
   if1_if(if1, code, nullptr, t_ni, plain, u, nullptr, t, result, ast);
 }
 
+// Does a method need no argument but `self`?
+static bool callable_with_self_alone(Sym *method) {
+  PyDAST *def = method->ast ? ((PycAST *)method->ast)->xpyd : nullptr;
+  if (def && def->kind == PY_decorated) def = def->children.last();
+  if (!def || def->kind != PY_funcdef || !def->children[1]->children.n) return true;
+  int required = 0;
+  for (PyDAST *p : def->children[1]->children[0]->children)
+    if (p->kind == PY_star_arg)
+      break;
+    else if (p->kind != PY_arg_default && p->kind != PY_dstar_arg)
+      required++;
+  return required <= 1;
+}
+
 // A parameter default is evaluated when the `def` (or `lambda`) runs, in
 // the ENCLOSING scope: build_syms resolves it there, and gen_fun_pyda /
 // gen_lambda_pyda emit its code into the enclosing scope's code. Build it
@@ -5990,7 +6004,16 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       }
       Sym *in = ctx.scope_stack[ctx.scope_stack.n - 1]->in;
       if (in && in->type_kind == Type_RECORD && in->has.in(ast->sym)) {
-        if (load)
+        // issues/249: a method's name in its class body is the plain function,
+        // which binds to an instance when it is read through one. The read
+        // of `prototype.f` below gives that too, unless `self` is all `f`
+        // needs: then it is a call of `f`. (Naming the function in every case
+        // is as right, but types a class one pass sooner, and ifa/170 keeps
+        // what such a pass gets wrong: the repro at its end.)
+        Sym *method = ast->sym->alias && ast->sym->alias->is_fun ? ast->sym->alias : nullptr;
+        if (load && method && callable_with_self_alone(method))
+          ast->rval = method;
+        else if (load)
           if1_send(if1, &ast->code, 4, 1, sym_operator, ctx.fun()->self, sym_period,
                    make_symbol(ast->sym->name), (ast->rval = new_sym(ast)))
               ->ast = ast;
