@@ -73,6 +73,7 @@ struct ClassInfo {
   Vec<cchar *> methods;       // of those, plain `def`s
   Map<cchar *, PyDAST *> defs;  // method name -> funcdef (undecorated only)
   Vec<cchar *> self_stores;   // `self.X = ...` targets in its methods
+  Vec<cchar *> values;        // of the members, those the body last binds by assignment
 };
 
 struct Analysis {
@@ -84,6 +85,7 @@ struct Analysis {
   bool any_observed = false;
   Vec<cchar *> read_unset;      // fields read where they may be unset
   Vec<PyDAST *> following;      // the bodies being followed (no recursion)
+  Vec<cchar *> stored;          // names some code stores on something other than `self`
   Vec<cchar *> data_fields;     // fields the target's MRO writes on self
 
   explicit Analysis(PycCompiler &c) : ctx(c) {}
@@ -464,15 +466,28 @@ struct Analysis {
     PycAST *ca = getAST(cdef, ctx);
     Sym *cls = ca ? ca->sym : nullptr;
     if (!cls || cls->type_kind != Type_RECORD || cls == sym_object || cls->is_vector || !cls->self) return;
-    ClassInfo *ci = new ClassInfo{cls, cdef, {}, {}, {}, {}};
+    ClassInfo *ci = new ClassInfo{cls, cdef, {}, {}, {}, {}, {}};
     PyDAST *body = cdef->children.last();
     Vec<PyDAST *> stmts;
     if (body->kind == PY_suite)
       for (PyDAST *c : body->children) stmts.add(c);
     else
       stmts.add(body);
+    Map<cchar *, int> by_assignment;
     for (PyDAST *c : stmts) {
       PyDAST *d = c->kind == PY_decorated ? c->children.last() : c;
+      if ((d->kind == PY_funcdef || d->kind == PY_async_funcdef || d->kind == PY_classdef) && d->children.n &&
+          d->children[0]->str_val)
+        by_assignment.put(canon(d->children[0]->str_val), 0);
+      if (d->kind == PY_assign || (d->kind == PY_annassign && d->children.n == 3)) {
+        Vec<cchar *> names;
+        for (int i = 0; i < (d->kind == PY_assign ? d->children.n - 1 : 1); i++) collect_names(d->children[i], names);
+        for (cchar *x : names)
+          if (x) {
+            by_assignment.put(x, 1);
+            if1_make_symbol(if1, x);  // here, in source order: the sets below are in address order
+          }
+      }
       if ((d->kind == PY_funcdef || d->kind == PY_async_funcdef) && d->children.n && d->children[0]->str_val) {
         cchar *nm = canon(d->children[0]->str_val);
         ci->members.set_add((char *)nm);
@@ -491,6 +506,7 @@ struct Analysis {
         for (int i = 0; i < nt; i++) collect_names(d->children[i], ci->members);
       }
     }
+    for (auto &e : by_assignment) if (e.key && e.value) ci->values.set_add((char *)e.key);
     // A class body can bind a name in other ways (a loop, an import):
     // those are class attributes too, and the prototype holds them.
     for (Sym *m : cls->has)
@@ -548,6 +564,26 @@ struct Analysis {
         for (Sym *m : k->has)
           if (m && m->name) proto->class_attrs.set_add((char *)canon(m->name));
     }
+    // issues/250: the first class of the MRO that defines the name decides.
+    proto->value_attrs.clear();
+    proto->bound_value_attrs.clear();
+    for (cchar *x : proto->class_attrs) {
+      if (!x) continue;
+      for (Sym *k : mro) {
+        ClassInfo *ki = info.get(k);
+        bool defines = ki && set_has(ki->members, x);
+        if (!ki)
+          for (Sym *m : k->has)
+            if (m && m->name && canon(m->name) == x) defines = true;
+        if (!defines) continue;
+        if (ki && set_has(ki->values, x)) {
+          proto->value_attrs.set_add((char *)x);
+          if1_make_symbol(if1, x)->is_class_value_name = 1;
+          if (!set_has(stored, x) && !set_has(data_fields, x)) proto->bound_value_attrs.set_add((char *)x);
+        }
+        break;
+      }
+    }
     for (cchar *x : proto->class_attrs) if (x) proto->construction_set_fields.set_add((char *)x);
     if (any_observed)
       for (cchar *x : observed)
@@ -599,6 +635,8 @@ void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx) {
   Analysis an(ctx);
   for (PycModule *m : mods)
     if (m && !m->is_builtin) an.find_classes(m->pymod);
+  for (PycModule *m : mods)
+    if (m && !m->is_builtin) collect_external_stores(m->pymod, an.stored, nullptr);
   for (auto &e : an.info)
     if (e.key) an.analyze(e.value);
   for (auto &e : an.info) {

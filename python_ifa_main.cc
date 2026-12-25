@@ -1468,6 +1468,8 @@ static bool property_call_args(PyDAST *stmt, cchar *&pname, cchar *fn[3]) {
   return true;
 }
 
+static cchar *bound_name(PyDAST *stmt);
+
 static bool mentions_class_cell(PyDAST *n) {
   // `super()` and `__class__` read the class the def is lexically in, and
   // `__name` is mangled with it; none survives leaving the class body.
@@ -1773,6 +1775,37 @@ static void scan_properties(PyDAST *n, Vec<PyDAST *> *hoist = nullptr) {
   for (PyDAST *c : n->children) scan_properties(c, through && c == n->children.last() ? hoist : nullptr);
 }
 
+// issues/250: a class that binds a property's name to something else (`g = 5`
+// or `def g` under a base with a property `g`) hides the property: it takes
+// the default accessors, which read and write the attribute itself.
+static void hide_inherited_properties(PyDAST *n) {
+  if (n->kind == PY_classdef && n->children.n > 2 && n->children.last()->kind == PY_suite) {
+    PyDAST *body = n->children.last();
+    std::string gen;
+    Vec<cchar *> done;
+    for (PyDAST *st : body->children) {
+      cchar *nm = bound_name(st);
+      if (!nm || !pyc_is_property_name(nm) || name_in(done, nm)) continue;
+      done.add(nm);
+      std::string get = std::string("__pyc_get_") + nm + "__", set = std::string("__pyc_set_") + nm + "__",
+                  del = std::string("__pyc_del_") + nm + "__";
+      if (class_body_defines(body, get.c_str()) || class_body_defines(body, set.c_str())) continue;  // its own property
+      gen += "  def " + get + "(self):\n    return self." + nm + "\n";
+      if (name_in(pyc_setter_names, nm)) gen += "  def " + set + "(self, v):\n    self." + nm + " = v\n";
+      if (name_in(pyc_deleter_names, nm)) gen += "  def " + del + "(self):\n    pass\n";
+    }
+    if (gen.size()) {
+      std::string src = "class __pyc_prop__:\n" + gen;
+      PyDAST *g = dparse_python_buf_to_ast("<property_accessors>", src.c_str(), (int)src.size());
+      if (!g || !g->children.n) fail("internal error: property accessor generation failed to parse");
+      PyDAST *gbody = g->children[0]->children.last();
+      if (gbody->kind == PY_funcdef) body->add(gbody);
+      else for (PyDAST *m : gbody->children) body->add(m);
+    }
+  }
+  for (PyDAST *c : n->children) hide_inherited_properties(c);
+}
+
 // `imported` is the pre-parsed ASTs of every module `mods` imports
 // (prescan_imported_modules). import_file builds exactly these ASTs, so
 // the getters renamed here are the ones build_syms later sees.
@@ -1783,6 +1816,7 @@ static void inject_property_accessors(Vec<PycModule *> &mods, Vec<PyDAST *> &imp
   for (PyDAST *a : imported) property_scan_roots.add(a);
   for (PyDAST *r : property_scan_roots) scan_properties(r);
   if (!pyc_has_property_names()) return;
+  for (PyDAST *r : property_scan_roots) hide_inherited_properties(r);
   // One throwaway class of default accessors per builtin class, parsed at
   // once; each builtin class takes its own copy's funcdefs.
   Vec<PyDAST *> targets;
@@ -1913,14 +1947,13 @@ static void rename_shadowed_methods(PyDAST *body) {
       if (!name_in(names, nm)) names.add(nm);
   }
   for (cchar *nm : names) {
-    // The binding that stays: the last def, or a plain assignment after it.
-    // `f = d(f)` reads the def, so there the def keeps its name.
+    // The binding that stays: the last def, or a plain assignment after it,
+    // `f = d(f)` too, which reads the def under its hidden name (issues/250).
     int last = -1, binds = 0;
     for (int i = 0; i < body->children.n; i++) {
       PyDAST *st = body->children[i];
       cchar *b = bound_name(st);
       if (!b || strcmp(b, nm)) continue;
-      if (st->kind == PY_assign && last >= 0 && mentions_name(st->children.last(), nm)) continue;
       last = i;
       binds++;
     }
@@ -2052,6 +2085,38 @@ static void collect_method_names(PyDAST *cls, std::set<std::string> &out) {
       if (cchar *b = bound_name(st)) out.insert(b);
 }
 
+// issues/250: an operator (`a + b`) calls its method by dispatch and reads no
+// attribute, so a class whose `__add__` is a computed value needs a method
+// there. An operator's method has a known signature: the value moves to a name
+// of its own and the method calls it.
+static PyDAST *operator_forwarder(PyDAST *st, cchar *name) {
+  static const char *unary[] = {"__neg__", "__pos__", "__invert__", "__iter__", "__next__"};
+  static const char *inplace[] = {"__iadd__", "__isub__", "__imul__", "__itruediv__", "__ifloordiv__", "__imod__",
+                                  "__ipow__", "__ilshift__", "__irshift__", "__iand__", "__ior__", "__ixor__",
+                                  "__matmul__", "__imatmul__"};
+  int args = 0;
+  for (cchar *x : unary) if (!strcmp(x, name)) args = 1;
+  for (cchar *x : inplace) if (!strcmp(x, name)) args = 2;
+  for (const ReflectedOp &r : reflected_ops) if (!strcmp(r.method, name)) args = 2;
+  // A literal or a name is no computed function: `__eq__ = None`.
+  PyDAST *v = st->children[1];
+  if (v->kind != PY_power || v->children.last()->kind != PY_call) return nullptr;
+  if (!strcmp(name, "__init__") || !strcmp(name, "__new__") || !strcmp(name, "__call__"))
+    fail("%s:%d: error: '%s' is the result of a call, whose parameters pyc does not know; write it as a def "
+         "(issues/251)", st->filename ? st->filename : "?", st->line, name);
+  if (!args) return nullptr;
+  std::string hidden = std::string("__pyc_value_") + (name + 2);
+  std::string src = std::string("class __pyc_prop__:\n  def ") + name + (args == 2 ? "(self, other)" : "(self)") +
+                    ":\n    return self." + hidden + (args == 2 ? "(other)\n" : "()\n");
+  PyDAST *gen = dparse_python_buf_to_ast("<operator>", src.c_str(), (int)src.size());
+  if (!gen || !gen->children.n) fail("internal error: operator forwarder failed to parse");
+  PyDAST *cbody = gen->children[0]->children.last();
+  PyDAST *fwd = cbody->kind == PY_funcdef ? cbody : cbody->children[0];
+  relocate(fwd, st->filename, st->line);
+  st->children[0]->str_val = dupstr(hidden.c_str());
+  return fwd;
+}
+
 // `inherited`: the method names a base of this class may define.
 static void lower_function_attributes(PyDAST *body, PyDAST *module, bool module_level, Vec<PyDAST *> &programs,
                                       const std::set<std::string> &inherited) {
@@ -2069,6 +2134,15 @@ static void lower_function_attributes(PyDAST *body, PyDAST *module, bool module_
     bool overrides = special || inherited.count(name), stored = false;
     for (PyDAST *p : programs) stored = stored || stores_attribute(p, name);
     if (stored) continue;
+    if (PyDAST *fwd = operator_forwarder(st, name)) {
+      Vec<PyDAST *> all;
+      all.move(body->children);
+      for (PyDAST *x : all) {
+        body->add(x);
+        if (x == st) body->add(fwd);
+      }
+      continue;
+    }
     if (v->kind == PY_lambda) {
       // `lambda: 1` cannot be called through an instance: not a method.
       if (!overrides || v->children.n < 2 || v->children[0]->kind != PY_varargslist || !v->children[0]->children.n) continue;

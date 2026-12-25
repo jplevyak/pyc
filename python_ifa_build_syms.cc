@@ -1397,6 +1397,7 @@ static Sym *maybe_synthesize_closure_pyda(PycAST *ast, PycCompiler &ctx, bool de
   if (captured.n > 1) qsort(captured.v, captured.n, sizeof(captured.v[0]), compar_syms);
   Sym *cls = new_sym(ast, "__closure__", 1);
   cls->type_kind = Type_RECORD;
+  cls->is_closure_class = 1;
   cls->self = new_global(ast);
   for (Sym *cap : captured.values()) cls->has.add(cap);
   // Make bare references to a captured name inside this scope's body

@@ -51,7 +51,7 @@ Test: `tests/method_name_in_class_body.py`.
 ## What is left
 
 - `g = deco(f)` that overrides an inherited method is still ignored
-  ([250](../250-a-computed-class-attribute-does-not-override-a-method.md)).
+  ([250](250-a-computed-class-attribute-does-not-override-a-method.md)).
 - The second function would be read directly in every case if it did not type a class one
   pass sooner; see the last section of
   [ifa/170](../../ifa/issues/170-FA-contours-minted-on-transient-types-are-never-remerged.md).
