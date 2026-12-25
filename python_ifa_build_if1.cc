@@ -999,6 +999,28 @@ static void build_fstring_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
   ast->rval = result ? result : make_string("");
 }
 
+// issues/200: the argument of one conversion of a constant %-format, turned
+// into the value that conversion prints: text for %s %r %a %c, a number for
+// the rest. Dispatched on the argument (__pyc_any_type__, 00_runtime.py), so
+// one that does not fit raises CPython's TypeError.
+static Sym *convert_format_arg(PycAST *ast, PycCompiler &ctx, Sym *av, char c) {
+  cchar *m = c == 's'                      ? "__str__"
+             : c == 'r'                    ? "__repr__"
+             : c == 'a'                    ? "__pyc_ascii__"
+             : c == 'c'                    ? "__pyc_fmtchar__"
+             : strchr("diu", c)            ? "__pyc_fmtint__"
+             : strchr("xXo", c)            ? "__pyc_fmtindex__"
+                                           : "__pyc_fmtfloat__";
+  Sym *sv = new_sym(ast);
+  if (strchr("diuxXo", c)) {
+    char cs[2] = {c, 0};
+    call_method(&ast->code, ast, av, make_symbol(m), sv, 1, make_string(cs));
+  } else
+    call_method(&ast->code, ast, av, make_symbol(m), sv, 0);
+  if (!strchr("sra", c)) emit_exc_check(&ast->code, ast, ctx);
+  return sv;
+}
+
 // issues/196: `"literal".format(args)`, lowered at compile time like an
 // f-string: the format string is a constant, so its fields and the
 // argument each one names are known here, and each argument keeps its own
@@ -5323,7 +5345,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         // %s's __str__, and rewrite the spec to %s in the format constant.
         Sym *fmt_sym = lv->rval;
         bool has_repr = false;
-        for (char c : convs) if (c == 'r' || c == 'a') has_repr = true;
+        for (char c : convs) if (c == 'r' || c == 'a' || c == 'c') has_repr = true;
         if (has_repr) {
           cchar *f0 = lv->rval->constant;
           int flen = lv->rval->imm.v_len > 0 ? lv->rval->imm.v_len : (int)strlen(f0);
@@ -5335,12 +5357,15 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             if (f0[i + 1] == '%') { nf[j++] = f0[++i]; continue; }
             while (i + 1 < flen && (strchr("-+ #0", f0[i + 1]) || (f0[i + 1] >= '0' && f0[i + 1] <= '9') || f0[i + 1] == '.'))
               nf[j++] = f0[++i];
-            if (i + 1 < flen && (f0[i + 1] == 'r' || f0[i + 1] == 'a')) { nf[j++] = 's'; i++; }
+            if (i + 1 < flen && (f0[i + 1] == 'r' || f0[i + 1] == 'a' || f0[i + 1] == 'c')) { nf[j++] = 's'; i++; }
           }
           nf[j] = 0;
           fmt_sym = make_string(nf);
         }
-        if (convs.n && n->children[1]->kind == PY_tuple && n->children[1]->children.n == convs.n) {
+        bool plain_convs = convs.n > 0;
+        for (char c : convs)
+          if (!strchr("sradiuxXoeEfFgGc", c)) plain_convs = false;
+        if (plain_convs && n->children[1]->kind == PY_tuple && n->children[1]->children.n == convs.n) {
           // Generate the ELEMENTS' code directly (the literal tuple's
           // own make send is never generated, so no dead het-tuple
           // remains to diagnose), stringify the %s members, then make
@@ -5350,17 +5375,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           Vec<Sym *> argv;
           for (int i = 0; i < convs.n; i++) {
             Sym *av = getAST(n->children[1]->children[i], ctx)->rval;
-            if (convs[i] == 's') {
-              Sym *sv = new_sym(ast);
-              call_method(&ast->code, ast, av, sym___str__, sv, 0);
-              argv.add(sv);
-            } else if (convs[i] == 'r' || convs[i] == 'a') {
-              Sym *sv = new_sym(ast);
-              call_method(&ast->code, ast, av, make_symbol(convs[i] == 'a' ? "__pyc_ascii__" : "__repr__"), sv, 0);
-              argv.add(sv);
-            } else {
-              argv.add(av);
-            }
+            argv.add(convert_format_arg(ast, ctx, av, convs[i]));
           }
           Code *send = if1_send1(if1, &ast->code, ast);
           if1_add_send_arg(if1, send, sym_primitive);
@@ -5383,11 +5398,8 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         // __pyc_format_string__ raw, so `%s` read an int as a char* and a
         // runtime-length tuple (list layout) was passed as ONE pointer --
         // genetic2's `"(if %s then %s else %s)" % self.args` segfaulted.
-        // A mapping key (`%(k)s`) or a `*` width consumes arguments
-        // differently and keeps the raw path.
-        bool plain_convs = convs.n > 0;
-        for (char c : convs)
-          if (c == '(' || c == '*') plain_convs = false;
+        // A mapping key (`%(k)s`), a `*` width or a bad conversion goes to
+        // str.__mod__, as a computed format does.
         // A tuple display reaches here only with the wrong element count
         // (the branch above takes the matching one), which is CPython's
         // TypeError: __pyc_fmtargs__ raises it.
@@ -5403,13 +5415,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           for (int i = 0; i < convs.n; i++) {
             Sym *av = new_sym(ast);
             call_method(&ast->code, ast, fargs, sym___getitem__, av, 1, int64_constant(i));
-            if (convs[i] == 's' || convs[i] == 'r' || convs[i] == 'a') {
-              Sym *sv = new_sym(ast);
-              call_method(&ast->code, ast, av, convs[i] == 's' ? sym___str__ : make_symbol(convs[i] == 'a' ? "__pyc_ascii__" : "__repr__"),
-                          sv, 0);
-              argv.add(sv);
-            } else
-              argv.add(av);
+            argv.add(convert_format_arg(ast, ctx, av, convs[i]));
           }
           Code *send = if1_send1(if1, &ast->code, ast);
           if1_add_send_arg(if1, send, sym_primitive);

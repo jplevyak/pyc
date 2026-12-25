@@ -1,4 +1,6 @@
 class str:
+  def __pyc_type_name__(self):
+    return "str"
   # os.fspath(s) and open(s): a str is its own path (00_runtime.py).
   def __pyc_fspath__(self):
     return self
@@ -121,21 +123,37 @@ class str:
     return __pyc_c_call__(bool, "_CG_str_gt", str, self, str, x)
   def __ge__(self, x):
     return __pyc_c_call__(bool, "_CG_str_ge", str, self, str, x)
-  # issues/168: a format the frontend could not read converts its arguments
-  # here (__pyc_any_type__.__pyc_fmtval__). A constant format's arguments
-  # are already converted, and the frontend sends __pyc_mod__ instead.
+  # issues/168, 201: a format the frontend could not read. Its arguments
+  # render themselves (__pyc_any_type__.__pyc_fmtarg__). A constant format's
+  # arguments are already converted, and the frontend sends __pyc_mod__.
+  #
+  # No list is built here: before the types converge, an `x % 2` whose x may be
+  # a str reaches this body, and a list made in it then shares a contour with
+  # the program's own, which splits them for good (sunfish; ifa/170).
   def __mod__(self, t):
-    convs = __pyc_c_call__(str, "_CG_format_convs", str, self)
-    return __pyc_primitive__(__pyc_symbol__("__pyc_format_string__"), self, t.__pyc_fmtconv__(convs))
+    e = __pyc_c_call__(int, "_CG_fmt_error", str, self)
+    if e == 1:
+      raise ValueError("incomplete format")
+    if e == 2:
+      raise ValueError("incomplete format key")
+    if e:
+      c = self[e - 3]
+      raise ValueError("unsupported format character '" + c + "' (" + hex(ord(c)) + ") at index " + str(e - 3))
+    f = self
+    s = __pyc_c_call__(str, "_CG_fmt_star_format", str, self)
+    if len(s):
+      s = t.__pyc_fmtall__(s)
+      if __pyc_exc__ is not None:
+        return ""
+      f = __pyc_c_call__(str, "_CG_fmt_fill", str, self, str, s)
+    if __pyc_c_call__(int, "_CG_fmt_has_key", str, f):
+      return t.__pyc_fmtmap__(f)
+    return t.__pyc_fmtall__(f)
   def __pyc_mod__(self, t):
     return __pyc_primitive__(__pyc_symbol__("__pyc_format_string__"), self, t)
-  # issues/168: a str argument stays a str (__pyc_any_type__), unless it
-  # meets %r or %a (issues/199).
-  def __pyc_fmtval__(self, c):
-    if c == "r":
-      return self.__repr__()
-    if c == "a":
-      return __pyc_fmt_ascii__(self.__repr__())
+  def __pyc_fmtchar__(self):
+    if len(self) != 1:
+      raise TypeError("%c requires int or char")
     return self
   # CPython's fallback for a type with no in-place method: `x op= y` is
   # `x = x op y`. Issue 034 synthesizes it for record classes only, so a

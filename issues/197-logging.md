@@ -90,8 +90,8 @@ Writing it found five bugs in pyc itself:
   for these classes, which define no `__bool__`); a user program that tests
   a logger or handler for truth now compiles too.
 - Two more filed and not fixed:
-  [200](200-percent-d-of-a-str-prints-a-pointer.md) and
-  [201](201-list-layout-tuple-at-a-computed-format-segfaults.md).
+  [200](closed/200-percent-d-of-a-str-prints-a-pointer.md) and
+  [201](closed/201-list-layout-tuple-at-a-computed-format-segfaults.md).
 
 ## Tests
 

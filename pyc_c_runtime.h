@@ -1112,7 +1112,7 @@ inline const char *_CG_widen_int_convs(const char *fmt) {
     while (*p && strchr("hlLqjzt", *p)) p++;
     if (*p && strchr("diouxX", *p)) { *o++ = 'l'; *o++ = 'l'; }
     /* issues/199: an argument meeting %r or %a reaches here already its
-       repr (__pyc_fmtval__, or the frontend's conversion), so it prints as
+       repr (convert_format_arg, the frontend), so it prints as
        a string; C has no %r, and vsnprintf printed the spec itself */
     if (*p == 'r' || *p == 'a') { *o++ = 's'; p++; continue; }
     if (*p) *o++ = *p++;
@@ -1121,162 +1121,187 @@ inline const char *_CG_widen_int_convs(const char *fmt) {
   return out;
 }
 
-// issues/165 (the half left open): a format string that is NOT a
-// compile-time constant.
-//
-// The emitters cast each argument to what its conversion needs -- but only
-// when they can PARSE the format to know which conversion that is. With a
-// non-constant format they cannot, so `conv` is 0 for every argument and
-// `format_string_emit_cast` widens an integer to int64 and leaves a float
-// alone. A double then meets `%d`, which on x86-64 SysV reads an integer
-// register while the value sits in an xmm one: `"%d" % 3.7` through a
-// computed format printed `25637`, and a different number next run.
-//
-// The emitter cannot know the conversion, and the runtime cannot know the
-// argument's type -- so the emitter passes the TYPES and the runtime,
-// which already walks the format for _CG_widen_int_convs, pairs them up.
-// `tags` has one character per argument: 'i' integer (passed as int64),
-// 'f' float (passed as double), 's' anything else (passed as a pointer).
-//
-// This formats one conversion at a time instead of handing the whole
-// format to vsnprintf, because the mismatch cannot be repaired by
-// rewriting the format alone: CPython's `"%d" % 3.7` is `3`, a TRUNCATION,
-// and no printf conversion truncates a double. The value has to be read as
-// a double and converted, which is what the constant path's `(int64)` cast
-// does and what this does per argument.
-//
-// The CONSTANT path is untouched and still goes through _CG_format_string.
-inline char *_CG_fmt_grow(char *out, size_t *cap, size_t len, size_t need) {
-  if (len + need + 1 <= *cap) return out;
-  while (len + need + 1 > *cap) *cap *= 2;
+// issues/201: one %-conversion of a format pyc could not read at compile time
+// (str.__mod__, __pyc__/01_str.py). `spec` is what follows the `%`: flags,
+// width, precision and the conversion, with no length modifier. Each value
+// arrives as its own C type, so there is no vararg to mismatch (issues/165).
+inline char *_CG_fmt_num(const char *spec, const char *len_mod, int is_float, int64 i, double d) {
+  size_t n = _CG_string_len(spec);
+  char *f = (char *)GC_MALLOC_ATOMIC(n + 8);
+  int m;
+  char *s;
+  snprintf(f, n + 8, "%%%.*s%s%c", (int)(n - 1), spec, len_mod, spec[n - 1]);
+  m = is_float ? snprintf(0, 0, f, d) : snprintf(0, 0, f, (long long)i);
+  if (m < 0) m = 0;
   {
-    char *nb = (char *)GC_MALLOC_ATOMIC(*cap);
-    memcpy(nb, out, len);
-    return nb;
+    char *t = (char *)GC_MALLOC_ATOMIC((size_t)m + 1);
+    if (is_float) snprintf(t, (size_t)m + 1, f, d);
+    else snprintf(t, (size_t)m + 1, f, (long long)i);
+    s = _CG_string_alloc(m);
+    memcpy(s, t, m);
   }
+  return s;
 }
-
-inline char *_CG_str_from_float(double d);  /* defined below; used by the %s path */
-
-inline char *_CG_format_string_tagged(char *str, const char *tags, ...) {
-  size_t cap = _CG_string_len(str) + 64, len = 0;
-  char *out = (char *)GC_MALLOC_ATOMIC(cap);
-  const char *p = str;
-  int ti = 0;
-  va_list ap;
-  va_start(ap, tags);
-  while (*p) {
-    if (*p != '%') {
-      out = _CG_fmt_grow(out, &cap, len, 1);
-      out[len++] = *p++;
-      continue;
-    }
-    {
-      char spec[64];
-      int si = 0;
-      char conv, tag;
-      char sbuf[512];
-      char *big = 0;
-      int m;
-      spec[si++] = *p++;                       /* the '%' */
-      if (*p == '%') {
-        out = _CG_fmt_grow(out, &cap, len, 1);
-        out[len++] = '%';
-        p++;
-        continue;
-      }
-      /* flags, width, precision -- copied through unchanged */
-      while (*p && si < 56 && (strchr("-+ #0", *p) || (*p >= '0' && *p <= '9') || *p == '.')) spec[si++] = *p++;
-      /* a length modifier the source wrote is dropped; we supply our own */
-      while (*p && strchr("hlLqjzt", *p)) p++;
-      if (!*p) break;
-      conv = *p++;
-      tag = tags && tags[ti] ? tags[ti] : 's';
-      ti++;
-      if (strchr("diouxX", conv)) {
-        long long v = (tag == 'f') ? (long long)va_arg(ap, double) : (long long)va_arg(ap, int64);
-        spec[si++] = 'l'; spec[si++] = 'l'; spec[si++] = conv; spec[si] = 0;
-        m = snprintf(sbuf, sizeof(sbuf), spec, v);
-        if (m >= (int)sizeof(sbuf)) { big = (char *)GC_MALLOC_ATOMIC((size_t)m + 1); snprintf(big, (size_t)m + 1, spec, v); }
-      } else if (strchr("feEgGF", conv)) {
-        /* not C's %a/%A: Python's %a is ascii(x), a string (issues/199) */
-        double v = (tag == 'f') ? va_arg(ap, double) : (double)va_arg(ap, int64);
-        spec[si++] = conv; spec[si] = 0;
-        m = snprintf(sbuf, sizeof(sbuf), spec, v);
-        if (m >= (int)sizeof(sbuf)) { big = (char *)GC_MALLOC_ATOMIC((size_t)m + 1); snprintf(big, (size_t)m + 1, spec, v); }
-      } else if (conv == 'c') {
-        /* C's %c consumes an int, so this one NARROWS where the others widen */
-        int v = (tag == 'f') ? (int)va_arg(ap, double) : (int)va_arg(ap, int64);
-        spec[si++] = conv; spec[si] = 0;
-        m = snprintf(sbuf, sizeof(sbuf), spec, v);
-      } else {
-        /* A NUMBER meeting `%s`. CPython prints `str(x)` -- `"%s" % 42` is
-           "42" -- and with a constant format the frontend pre-converts the
-           argument through __str__ before it ever gets here. It cannot do
-           that without the format, so the number arrived raw and `%s` read
-           it AS A POINTER: `"%s" % 42` through a computed format
-           SEGFAULTED. The tag says what it really is, so render it here and
-           let the %s spec's width/flags apply to the rendered text, which
-           is what CPython does too.
-           An OBJECT at `%s` is still wrong -- see issues/168. Its tag is
-           's' like a string's, and telling them apart would not help: a
-           runtime helper cannot call back into __str__. */
-        const char *v;
-        char numbuf[64];
-        if (tag == 'b') {
-          v = va_arg(ap, int64) ? "True" : "False";
-        } else if (tag == 'i') {
-          snprintf(numbuf, sizeof(numbuf), "%lld", (long long)va_arg(ap, int64));
-          v = numbuf;
-        } else if (tag == 'f') {
-          v = _CG_str_from_float(va_arg(ap, double));
-        } else {
-          v = (const char *)va_arg(ap, void *);
-        }
-        if (!v) v = "";
-        spec[si++] = (conv == 's' || conv == 'p') ? conv : 's';
-        spec[si] = 0;
-        m = snprintf(sbuf, sizeof(sbuf), spec, v);
-        if (m >= (int)sizeof(sbuf)) { big = (char *)GC_MALLOC_ATOMIC((size_t)m + 1); snprintf(big, (size_t)m + 1, spec, v); }
-      }
-      if (m < 0) m = 0;
-      out = _CG_fmt_grow(out, &cap, len, (size_t)m);
-      memcpy(out + len, big ? big : sbuf, (size_t)m);
-      len += (size_t)m;
-    }
+// A format taken apart (str.__mod__). Its ITEMS are what consumes one argument:
+// a conversion, and before it one per `*` in its width or precision. The walk
+// yields text and items in turn; `item` counts up. Two conversions are pyc's
+// own and never the user's (_CG_fmt_error refuses them): \1 prints a `*`'s
+// integer and \2 consumes an argument and prints nothing.
+struct _CG_FmtWalk { const char *f; int64 n, i; };
+// Appends the literal text at the walk to `out` and stops after the next `%`
+// that starts a spec, or at the end. Returns 1 at a spec.
+inline int _CG_fmt_text_step(struct _CG_FmtWalk *w, char *out, int64 *len) {
+  while (w->i < w->n) {
+    char c = w->f[w->i++];
+    if (c != '%') { if (out) out[*len] = c; (*len)++; continue; }
+    if (w->i < w->n && w->f[w->i] == '%') { if (out) out[*len] = '%'; (*len)++; w->i++; continue; }
+    return 1;
   }
-  va_end(ap);
-  {
-    char *s = _CG_string_alloc(len);
-    memcpy(s, out, len);
-    return s;
-  }
+  return 0;
 }
-
-// issues/199: the conversion each argument of a %-format meets, one
-// character per argument ('s', 'r', 'd', ...), skipping `%%` and a
-// `%(key)` name. A computed format's arguments are converted before the
-// format is applied (str.__mod__, issues/168), and an argument meeting %r
-// or %a must convert through __repr__, which only the run-time format can
-// say.
-inline char *_CG_format_convs(const char *fmt) {
-  size_t n = _CG_string_len(fmt), k = 0;
-  char *out = _CG_string_alloc(n);
-  const char *p = fmt;
-  while (*p) {
-    if (*p++ != '%') continue;
-    if (*p == '%') { p++; continue; }
-    if (*p == '(') {
-      while (*p && *p != ')') p++;
-      if (*p) p++;
-    }
-    while (*p && (strchr("-+ #0", *p) || (*p >= '0' && *p <= '9') || *p == '.')) p++;
-    while (*p && strchr("hlLqjzt", *p)) p++;
-    if (!*p) break;
-    out[k++] = *p++;
+// Passes one spec, a leading (key) included; returns its `*` count. `end` is
+// past its conversion. Only for a format _CG_fmt_error accepts.
+inline int _CG_fmt_spec_step(struct _CG_FmtWalk *w) {
+  int stars = 0, depth = 0;
+  if (w->i < w->n && w->f[w->i] == '(')
+    do {
+      depth += w->f[w->i] == '(' ? 1 : w->f[w->i] == ')' ? -1 : 0;
+      w->i++;
+    } while (depth && w->i < w->n);
+  while (w->i < w->n && w->f[w->i] && strchr("-+ #0123456789.*hlL", w->f[w->i])) stars += w->f[w->i++] == '*';
+  if (w->i < w->n) w->i++;
+  return stars;
+}
+// 0, or CPython's error: 1 incomplete format, 2 incomplete format key, else
+// 3 + the index of an unsupported conversion.
+inline int64 _CG_fmt_error(const char *f) {
+  struct _CG_FmtWalk w = {f, (int64)_CG_string_len(f), 0};
+  int64 len = 0;
+  while (_CG_fmt_text_step(&w, 0, &len)) {
+    int64 s = w.i;
+    if (s >= w.n) return 1;
+    _CG_fmt_spec_step(&w);
+    if (f[s] == '(' && f[w.i - 1] == ')' && w.i >= w.n) return 1;
+    if (f[w.i - 1] && strchr("-+ #0123456789.*hlL", f[w.i - 1])) return f[s] == '(' && !strchr(f + s, ')') ? 2 : 1;
+    if (!f[w.i - 1] || !strchr("sradiuxXoeEfFgGc", f[w.i - 1])) return f[s] == '(' && !strchr(f + s, ')') ? 2 : 3 + w.i - 1;
   }
-  _CG_string_set_len(out, k);
-  return out;
+  return 0;
+}
+inline int64 _CG_fmt_count(const char *f) {
+  struct _CG_FmtWalk w = {f, (int64)_CG_string_len(f), 0};
+  int64 len = 0, k = 0;
+  while (_CG_fmt_text_step(&w, 0, &len)) { _CG_fmt_spec_step(&w); k++; }
+  return k;
+}
+inline int64 _CG_fmt_has_key(const char *f) {
+  struct _CG_FmtWalk w = {f, (int64)_CG_string_len(f), 0};
+  int64 len = 0;
+  return _CG_fmt_text_step(&w, 0, &len) && w.i < w.n && f[w.i] == '(';
+}
+// The text before spec k, or after the last. Of a format with no `*`.
+inline char *_CG_fmt_text(const char *f, int64 k) {
+  struct _CG_FmtWalk w = {f, (int64)_CG_string_len(f), 0}, at;
+  int64 len = 0;
+  char *s;
+  for (; k > 0 && _CG_fmt_text_step(&w, 0, &len); k--) _CG_fmt_spec_step(&w);
+  at = w;
+  len = 0;
+  _CG_fmt_text_step(&w, 0, &len);
+  s = _CG_string_alloc(len);
+  len = 0;
+  _CG_fmt_text_step(&at, s, &len);
+  return s;
+}
+// Spec k, its length modifiers dropped.
+inline char *_CG_fmt_spec(const char *f, int64 k) {
+  struct _CG_FmtWalk w = {f, (int64)_CG_string_len(f), 0};
+  int64 len = 0, b, i, m = 0;
+  char *s;
+  int key = 0;
+  for (; _CG_fmt_text_step(&w, 0, &len) && k > 0; k--) _CG_fmt_spec_step(&w);
+  b = w.i;
+  _CG_fmt_spec_step(&w);
+  s = _CG_string_alloc(w.i - b);
+  for (i = b; i < w.i; i++) {
+    key += f[i] == '(' ? 1 : f[i] == ')' ? -1 : 0;
+    if (key || !strchr("hlL", f[i])) s[m++] = f[i];
+  }
+  _CG_string_set_len(s, m);
+  return s;
+}
+// For a format with a `*`: one whose text is each item's `*` integer and a
+// comma, empty for the rest. "" for a format with none.
+inline char *_CG_fmt_star_format(const char *f) {
+  struct _CG_FmtWalk w = {f, (int64)_CG_string_len(f), 0};
+  int64 len = 0, m = 0;
+  int any = 0;
+  char *s = _CG_string_alloc(3 * w.n + 3);
+  while (_CG_fmt_text_step(&w, 0, &len)) {
+    int stars = _CG_fmt_spec_step(&w);
+    any |= stars;
+    for (; stars > 0; stars--) { memcpy(s + m, "%\1,", 3); m += 3; }
+    memcpy(s + m, "%\2,", 3);
+    m += 3;
+  }
+  _CG_string_set_len(s, any ? m : 0);
+  return s;
+}
+// `f` with each `*` replaced by its integer in `v` (what the format above
+// printed), and "%\2" before the spec for the argument that gave it.
+inline char *_CG_fmt_fill(const char *f, const char *v) {
+  struct _CG_FmtWalk w = {f, (int64)_CG_string_len(f), 0};
+  int64 len = 0, m = 0, from = 0, i;
+  char *s = _CG_string_alloc(w.n * 3 + _CG_string_len(v) + 1);
+  while (_CG_fmt_text_step(&w, 0, &len)) {
+    int64 b = w.i;
+    int stars = _CG_fmt_spec_step(&w);
+    memcpy(s + m, f + from, b - 1 - from);
+    m += b - 1 - from;
+    for (; stars > 0; stars--) { s[m++] = '%'; s[m++] = '\2'; }
+    s[m++] = '%';
+    for (i = b; i < w.i; i++)
+      if (f[i] == '*') {
+        while (*v && *v != ',') s[m++] = *v++;
+        if (*v) v++;
+      } else
+        s[m++] = f[i];
+    if (*v) v++;  /* this item's own, empty */
+    from = w.i;
+  }
+  memcpy(s + m, f + from, w.n - from);
+  _CG_string_set_len(s, m + w.n - from);
+  return s;
+}
+// `r`, one rendered argument and the text after it. An argument whose
+// rendering raised may be null; the caller's exception check follows.
+inline char *_CG_fmt_join(const char *r, const char *arg, const char *text) {
+  size_t a = _CG_string_len(r), b = arg ? _CG_string_len(arg) : 0, c = _CG_string_len(text);
+  char *s = _CG_string_alloc(a + b + c);
+  memcpy(s, r, a);
+  if (b) memcpy(s + a, arg, b);
+  memcpy(s + a + b, text, c);
+  return s;
+}
+inline char *_CG_fmt_int(const char *spec, int64 v) { return _CG_fmt_num(spec, "ll", 0, v, 0.0); }
+inline char *_CG_fmt_float(const char *spec, double v) { return _CG_fmt_num(spec, "", 1, 0, v); }
+// Width, `-` and precision on text; the text may hold a NUL.
+inline char *_CG_fmt_str(const char *spec, const char *v) {
+  size_t n = _CG_string_len(v), w = 0;
+  const char *p = spec;
+  int left = 0;
+  char *s;
+  for (; *p && strchr("-+ #0", *p); p++) left |= *p == '-';
+  for (; *p >= '0' && *p <= '9'; p++) w = w * 10 + (size_t)(*p - '0');
+  if (*p == '.') {
+    size_t prec = 0;
+    for (p++; *p >= '0' && *p <= '9'; p++) prec = prec * 10 + (size_t)(*p - '0');
+    if (n > prec) n = prec;
+  }
+  if (w < n) w = n;
+  s = _CG_string_alloc(w);
+  memset(s, ' ', w);
+  memcpy(left ? s : s + (w - n), v, n);
+  return s;
 }
 inline int64 _CG_str_is_ascii(const char *s) {
   size_t n = _CG_string_len(s);

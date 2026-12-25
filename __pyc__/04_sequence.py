@@ -62,6 +62,10 @@ def __pyc_list_assignment_index_error__():
   raise IndexError("list assignment index out of range")
 
 class list:
+  def __pyc_type_name__(self):
+    return "list"
+  def __pyc_fmt_mapping__(self):  # issues/201
+    return True
   def __len__(self):
     return __pyc_primitive__(__pyc_symbol__("len"), self)
   # issues/179, 218: the bounds check is in the primitive, not an `if`
@@ -650,6 +654,8 @@ class __tuple_iter__:
     return self.thetuple.__getitem__(self.position-1)
 
 class tuple:
+  def __pyc_type_name__(self):
+    return "tuple"
   # issues/174: a tuple right operand of `%` is the argument list itself,
   # whatever its layout (a runtime-length tuple from tuple(list) or a slice
   # is list layout and was passed to the format as ONE pointer). CPython's

@@ -798,6 +798,7 @@ void emit_namedtuple(PyDAST *cdef, const std::string &name, std::vector<std::str
   gen += ")\n";
   for (size_t i = 0; i < fields.size(); i++)
     gen += fmt("    @property\n    def %s(self):\n        return self[%d]\n", fields[i].c_str(), (int)i);
+  gen += "    def __pyc_type_name__(self):\n        return self.__class__.__name__\n";
   if (!defines.count("__repr__")) {
     std::string r;
     for (std::string &f : fields) r += (r.empty() ? "" : ", ") + f + "=%r";

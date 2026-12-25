@@ -1,5 +1,7 @@
 @vector("s")
 class bytearray:
+  def __pyc_type_name__(self):
+    return "bytearray"
   length = 0
   def __init__(self, s):
     self.length = s

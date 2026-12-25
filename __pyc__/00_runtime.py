@@ -11,16 +11,94 @@ class __pyc_any_type__:
     if n != 1:
       raise TypeError("not enough arguments for format string")
     return (self,)
-  # issues/168: `fmt % x` with a format that is NOT a compile-time constant.
-  # The frontend cannot see which arguments meet `%s`, so str.__mod__
-  # converts every argument before the format primitive sees it: a value
-  # with no formatting of its own becomes its __str__, and int, float, bool
-  # and str (which override __pyc_fmtval__) stay as they are, for the
-  # primitive's per-argument type tag (issues/165) to pair with whatever
-  # conversion meets them. Without this an object, list, dict or None at a
-  # computed `%s` was printed as raw memory. __pyc_fmtconv__ is the whole
-  # right operand: one value here, each element for a tuple (generated per
-  # arity, python_ifa_main.cc).
+  # The type's name, for a message. Each builtin type spells its own out:
+  # `type(x)` of a builtin has no run-time value (issues/219), so
+  # `type(self).__name__` compiles only where one type is known.
+  def __pyc_type_name__(self):
+    return "function"
+  # issues/200: the value a numeric conversion prints, or CPython's TypeError.
+  # `c` is the conversion, for the message. int, float and bool override
+  # these; `object` tries __index__, __int__ and __float__. The test before
+  # each raise is always true here. It keeps the `return` live: a method that
+  # only raises has no value, and __pyc_fmtarg__, which is builtin code and so
+  # runs on after it, would be dead from there and give a null.
+  def __pyc_fmtint__(self, c):  # %d %i %u
+    if __pyc_exc__ is None:
+      raise TypeError("%" + c + " format: a real number is required, not " + self.__pyc_type_name__())
+    return 0
+  def __pyc_fmtindex__(self, c):  # %x %X %o, and a `*` width
+    if __pyc_exc__ is None:
+      if c == "*":
+        raise TypeError("* wants int")
+      raise TypeError("%" + c + " format: an integer is required, not " + self.__pyc_type_name__())
+    return 0
+  def __pyc_fmtfloat__(self):  # %e %f %g
+    if __pyc_exc__ is None:
+      raise TypeError("must be real number, not " + self.__pyc_type_name__())
+    return 0.0
+  def __pyc_fmtchar__(self):  # %c
+    if __pyc_exc__ is None:
+      raise TypeError("%c requires int or char")
+    return ""
+  # issues/168, 201: `fmt % x` with a format that is NOT a compile-time
+  # constant (str.__mod__). Each value renders ITSELF, as text, for the
+  # conversion it meets, so no value reaches C as an untyped vararg. The
+  # format is taken apart by _CG_fmt_text and _CG_fmt_spec (pyc_c_runtime.h).
+  # __pyc_fmtall__ is the whole right operand: one value here, each element
+  # for a tuple (generated per arity, python_ifa_main.cc).
+  # An argument that raised prints nothing, and neither do those after it: the
+  # first error is the one reported.
+  def __pyc_fmtarg__(self, spec):
+    c = spec[len(spec) - 1]
+    if __pyc_exc__ is not None or c == "\x02":  # an argument not printed here
+      return ""
+    if c == "\x01" or c in "xXo":  # \x01: the integer of a `*`
+      i = self.__pyc_fmtindex__("*" if c == "\x01" else c)
+      if __pyc_exc__ is not None:
+        return ""
+      if c == "\x01":
+        return str(i)
+      return __pyc_c_call__(str, "_CG_fmt_int", str, spec, int, i)
+    if c in "diu":
+      i = self.__pyc_fmtint__(c)
+      if __pyc_exc__ is not None:
+        return ""
+      return __pyc_c_call__(str, "_CG_fmt_int", str, spec, int, i)
+    if c in "eEfFgG":
+      d = self.__pyc_fmtfloat__()
+      if __pyc_exc__ is not None:
+        return ""
+      return __pyc_c_call__(str, "_CG_fmt_float", str, spec, float, d)
+    if c == "s":
+      s = self.__str__()
+    elif c == "c":
+      s = self.__pyc_fmtchar__()
+    else:
+      s = self.__repr__()
+    if __pyc_exc__ is not None:
+      return ""
+    if c == "a":
+      s = __pyc_fmt_ascii__(s)
+    return __pyc_c_call__(str, "_CG_fmt_str", str, spec, str, s)
+  # Is a format with no conversions satisfied by it? CPython asks whether it
+  # is a mapping, which a list also passes.
+  def __pyc_fmt_mapping__(self):
+    return False
+  def __pyc_fmtall__(self, f):
+    n = __pyc_c_call__(int, "_CG_fmt_count", str, f)
+    if n == 0:
+      if not self.__pyc_fmt_mapping__():
+        raise TypeError("not all arguments converted during string formatting")
+      return __pyc_c_call__(str, "_CG_fmt_text", str, f, int, 0)
+    if n > 1:
+      raise TypeError("not enough arguments for format string")
+    r = __pyc_c_call__(str, "_CG_fmt_text", str, f, int, 0)
+    s = self.__pyc_fmtarg__(__pyc_c_call__(str, "_CG_fmt_spec", str, f, int, 0))
+    return __pyc_c_call__(str, "_CG_fmt_join", str, r, str, s, str, __pyc_c_call__(str, "_CG_fmt_text", str, f, int, 1))
+  def __pyc_fmtmap__(self, f):  # a format with %(key)s
+    if __pyc_exc__ is None:
+      raise TypeError("format requires a mapping")
+    return ""
   # issues/178: `dict(x)` / `d.update(x)` of a value with no keys(): an
   # iterable of (key, value) pairs. dict and every class defining keys()
   # override it with the mapping form (07_dict.py, gen_class_pyda).
@@ -28,16 +106,6 @@ class __pyc_any_type__:
     for pair in self:
       d[pair[0]] = pair[1]
     return d
-  # issues/199: `c` is the conversion this argument meets ("" past the
-  # last one): %r and %a take the repr, as CPython's do.
-  def __pyc_fmtval__(self, c):
-    if c == "r":
-      return self.__repr__()
-    if c == "a":
-      return __pyc_fmt_ascii__(self.__repr__())
-    return self.__str__()
-  def __pyc_fmtconv__(self, convs):
-    return self.__pyc_fmtval__(convs[0:1])
   def __pyc_to_bool__(self):
     # issues/089: __pyc_any_type__ is ifa's own universal top type
     # (sym_any, python_ifa_sym.cc renames it "__pyc_any_type__") --
@@ -159,8 +227,40 @@ class __pyc_any_type__:
 
 
 class object:
+  def __pyc_type_name__(self):
+    return type(self).__name__
   def __null__(self):
     return False
+  # issues/200: see __pyc_any_type__. A class with __index__, __int__ or
+  # __float__ formats as that number.
+  def __pyc_fmtint__(self, c):
+    if hasattr(self, "__index__"):
+      return self.__index__()
+    if hasattr(self, "__int__"):
+      return self.__int__()
+    if __pyc_exc__ is None:
+      raise TypeError("%" + c + " format: a real number is required, not " + self.__pyc_type_name__())
+    return 0
+  def __pyc_fmtindex__(self, c):
+    if hasattr(self, "__index__"):
+      return self.__index__()
+    if __pyc_exc__ is None:
+      raise TypeError("%" + c + " format: an integer is required, not " + self.__pyc_type_name__())
+    return 0
+  def __pyc_fmtfloat__(self):
+    if hasattr(self, "__float__"):
+      return self.__float__()
+    if hasattr(self, "__index__"):
+      return self.__index__() + 0.0
+    if __pyc_exc__ is None:
+      raise TypeError("must be real number, not " + self.__pyc_type_name__())
+    return 0.0
+  def __pyc_fmtchar__(self):
+    if hasattr(self, "__index__"):
+      return chr(self.__index__())
+    if __pyc_exc__ is None:
+      raise TypeError("%c requires int or char")
+    return ""
   # issues/196: CPython's object.__init__, which `Base.__init__(self)`
   # reaches when no class in the MRO defines one (shedskin's
   # ModuleVisitor calls `ast_utils.BaseNodeVisitor.__init__(self)`).
@@ -428,6 +528,8 @@ class __pyc_closure_type__:
                              __pyc_primitive__(__pyc_symbol__("index_object"), self, 0),
                              __pyc_primitive__(__pyc_symbol__("index_object"), self, 1).__pyc_deepcopy__())
 class __pyc_None_type__:
+  def __pyc_type_name__(self):
+    return "NoneType"
   def __pyc_translated__(self):  # a translate() table's value: deleted
     return ""
   def __bool__(self):
@@ -486,9 +588,17 @@ class __pyc_None_type__:
     return True
 
 class bool:
-  # issues/168: a computed format's argument stays a bool (__pyc_any_type__).
-  def __pyc_fmtval__(self, c):
-    return self
+  def __pyc_type_name__(self):
+    return "bool"
+  # issues/200: see __pyc_any_type__.
+  def __pyc_fmtint__(self, c):
+    return self.__pyc_int__()
+  def __pyc_fmtindex__(self, c):
+    return self.__pyc_int__()
+  def __pyc_fmtfloat__(self):
+    return self.__pyc_int__() + 0.0
+  def __pyc_fmtchar__(self):
+    return chr(self.__pyc_int__())
   # issues/176: int(True) == 1, float(False) == 0.0.
   def __pyc_int__(self):
     if self:

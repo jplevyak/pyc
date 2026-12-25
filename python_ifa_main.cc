@@ -300,20 +300,6 @@ static void format_string_emit_arg(FILE *fp, Var *av, char conv) {
   fputs(av->cg_string, fp);
 }
 
-// issues/165: one tag per argument for the non-constant-format path --
-// 'i' integer (passed as int64), 'f' float (passed as double), 's'
-// anything else (passed as a pointer). The runtime pairs these with the
-// conversions it finds; see _CG_format_string_tagged in pyc_c_runtime.h
-// for why the repair cannot happen at either end alone.
-static char format_string_tag(Sym *t) {
-  if (!fmt_arg_is_numeric(t)) return 's';
-  // 'b' is 'i' everywhere except `%s`: CPython's `"%d" % True` is "1" but
-  // `"%s" % True` is "True". With a constant format the frontend's __str__
-  // pre-conversion carries that distinction; the tag has to carry it here.
-  if (t == sym_bool) return 'b';
-  return t->num_kind == IF1_NUM_KIND_FLOAT ? 'f' : 'i';
-}
-
 // issues/172: what a resume by next() delivers to a paused `x = yield`.
 // CPython delivers None -- except that the FIRST resume, which starts the
 // body, delivers nothing at all, since no yield is paused yet. The
@@ -443,46 +429,6 @@ static void format_string_codegen(FILE *fp, PNode *n, Fun *f) {
   Vec<char> convs;
   if (fmt) collect_format_convs(fmt, convs);
   bool is_tuple = v->type && v->type->type_kind == Type_RECORD && !cg_has_classtag(v->type);
-  // issues/168: a format that is constant only HERE -- a function returning
-  // one literal, propagated into str.__mod__ -- was never read by the
-  // frontend, so a number meeting its `%s` arrived unconverted, and the
-  // casts below have nothing that renders a number as text: `%s` read 42 as
-  // a pointer and segfaulted. The tagged runtime renders it, so take that
-  // path for such a format, exactly as for one not known at all.
-  bool num_meets_s = false;
-  for (int i = 0; i < convs.n; i++) {
-    if (!strchr("sra", convs[i])) continue;
-    Sym *at = is_tuple ? (i < v->type->has.n ? v->type->has[i]->type : nullptr) : v->type;
-    if (fmt_arg_is_numeric(at)) num_meets_s = true;
-  }
-  // issues/165: with a NON-constant format there are no conversions to
-  // match arguments against, so the casts below cannot be chosen -- an
-  // integer got widened and a float was left as a double, which then met
-  // `%d` in the wrong register class. Hand the argument TYPES to the
-  // runtime instead and let it pair them with the format it can see.
-  if (!fmt || num_meets_s) {
-    fputs("_CG_format_string_tagged(", fp);
-    fputs(n->rvals[2]->cg_string, fp);
-    fputs(", \"", fp);
-    if (is_tuple)
-      for (int i = 0; i < v->type->has.n; i++) fputc(format_string_tag(v->type->has[i]->type), fp);
-    else
-      fputc(format_string_tag(v->type), fp);
-    fputs("\"", fp);
-    if (is_tuple) {
-      for (int i = 0; i < v->type->has.n; i++) {
-        fputs(", ", fp);
-        if (format_string_tag(v->type->has[i]->type) == 'i') fputs("(int64)", fp);
-        fprintf(fp, "%s->e%d", v->cg_string, i);
-      }
-    } else {
-      fputs(", ", fp);
-      if (format_string_tag(v->type) == 'i') fputs("(int64)", fp);
-      fputs(v->cg_string, fp);
-    }
-    fputs(");\n", fp);
-    return;
-  }
   fputs("_CG_format_string(", fp);
   fputs(n->rvals[2]->cg_string, fp);
   if (is_tuple) {
@@ -1190,30 +1136,35 @@ static void emit_tuple_arity_methods(FILE *f, std::vector<int> &arities, bool ca
   fputs("    return x\n", f);
   specs.push_back(spec_for(none, 1));
 
-  // issues/168: a computed format's arguments, each converted at a constant
-  // index so the conversion is that field's own (__pyc_any_type__'s
-  // __pyc_fmtconv__ is the one-value case). A list-layout tuple has one
-  // element type, so its runtime loop builds a list-layout tuple back.
+  // issues/168, 201: a computed format's arguments, each rendered at a
+  // constant index so the conversion is that field's own (__pyc_any_type__'s
+  // __pyc_fmtall__ is the one-value case). A list-layout tuple has one
+  // element type, so it loops.
+  cchar *few = "      raise TypeError(\"not enough arguments for format string\")\n";
+  cchar *many = "      raise TypeError(\"not all arguments converted during string formatting\")\n";
   for (int k : arities) {
-    fputs("  def __pyc_fmtconv__(self, convs):\n", f);
-    if (!k) {
-      fputs("    return self\n", f);
-    } else {
-      fputs("    return (", f);
-      for (int i = 0; i < k; i++)
-        fprintf(f, "%s__pyc_primitive__(__pyc_symbol__(\"index_object\"), self, %d).__pyc_fmtval__(convs[%d:%d])",
-                i ? ", " : "", i, i, i + 1);
-      fputs(k == 1 ? ",)\n" : ")\n", f);
-    }
+    fputs("  def __pyc_fmtall__(self, f):\n    n = __pyc_c_call__(int, \"_CG_fmt_count\", str, f)\n", f);
+    fprintf(f, "    if n > %d:\n%s", k, few);
+    if (k) fprintf(f, "    if n < %d:\n%s", k, many);
+    fputs("    r = __pyc_c_call__(str, \"_CG_fmt_text\", str, f, int, 0)\n", f);
+    for (int i = 0; i < k; i++)
+      fprintf(f,
+              "    s = __pyc_primitive__(__pyc_symbol__(\"index_object\"), self, %d).__pyc_fmtarg__("
+              "__pyc_c_call__(str, \"_CG_fmt_spec\", str, f, int, %d))\n"
+              "    r = __pyc_c_call__(str, \"_CG_fmt_join\", str, r, str, s, str, "
+              "__pyc_c_call__(str, \"_CG_fmt_text\", str, f, int, %d))\n",
+              i, i, i + 1);
+    fputs("    return r\n", f);
     specs.push_back(spec_for(self_k(k), 2));
   }
-  fputs("  def __pyc_fmtconv__(self, convs):\n", f);
-  fputs("    n = len(self)\n", f);
-  fputs("    if n == 0: return self\n", f);
-  fputs("    r = []\n", f);
+  fputs("  def __pyc_fmtall__(self, f):\n    n = len(self)\n    k = __pyc_c_call__(int, \"_CG_fmt_count\", str, f)\n", f);
+  fprintf(f, "    if k > n:\n%s    if k < n:\n%s", few, many);
+  fputs("    r = __pyc_c_call__(str, \"_CG_fmt_text\", str, f, int, 0)\n", f);
   fputs("    for i in range(n):\n", f);
-  fputs("      r.append(self[i].__pyc_fmtval__(convs[i:i + 1]))\n", f);
-  fputs("    return __pyc_primitive__(__pyc_symbol__(\"make_seq\"), tuple, r)\n", f);
+  fputs("      s = self[i].__pyc_fmtarg__(__pyc_c_call__(str, \"_CG_fmt_spec\", str, f, int, i))\n", f);
+  fputs("      r = __pyc_c_call__(str, \"_CG_fmt_join\", str, r, str, s, str, "
+        "__pyc_c_call__(str, \"_CG_fmt_text\", str, f, int, i + 1))\n", f);
+  fputs("    return r\n", f);
   specs.push_back(spec_for(none, 2));
 
   // CPython's tuple.index: start/stop normalized like a slice (as list.index
@@ -2316,6 +2267,9 @@ static void inject_container_bases(Vec<PycModule *> &mods, Vec<PyDAST *> &progra
                "    self._items = s._items\n    self._len = s._len\n"
                "    self._index = s._index\n    self._mask = s._mask\n";
     }
+    rename("__pyc_type_name__", "__pyc_plain_type_name__");
+    src += "  def __pyc_type_name__(self):\n"
+           "    if type(self) is " + cls + ":\n      return \"" + cls + "\"\n    return type(self).__name__\n";
     if (cls != "dict") {
       rename("__str__", "__pyc_plain_repr__");
       src += "  def __repr__(self):\n"
@@ -2326,7 +2280,6 @@ static void inject_container_bases(Vec<PycModule *> &mods, Vec<PyDAST *> &progra
              (cls == "set" ? "    return n + \"(\" + s + \")\"\n" : "    return n + s[9:]\n") +
              "  def __str__(self):\n    return self.__repr__()\n";
     }
-    if (src.empty()) continue;
     src = "class __pyc_container_base__:\n" + src;
     PyDAST *g = dparse_python_buf_to_ast("<container_base>", src.c_str(), (int)src.size());
     if (!g) fail("internal error: the additions to %s do not parse", k.cls);

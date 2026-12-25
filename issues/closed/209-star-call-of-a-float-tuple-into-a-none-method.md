@@ -1,6 +1,6 @@
 # 209 — `obj.m(*t)` of a float tuple into a method that stores its arguments emits an invalid cast
 
-**Status:** open. Found 2026-11-22 while landing enum (issues/208), whose
+**Status:** closed 2026-12-24; no longer happens. Found 2026-11-22 while landing enum (issues/208), whose
 lowering now passes a tuple display's elements by index and so avoids it.
 A refusal at the C/LLVM level, not a wrong answer.
 
@@ -40,3 +40,8 @@ where it holds an argument value.
 Find which Var gets the None type: the star-unpack path (issues/189's
 arity binding) against the setter's result Var. Compare with the
 `p.g(t[0], t[1])` IR.
+
+## Closed
+
+The program above matches CPython on both backends and under `--strict`. Which change
+fixed it was not looked for. Test: `star_call_float_tuple_method`.

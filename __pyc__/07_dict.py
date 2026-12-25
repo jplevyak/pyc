@@ -310,6 +310,8 @@ class __dict_items__:
     return self._d.__pyc_view_prefix__() + "_items(" + self.__pyc_tolist__().__repr__() + ")"
 
 class dict:
+  def __pyc_type_name__(self):
+    return "dict"
   def __init__(self):
     # issues/017: without this, _keys/_vals/_len would need to be bare
     # class-body attributes -- shared (via the prototype-clone
@@ -617,6 +619,25 @@ class dict:
     return __dict_values__(self)
   def items(self):
     return __dict_items__(self)
+  def __pyc_fmt_mapping__(self):
+    return True
+  def __pyc_fmtmap__(self, f):  # "%(key)s" % d
+    r = __pyc_c_call__(str, "_CG_fmt_text", str, f, int, 0)
+    n = __pyc_c_call__(int, "_CG_fmt_count", str, f)
+    i = 0
+    while i < n:
+      s = __pyc_c_call__(str, "_CG_fmt_spec", str, f, int, i)
+      if s[0] != "(":
+        raise TypeError("not enough arguments for format string")
+      k = s.rfind(")")
+      if self._len == 0:
+        raise KeyError(repr(s[1:k]))
+      v = self[s[1:k]].__pyc_fmtarg__(s[k + 1:])
+      i += 1
+      r = __pyc_c_call__(str, "_CG_fmt_join", str, r, str, v, str, __pyc_c_call__(str, "_CG_fmt_text", str, f, int, i))
+      if __pyc_exc__ is not None:
+        return r
+    return r
   # What a view's repr calls its dict's type: OrderedDict's say "odict".
   def __pyc_view_prefix__(self):
     return "dict"

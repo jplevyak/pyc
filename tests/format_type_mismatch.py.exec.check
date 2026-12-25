@@ -1,0 +1,20 @@
+error: %d format: a real number is required, not str
+error: %i format: a real number is required, not NoneType
+error: %u format: a real number is required, not list
+error: %x format: an integer is required, not str
+error: %X format: an integer is required, not float
+error: %o format: an integer is required, not NoneType
+error: must be real number, not str
+error: must be real number, not list
+error: must be real number, not NoneType
+error: %c requires int or char
+error: %c requires int or char
+error: %c arg not in range(0x110000)
+error: %d format: a real number is required, not Plain
+error: must be real number, not Plain
+error: %d format: a real number is required, not str
+error: %d format: a real number is required, not str
+True
+3 1 ff 10 2.0
+xA  y|z  |
+n=5

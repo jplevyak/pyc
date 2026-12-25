@@ -1,6 +1,6 @@
 # 194 — an empty set prints as `{}`
 
-**Status:** open, filed 2026-11-19. Found while scoping dataclasses (a
+**Status:** closed 2026-12-24; fixed by `1352cfe7`. filed 2026-11-19. Found while scoping dataclasses (a
 `default_factory=set` field is usually empty). A **silent wrong answer**:
 `{}` is CPython's spelling of an empty DICT.
 
@@ -29,3 +29,6 @@ Return `"set()"` when `self._len` is 0. Test: the lines above in
 
 Related, not this issue: `frozenset` is not supported at all ("builtin
 'frozenset' is not supported by pyc").
+
+Every line above matches CPython on both backends and under `--strict`. Test:
+`set_and_range_text`.

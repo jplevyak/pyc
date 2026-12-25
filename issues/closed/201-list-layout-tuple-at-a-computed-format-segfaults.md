@@ -1,7 +1,7 @@
 # 201 — a list-layout tuple at a computed `%` segfaults
 
-**Status:** open. Filed 2026-11-19, found writing the test for
-[199](closed/199-percent-r-in-a-computed-format.md). Present before 199's
+**Status:** fixed 2026-12-24. Filed 2026-11-19, found writing the test for
+[199](199-percent-r-in-a-computed-format.md). Present before 199's
 change (checked against the pushed HEAD `ce537989`). A crash at run time.
 
 ## Symptom
@@ -42,3 +42,25 @@ it: `format_string_codegen` and the LLVM lowering in `cg_emit_llvm.cc`.
 
 Extend `tests/format_nonconstant_repr.py` with `tuple(list)` and a tuple
 slice as the operand, of strs, ints and floats.
+
+## Fixed
+
+`str.__mod__` no longer passes a computed format's arguments to C as varargs. C helpers
+(`_CG_fmt_spec`, `_CG_fmt_text`, `pyc_c_runtime.h`) hand out the format's pieces, each value
+renders itself as text for the conversion it meets (`__pyc_fmtarg__`), and the texts are
+joined. A list-layout tuple is a loop over its elements. `_CG_format_string_tagged` and its
+type tags ([165](165-percent-d-truncates-a-64-bit-int-to-32-bits.md)) are gone from the
+runtime and both backends. A computed format of three arguments takes 0.75 us, against
+0.27 before; a constant one is unchanged.
+
+A first version split the format into a list in Python. That made `--strict` refuse
+sunfish, which formats nothing at run time: before the types converge, `op.slot % 2` in
+`re` may be a str's, so the body is analysed, and its lists shared a contour with the
+program's ([ifa/170](../../ifa/issues/170-FA-contours-minted-on-transient-types-are-never-remerged.md)).
+A builtin operator's body should not create containers.
+
+Also right now, for a computed format: too few or too many arguments, an unknown
+conversion and an incomplete format raise CPython's errors, and `%(key)s` takes a dict
+(of one value type).
+
+Test: `format_computed_arguments`.

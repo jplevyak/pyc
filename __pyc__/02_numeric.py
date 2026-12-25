@@ -1,7 +1,17 @@
 class int:
-  # issues/168: a computed format's argument stays a number (__pyc_any_type__).
-  def __pyc_fmtval__(self, c):
+  def __pyc_type_name__(self):
+    return "int"
+  # issues/200: see __pyc_any_type__.
+  def __pyc_fmtint__(self, c):
     return self
+  def __pyc_fmtindex__(self, c):
+    return self
+  def __pyc_fmtfloat__(self):
+    return self + 0.0
+  def __pyc_fmtchar__(self):
+    if self < 0 or self > 1114111:
+      raise OverflowError("%c arg not in range(0x110000)")
+    return chr(self)
   # issues/176: int(x) / float(x) dispatch on x (the synthesized __coerce__).
   # Not the coerce primitive: from Python, `int`/`float` as its target name
   # C's 32-bit int and an undeclared `_CG_float`, not int64/float64.
@@ -258,8 +268,12 @@ class int:
                           int, self, str, spec)
 
 class float:
-  # issues/168: a computed format's argument stays a number (__pyc_any_type__).
-  def __pyc_fmtval__(self, c):
+  def __pyc_type_name__(self):
+    return "float"
+  # issues/200: see __pyc_any_type__. %d truncates; %x refuses a float.
+  def __pyc_fmtint__(self, c):
+    return self.__pyc_int__()
+  def __pyc_fmtfloat__(self):
     return self
   # issues/176: see int's. Truncates toward zero, as CPython's int(float).
   def __pyc_int__(self):

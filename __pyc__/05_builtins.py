@@ -65,6 +65,8 @@ def __pyc_assert_fail__(msg):
     raise AssertionError(msg)
 
 class range:
+  def __pyc_type_name__(self):
+    return "range"
   i = 0
   j = 0
   s = 1

@@ -31,6 +31,8 @@ class __set_iter__:
     return self._items[self._pos - 1]
 
 class set:
+  def __pyc_type_name__(self):
+    return "set"
   # issues/118: a hash index over insertion-ordered storage. `_items`
   # holds the elements in insertion order (iteration, printing and
   # pop() see that order, as before); `_index` is an open-addressed
@@ -370,6 +372,8 @@ def __pyc_set_from_iterable__(s, other):
 # freeze it, returning a frozenset as CPython's do when the left operand
 # is one (`s | fs` is a set, `fs | s` a frozenset).
 class frozenset:
+  def __pyc_type_name__(self):
+    return "frozenset"
   # None, not (): a default is evaluated where the class is defined, and
   # `()` built an empty tuple in every program, frozenset used or not.
   def __init__(self, iterable=None):

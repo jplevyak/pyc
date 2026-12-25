@@ -60,4 +60,4 @@ chosen at run time, of strs, objects whose `__repr__` and `__str__` differ,
 ints, floats, bools, None and lists, as one value and in tuples, with widths.
 Matches CPython on both backends. A list-layout tuple as the right operand
 crashes before and after this fix:
-[201](../201-list-layout-tuple-at-a-computed-format-segfaults.md).
+[201](201-list-layout-tuple-at-a-computed-format-segfaults.md).

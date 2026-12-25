@@ -1,7 +1,7 @@
 # 200 — `"%d" % "x"` prints a pointer
 
-**Status:** open. Filed 2026-11-19, found probing what `logging`
-([197](197-logging.md)) would need. A silent wrong answer.
+**Status:** fixed 2026-12-24. Filed 2026-11-19, found probing what `logging`
+([197](../197-logging.md)) would need. A silent wrong answer.
 
 ## Symptom
 
@@ -47,3 +47,17 @@ conversions; `%c requires int or char`).
 `tests/format_type_mismatch.py`: each conversion family against a str,
 through a constant and a computed format, each caught and printed. Compare
 with CPython on both backends.
+
+## Fixed
+
+Not in the two places proposed above. Each argument converts itself, by dispatch, before
+the format sees it: `__pyc_fmtint__`, `__pyc_fmtindex__`, `__pyc_fmtfloat__` and
+`__pyc_fmtchar__` (`__pyc_any_type__`, `__pyc__/00_runtime.py`) return the value a
+conversion prints or raise CPython's `TypeError`. A constant format calls them from
+`convert_format_arg` (`python_ifa_build_if1.cc`), with an exception check after each; a
+computed one from `__pyc_fmtarg__` ([201](201-list-layout-tuple-at-a-computed-format-segfaults.md)).
+
+Also right now: `"%c" % "x"`, which printed a stray byte; `%x` of a float, which
+truncated and is a `TypeError`; an object with `__index__`, `__int__` or `__float__`.
+
+Test: `format_type_mismatch`.

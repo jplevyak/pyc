@@ -12,6 +12,8 @@ class __pyc_bytes_fmtarg__:
     self.b = b
 
 class bytes:
+  def __pyc_type_name__(self):
+    return "bytes"
   def __pyc_bytes_fmtarg__(self):
     return __pyc_bytes_fmtarg__(2, 0, 0.0, self)
   # bytes shares str's exact length-prefixed char* buffer layout (see

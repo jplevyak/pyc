@@ -1,0 +1,39 @@
+[u|v]
+1-2 1.5 2.25
+2 3 a
+error: not enough arguments for format string
+error: not all arguments converted during string formatting
+error: %d format: a real number is required, not str
+    1|2    |+3|00004|ff|FF|10
+  2.2%|3.00e+00|0.5|3
+    a|b    |cd|'q'|'q'
+None True [1, 2] {'k': 1}
+xA 1 1.0
+    3|2   |2.2
+    3|3    |
+1-002 v
+plain 100%
+error: %d format: a real number is required, not str
+error: %x format: an integer is required, not float
+error: must be real number, not NoneType
+error: %c requires int or char
+error: not enough arguments for format string
+error: %d format: a real number is required, not str
+error: not all arguments converted during string formatting
+error: unsupported format character 'y' (0x79) at index 1
+error: incomplete format
+error: format requires a mapping
+error: 'k'
+error: %d format: a real number is required, not D
+error: %d format: a real number is required, not list
+    3|ab  |2.2|   1.500|end
+%    7 % 1 2
+x|    y
+error: * wants int
+error: not enough arguments for format string
+error: incomplete format key
+error: incomplete format
+error: incomplete format
+error: %d format: a real number is required, not str
+error: bad str
+error: bad str

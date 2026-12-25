@@ -102,7 +102,7 @@ dataclasses import *`.
   `_CG_unknown_type`).
 - **`__repr__` does not guard recursion** (CPython prints `...` for a
   dataclass that contains itself); pyc's recurses.
-- An empty set field prints as `{}`: [194](194-repr-of-an-empty-set.md).
+- An empty set field prints as `{}`: [194](closed/194-repr-of-an-empty-set.md).
 
 ## Tests
 
