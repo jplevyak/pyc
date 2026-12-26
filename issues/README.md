@@ -111,11 +111,13 @@ many libraries but are representation decisions, taken separately.
 | [215](215-sum-of-floats-refused-under-strict.md) | open: `sum()` of a float list is refused under `--strict` (`{int64, float64}`), because the zero-iteration `return start` is typed as reachable. |
 | [252](252-a-class-attribute-whose-function-the-class-does-not-tell.md) | open: a class attribute whose function is chosen at run time, and a computed `__init__`, `__new__` or `__call__`, are refused. |
 | [254](closed/254-a-binary-operator-on-one-of-several-classes-is-refused.md) | closed 2026-12-25: operators on a receiver of several classes; an inherited `__iadd__` is no longer hidden by `__add__`. |
-| [255](255-a-bound-method-kept-in-a-variable-from-one-of-several-classes.md) | open: `m = o.g` called more than once, where `o` may be one of several classes, is refused. |
+| [255](closed/255-a-bound-method-kept-in-a-variable-from-one-of-several-classes.md) | closed 2026-12-25: a bound method of one of several classes can be kept, passed on and called; one that is never called is no longer `None`. |
 | [256](closed/256-a-user-defined-new-is-never-called.md) | closed 2026-12-25: a class's own `__new__` is called. |
 | [257](closed/257-the-repl-cache-outlives-the-compiler.md) | closed 2026-12-25: the REPL's cache is keyed on the compiler, and a redirected file ends. |
 | [258](closed/258-calling-a-class-taken-from-a-list.md) | closed 2026-12-25: a class known only at run time can be called, read and used in `isinstance`. |
 | [259](259-one-module-variable-for-two-loops.md) | open: a module-level variable reused by a second loop over other classes keeps the first loop's types there, and is refused. |
+| [260](260-one-variable-holding-different-methods.md) | open: `for f in [b.g, b.h]` or `[b.g, plain]`, then `f(1)`, is refused. |
+| [261](261-a-static-method-through-objects-of-several-classes.md) | open: `o.g(1)` with `g` a static or class method and `o` of several classes is refused. |
 | [216](216-dataclasses-functions-and-operator-getters.md) | closed on landing 2026-11-25: `dataclasses.fields/astuple/asdict/replace` as methods the lowering generates when used, and `operator.attrgetter/methodcaller` with constant names lowered per call site. Found and fixed a frozen dataclass with a default raising at class creation. |
 | [212](212-flow-analysis-never-finishes-a-pass-on-fysphun.md) | flow analysis never finishes pass 1 on fysphun when `int.__floordiv__` is Python-level arithmetic: a widened `{int, float}` field plus operator calls in the body. Avoided in 211 by a runtime call; the analysis defect is open, with the reproduction. |
 | [211](211-round-and-floor-division.md) | closed on landing 2026-11-24: `round()` is CPython's (half to even, `ndigits` on floats and ints, `__round__`); it rounded half away from zero and had no `ndigits`. Fixed with it: `//` near int64's limits, `//=` (truncated / true division), the sign of a zero float floor quotient. |

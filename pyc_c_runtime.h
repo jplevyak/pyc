@@ -2246,6 +2246,8 @@ inline void _CG_none_receiver(const char *sel) {
     printf("Unhandled exception: object of type 'NoneType' has no len()\n");
   else if (!strcmp(sel, "__iter__"))
     printf("Unhandled exception: 'NoneType' object is not iterable\n");
+  else if (!strcmp(sel, "__call__"))
+    printf("Unhandled exception: 'NoneType' object is not callable\n");
   else
     printf("Unhandled exception: 'NoneType' object has no attribute '%s'\n", sel);
   fflush(stdout);
