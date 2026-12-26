@@ -74,6 +74,7 @@ class PycAST : public IFAAST {
   // unaffected case). Set once in build_syms_pyda, read back during
   // build_if1_pyda's construction of the closure-creation-site code.
   Sym *closure_cls;
+  Sym *member_class;  // a store target `C.ATTR`, C a class by name: that class (issues/173)
 
   uint32 is_builtin : 1;
   uint32 is_member : 1;

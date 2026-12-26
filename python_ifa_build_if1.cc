@@ -1437,6 +1437,44 @@ static int lower_struct_call(Sym *f, Vec<PyDAST *> &pos_args, Vec<PyDAST *> &kw_
   return 1;
 }
 
+static Sym *find_class_method_fn(Sym *cls, cchar *name);
+
+// issues/173: `C.ATTR` for a class attribute with accessors
+// (lower_class_attributes), C a class by name. Null when C's own field is it.
+static Sym *class_attr_accessor(Sym *cls, cchar *attr, cchar *kind) {
+  if (!cls || !cls->self || cls->type_kind != Type_RECORD || !attr || !pyc_is_class_attr_name(attr)) return nullptr;
+  char acc[512], cown[512];
+  snprintf(acc, sizeof(acc), "__pyc_cls_%s_%s__", kind, attr);
+  snprintf(cown, sizeof(cown), "__pyc_cown_%s__", attr);
+  bool own = false, own_flag = false;
+  for (Sym *m : cls->has)
+    if (m && m->name && m->in == cls) {
+      own = own || !strcmp(m->name, acc);
+      own_flag = own_flag || !strcmp(m->name, cown);
+    }
+  if (own && !own_flag) return nullptr;
+  return find_class_method_fn(cls, acc);
+}
+
+// `getattr(o, "ATTR")`: the read of `o.ATTR`, through its accessor when the
+// name has one.
+static void emit_getattr(Code **code, PycAST *ast, PycCompiler &ctx, Sym *obj, Sym *sel, Sym *result) {
+  if (sel->is_symbol && sel->name && pyc_is_property_name(sel->name)) {
+    if (Sym *get = class_attr_accessor(obj, sel->name, "get")) {
+      if1_send(if1, code, 1, 1, get, result)->ast = ast;
+      return;
+    }
+    if (!(obj->self && obj->type_kind == Type_RECORD)) {
+      char acc[512];
+      snprintf(acc, sizeof(acc), "__pyc_get_%s__", sel->name);
+      call_method(code, ast, obj, make_symbol(acc), result, 0);
+      emit_exc_check(code, ast, ctx);
+      return;
+    }
+  }
+  emit_member_read(code, ast, ctx, obj, sel, result);
+}
+
 static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAST *ast, PycCompiler &ctx) {
   Sym *f = atom_ast->sym;
   // Collect positional and keyword args from the call trailer
@@ -1540,7 +1578,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       PycAST *obj_ast = getAST(pos_args[0], ctx);
       Sym *sel = attr_selector(pos_args[1], ast, ctx);
       ast->rval = new_sym(ast);
-      emit_member_read(&ast->code, ast, ctx, obj_ast->rval, sel, ast->rval);
+      emit_getattr(&ast->code, ast, ctx, obj_ast->rval, sel, ast->rval);
       return 1;
     }
   }
@@ -1566,7 +1604,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       ast->rval = new_sym(ast);
       Code *then_code = nullptr;
       Sym *then_val = new_sym(ast);
-      emit_member_read(&then_code, ast, ctx, obj_ast->rval, sel, then_val);
+      emit_getattr(&then_code, ast, ctx, obj_ast->rval, sel, then_val);
       if1_if(if1, &ast->code, nullptr, has, then_code, then_val, nullptr, dflt_ast->rval, ast->rval, ast);
       return 1;
     }
@@ -3704,7 +3742,14 @@ Vec<Code *> pyc_attribute_stores;  // the program's own `obj.ATTR = val`
 
 static void emit_member_store(Code **code, PycAST *ast, PyDAST *at, Sym *obj, Sym *attr, Sym *val, Sym *result,
                               PycCompiler &ctx) {
+  Sym *cls = at ? getAST(at, ctx)->member_class : nullptr;  // `C.ATTR = v`, C a class by name
+  if (attr && !(at && at->is_raw_field))
+    if (Sym *set = class_attr_accessor(cls, attr->name, "set")) {
+      if1_send(if1, code, 2, 1, set, val, result)->ast = ast;
+      return;
+    }
   if (attr && attr->name && pyc_is_setter_name(attr->name) && !(at && at->is_raw_field) &&
+      !(cls && pyc_is_class_attr_name(attr->name)) &&
       !(at && at->filename && !strcmp(at->filename, "<property_accessors>"))) {
     char acc[512];
     snprintf(acc, sizeof(acc), "__pyc_set_%s__", attr->name);
@@ -4097,8 +4142,15 @@ static void build_if1_with_items(PyDAST *stmt_node, int item_idx, PycCompiler &c
 // links). Used by PY_power's class-qualified attribute resolution.
 static Sym *find_class_method_fn(Sym *cls, cchar *name) {
   if (!cls || !name) return nullptr;
-  for (Sym *h : cls->has)
-    if (h && h->name && !strcmp(h->name, name) && h->alias && h->alias->is_fun) return h->alias;
+  // In MRO order: a diamond's other side comes before the shared base.
+  Vec<Sym *> mro;
+  c3_mro(cls, mro);
+  if (!mro.n) mro.add(cls);
+  for (Sym *k : mro)
+    for (Sym *h : k->has)
+      if (h && h->name && (!h->in || h->in == k || h->in->is_fun) && !strcmp(h->name, name) && h->alias &&
+          h->alias->is_fun)
+        return h->alias;
   for (Sym *inc : cls->includes)
     if (Sym *r = find_class_method_fn(inc, name)) return r;
   return nullptr;
@@ -4816,9 +4868,13 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         Sym *tmp = new_sym(ast), *tmp2 = new_sym(ast);
         // The read half goes through the getter for a property name, as a
         // plain `obj.ATTR` read does.
-        bool accessor = t->sym && t->sym->name && pyc_is_property_name(t->sym->name) &&
+        Sym *cls_get = tgt_node->is_raw_field || !t->sym ? nullptr : class_attr_accessor(t->member_class, t->sym->name, "get");
+        bool accessor = t->sym && t->sym->name && pyc_is_property_name(t->sym->name) && !tgt_node->is_raw_field &&
+                        !(t->member_class && pyc_is_class_attr_name(t->sym->name)) &&
                         !(tgt_node->filename && !strcmp(tgt_node->filename, "<property_accessors>"));
-        if (accessor) {
+        if (cls_get)
+          if1_send(if1, &ast->code, 1, 1, cls_get, tmp2)->ast = ast;
+        else if (accessor) {
           char acc[512];
           snprintf(acc, sizeof(acc), "__pyc_get_%s__", t->sym->name);
           call_method(&ast->code, ast, t->rval, make_symbol(acc), tmp2, 0);
@@ -5603,7 +5659,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // CPython), and not inside the default accessors themselves,
           // whose `self.NAME` is the field read.
           if (pyc_is_property_name(attr) && !(n->ctx == PY_STORE && i == n->children.n - 1) &&
-              !(cur_val && cur_val->self && cur_val->type_kind == Type_RECORD) &&
+              !(cur_val && cur_val->self && cur_val->type_kind == Type_RECORD) && !n->is_raw_field &&
               !(n->filename && !strcmp(n->filename, "<property_accessors>"))) {
             char acc[512];
             snprintf(acc, sizeof(acc), "__pyc_get_%s__", attr);
@@ -5613,6 +5669,13 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             cur_val = t;
             continue;
           }
+          if (!(n->ctx == PY_STORE && i == n->children.n - 1) && !n->is_raw_field)
+            if (Sym *get = class_attr_accessor(cur_val, attr, "get")) {
+              Sym *t = new_sym(ast);
+              if1_send(if1, &ast->code, 1, 1, get, t)->ast = ast;
+              cur_val = t;
+              continue;
+            }
           // issue 027 feature: `ClassName.attr` -- class-qualified
           // member access. When attr names a method-valued prototype
           // field (own or inherited; the has[]/alias convention),
@@ -5977,6 +6040,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       if (pending_member) {
         Sym *obj = cur_val->self ? cur_val->self : cur_val;
         if (n->ctx == PY_STORE) {
+          ast->member_class = cur_val->self && cur_val->type_kind == Type_RECORD ? cur_val : nullptr;
           ast->is_member = 1;
           ast->sym = pending_sym;
           ast->rval = obj;

@@ -2,6 +2,7 @@
 #include "python_ifa_int.h"
 #include "python_parse.h"
 #include <algorithm>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -514,6 +515,7 @@ bool pyc_report_method_stores() {
     Code *code;
   };
   std::vector<Store> stores;
+  std::set<std::string> lost;
   auto each = [](Fun *f, Var *v, auto fn) {
     for (EntrySet *es : f->ess)
       if (es)
@@ -525,6 +527,16 @@ bool pyc_report_method_stores() {
     for (PNode *p : f->fa_all_PNodes) {
       if (!p->fa_live || !p->prim || p->prim->index != P_prim_setter || !pyc_attribute_stores.set_in(p->code)) continue;
       cchar *name = symbol(p->rvals[3]);
+      // A store through a class value that lower_class_attributes gave no
+      // accessor would reach nothing.
+      if (name)
+        each(f, p->rvals[1], [&](CreationSet *cs) {
+          if (!cs->sym->is_meta_type) return;
+          cchar *path = p->code->pathname() ? p->code->pathname() : "?";
+          if (lost.insert(std::string(path) + ":" + std::to_string(p->code->line()) + name).second)
+            fprintf(stderr, "%s:%d: error: '%s' is stored on a class value here, which is not supported (issues/173)\n",
+                    path, p->code->line(), name);
+        });
       bool fun = false;
       each(f, p->rvals[4], [&](CreationSet *cs) { fun = fun || cs->sym->fun || cs->sym->is_closure_class || cs->sym == sym_closure; });
       if (!name || !fun) continue;
@@ -532,7 +544,7 @@ bool pyc_report_method_stores() {
         if (Sym *cls = class_accessed(p->rvals[1], cs)) stores.push_back({cls, name, p->code});
       });
     }
-  if (stores.empty()) return true;
+  if (stores.empty()) return lost.empty();
   // Does an instance of `cls` get `name` from a class one of the stores changes?
   std::set<Code *> refused;
   auto read = [&](Sym *cls, cchar *name) {
@@ -576,7 +588,7 @@ bool pyc_report_method_stores() {
                       "in the class body makes a method (issues/253)\n",
               path, s.code->line(), s.name, cls);
     }
-  return refused.empty();
+  return refused.empty() && lost.empty();
 }
 
 // Reports each accommodation the analysed program reaches, at each call
@@ -1891,6 +1903,340 @@ static void hide_inherited_properties(PyDAST *n) {
   for (PyDAST *c : n->children) hide_inherited_properties(c);
 }
 
+// issues/173 item 1: a class attribute stored through its class.
+//
+// An instance copies its class's attributes when it is made, and a subclass
+// when it is defined, so a later `A.n = 4` reached neither. CPython looks the
+// name up when it is read: the instance's own value, then the classes of the
+// MRO. For a name some code stores on a class, and reads in any way but
+// through the class that holds it, that lookup is written out as accessors,
+// chosen by dispatch on the receiver as a property's are:
+//
+//     class A:
+//       n = 2
+//       __pyc_own_n__ = False                 # an instance's own value?
+//       def __pyc_get_n__(self):
+//         return self.n if self.__pyc_own_n__ else A.n
+//       def __pyc_set_n__(self, v): self.n = v; self.__pyc_own_n__ = True
+//       @__pyc_metamethod__                   # `cls.n`, on a class value
+//       def __pyc_get_n__(cls): return A.n
+//       @__pyc_metamethod__
+//       def __pyc_set_n__(cls, v): A.n = v
+//       @staticmethod                         # `B.n`, B a subclass by name
+//       def __pyc_cls_get_n__(): return A.n
+//
+// A subclass inherits them. One that may get a value of its own from a store
+// (`B.n = 5`) has its own set, which ask `B.__pyc_cown_n__` first and then the
+// base. The scan below only decides which NAMES take accessors; a name with
+// accessors it did not need behaves the same.
+static Vec<cchar *> class_attr_names;
+
+struct ClassDecl {
+  PyDAST *def, *body;
+  cchar *name;
+  bool top, decorated;
+};
+
+static cchar *trailing_attr(PyDAST *n) {
+  if (!n || n->kind != PY_power || n->children.n < 2) return nullptr;
+  PyDAST *a = n->children.last();
+  return a->kind == PY_attribute && a->children.n ? a->children[0]->str_val : nullptr;
+}
+
+static void body_names(PyDAST *n, Vec<cchar *> &out) {
+  if (n->kind == PY_name && n->str_val) out.add(n->str_val);
+  if (n->kind == PY_tuple || n->kind == PY_testlist || n->kind == PY_exprlist || n->kind == PY_star_expr)
+    for (PyDAST *c : n->children) body_names(c, out);
+}
+
+// The names a class body binds by assignment; `annotated`, by `x: T = v`.
+static void class_body_values(PyDAST *body, Vec<cchar *> &out, Vec<cchar *> *annotated = nullptr) {
+  for (PyDAST *s : body->children) {
+    if (s->kind == PY_assign)
+      for (int i = 0; i < s->children.n - 1; i++) body_names(s->children[i], out);
+    if (s->kind == PY_annassign && s->children.n == 3) {
+      body_names(s->children[0], out);
+      if (annotated) body_names(s->children[0], *annotated);
+    }
+  }
+}
+
+struct ClassAttrScan {
+  Vec<ClassDecl> classes;
+  std::set<std::string> class_names;
+  std::map<std::string, std::set<std::string>> by_name;  // attribute -> classes whose NAME a store goes through
+  std::set<std::string> by_value, by_instance, read_through;
+  std::set<PyDAST *> targets;
+  std::set<PyDAST *> entered;
+  std::multiset<std::string> shadowed;  // class names the enclosing functions bind to something else
+
+  void classes_in(PyDAST *n, bool top) {
+    for (PyDAST *c : n->children) {
+      PyDAST *d = c->kind == PY_decorated && c->children.n ? c->children.last() : c;
+      if (d->kind == PY_classdef && d->children.n >= 2 && d->children[0]->str_val &&
+          d->children.last()->kind == PY_suite) {
+        classes.add(ClassDecl{d, d->children.last(), d->children[0]->str_val, top, d != c});
+        class_names.insert(d->children[0]->str_val);
+      }
+      classes_in(d, false);
+    }
+  }
+
+  // What the attribute of `n` is taken from: 'c' a class by name (`who`),
+  // 'v' a class value, 'i' anything else.
+  char base_kind(PyDAST *n, cchar *cls_param, cchar *&who) {
+    PyDAST *b = n->children[n->children.n - 2];
+    if (n->children.n == 2) {
+      if (b->kind != PY_name || !b->str_val) return 'i';
+      if (cls_param && !strcmp(b->str_val, cls_param)) return 'v';
+      who = b->str_val;
+      return class_names.count(who) && !shadowed.count(who) ? 'c' : 'i';
+    }
+    if (b->kind == PY_attribute && b->children.n && b->children[0]->str_val) {
+      who = b->children[0]->str_val;
+      if (!strcmp(who, "__class__")) return 'v';
+      return class_names.count(who) ? 'c' : 'i';  // `module.C.n`
+    }
+    if (b->kind == PY_call && n->children.n == 3 && n->children[0]->kind == PY_name && n->children[0]->str_val &&
+        !strcmp(n->children[0]->str_val, "type"))
+      return 'v';
+    return 'i';
+  }
+
+  void target(PyDAST *t, cchar *cls_param) {
+    if (t->kind == PY_tuple || t->kind == PY_testlist || t->kind == PY_exprlist || t->kind == PY_star_expr) {
+      for (PyDAST *c : t->children) target(c, cls_param);
+      return;
+    }
+    cchar *a = trailing_attr(t), *who = nullptr;
+    if (!a) return;
+    targets.insert(t);
+    char k = base_kind(t, cls_param, who);
+    if (k == 'c') by_name[a].insert(who);
+    if (k == 'v') by_value.insert(a);
+    if (k == 'i') by_instance.insert(a);
+  }
+
+  // The class names a function binds itself: a parameter, or a name it assigns.
+  void bound_in(PyDAST *n, std::set<std::string> &out, std::set<std::string> &globals) {
+    auto add = [&](PyDAST *t) {
+      Vec<cchar *> v;
+      body_names(t, v);
+      for (cchar *x : v)
+        if (class_names.count(x)) out.insert(x);
+    };
+    if (n->kind == PY_funcdef || n->kind == PY_async_funcdef || n->kind == PY_lambda || n->kind == PY_classdef) return;
+    if (n->kind == PY_assign)
+      for (int i = 0; i < n->children.n - 1; i++) add(n->children[i]);
+    if ((n->kind == PY_annassign || n->kind == PY_for_stmt) && n->children.n) add(n->children[0]);
+    if (n->kind == PY_global_stmt)
+      for (PyDAST *c : n->children) if (c->str_val) globals.insert(c->str_val);
+    for (PyDAST *c : n->children) bound_in(c, out, globals);
+  }
+
+  static void param_names(PyDAST *n, Vec<cchar *> &out) {
+    if (n->kind == PY_name && n->str_val) out.add(n->str_val);
+    for (PyDAST *c : n->children) param_names(c, out);
+  }
+
+  void scan(PyDAST *n, cchar *cls_param) {
+    if ((n->kind == PY_funcdef || n->kind == PY_async_funcdef || n->kind == PY_lambda) && !entered.count(n)) {
+      entered.insert(n);
+      std::set<std::string> bound, globals;
+      for (PyDAST *c : n->children) {
+        if (c->kind == PY_parameters || c->kind == PY_varargslist) {
+          Vec<cchar *> v;
+          param_names(c, v);  // a default or annotation naming a class too: then its stores count as an instance's
+          for (cchar *x : v) if (class_names.count(x)) bound.insert(x);
+        } else
+          bound_in(c, bound, globals);
+      }
+      for (const std::string &g : globals) bound.erase(g);
+      for (const std::string &x : bound) shadowed.insert(x);
+      scan(n, cls_param);
+      for (const std::string &x : bound) shadowed.erase(shadowed.find(x));
+      return;
+    }
+    if (n->kind == PY_funcdef && n->children.n > 1 && n->children[0]->str_val &&
+        !strcmp(n->children[0]->str_val, "__new__") && n->children[1]->children.n) {
+      PyDAST *vl = n->children[1]->children[0];  // a class is its first parameter too
+      if (vl->children.n && vl->children[0]->kind == PY_name) cls_param = vl->children[0]->str_val;
+    }
+    if (n->kind == PY_decorated && n->children.n >= 2 && n->children.last()->kind == PY_funcdef) {
+      bool cm = false;
+      PyDAST *d = n->children[0];
+      if (d->kind == PY_suite) {
+        for (PyDAST *c : d->children)
+          if (char *dn = plain_decorator_name(c)) cm = cm || !strcmp(dn, "classmethod");
+      } else if (char *dn = plain_decorator_name(d))
+        cm = !strcmp(dn, "classmethod");
+      PyDAST *def = n->children.last();
+      PyDAST *vl = cm && def->children.n > 1 && def->children[1]->children.n ? def->children[1]->children[0] : nullptr;
+      if (vl && vl->children.n && vl->children[0]->kind == PY_name) cls_param = vl->children[0]->str_val;
+    }
+    if (n->kind == PY_assign)
+      for (int i = 0; i < n->children.n - 1; i++) target(n->children[i], cls_param);
+    else if ((n->kind == PY_annassign || n->kind == PY_for_stmt || (n->kind == PY_augassign && n->children.n >= 3)) &&
+             n->children.n) {
+      target(n->children[0], cls_param);
+      if (n->kind == PY_augassign) targets.erase(n->children[0]);  // it reads too
+    }
+    if (n->kind == PY_power)
+      for (int i = 1; i < n->children.n; i++) {
+        PyDAST *t = n->children[i];
+        if (t->kind != PY_attribute || !t->children.n || !t->children[0]->str_val) continue;
+        if (i == n->children.n - 1 && targets.count(n)) continue;
+        PyDAST head = *n;  // the trailers up to this one
+        head.children.clear();
+        for (int k = 0; k <= i; k++) head.children.add(n->children[k]);
+        cchar *who = nullptr;
+        char k = base_kind(&head, cls_param, who);
+        bool own = false;  // through the class whose body defines it
+        if (k == 'c')
+          for (ClassDecl &c : classes)
+            if (!strcmp(c.name, who)) {
+              Vec<cchar *> v;
+              class_body_values(c.body, v);
+              own = name_in(v, t->children[0]->str_val);
+            }
+        if (!own) read_through.insert(t->children[0]->str_val);
+      }
+    for (PyDAST *c : n->children) scan(c, cls_param);
+  }
+
+  Vec<PyDAST *> bases(ClassDecl &c) {
+    Vec<PyDAST *> out;
+    for (int i = 1; i < c.def->children.n - 1; i++) {
+      PyDAST *b = c.def->children[i];
+      if (b->kind == PY_tuple || b->kind == PY_arglist || b->kind == PY_testlist)
+        for (PyDAST *x : b->children) out.add(x);
+      else
+        out.add(b);
+    }
+    return out;
+  }
+
+  bool has(ClassDecl &c, cchar *attr, int depth = 0) {
+    Vec<cchar *> v;
+    class_body_values(c.body, v);
+    if (name_in(v, attr) || by_name[attr].count(c.name)) return true;
+    for (PyDAST *b : bases(c))
+      if (depth < 64 && base_has(b, attr, depth + 1)) return true;
+    return false;
+  }
+
+  bool base_has(PyDAST *b, cchar *attr, int depth) {
+    cchar *bn = b->kind == PY_name ? b->str_val : trailing_attr(b);
+    if (bn)
+      for (ClassDecl &c : classes)
+        if (!strcmp(c.name, bn) && has(c, attr, depth)) return true;
+    return false;
+  }
+};
+
+static std::string dotted_text(PyDAST *n) {
+  if (n->kind == PY_name) return n->str_val;
+  std::string s = n->children[0]->str_val ? n->children[0]->str_val : "";
+  for (int i = 1; i < n->children.n; i++) s += std::string(".") + n->children[i]->children[0]->str_val;
+  return s;
+}
+
+// The accessors' own `self.n` and `K.n` are the field; a base's `B.n` is not.
+static void mark_raw_attribute(PyDAST *n, cchar *attr, cchar *cls) {
+  if (n->kind == PY_power && n->children.n == 2 && n->children[0]->kind == PY_name && trailing_attr(n) &&
+      !strcmp(trailing_attr(n), attr) &&
+      (!strcmp(n->children[0]->str_val, "self") || !strcmp(n->children[0]->str_val, cls)))
+    n->is_raw_field = 1;
+  for (PyDAST *c : n->children) mark_raw_attribute(c, attr, cls);
+}
+
+static void add_class_attribute_accessors(ClassAttrScan &s, ClassDecl &c, cchar *attr) {
+  std::string n = attr, k = c.name, own = "__pyc_own_" + n + "__", cown = "__pyc_cown_" + n + "__";
+  Vec<cchar *> v;
+  class_body_values(c.body, v);
+  bool defines = name_in(v, attr);
+  bool stored = s.by_name[n].count(k) || s.by_value.count(n);
+  bool inst = s.by_instance.count(n);
+  if (!defines && !stored) return;  // the base's accessors serve it
+  std::string base;                 // where the value comes from until a store gives this class its own
+  if (!defines)
+    for (PyDAST *b : s.bases(c))
+      if (s.base_has(b, attr, 0)) {
+        if (base.size())
+          fail("%s:%d: error: class '%s' may be given its own '%s' and inherits one from several bases, which is not "
+               "supported (issues/173)",
+               c.def->filename ? c.def->filename : "?", c.def->line, c.name, attr);
+        base = dotted_text(b);
+      }
+  std::string get, iget, src = "class __pyc_attr__:\n", mine = k + "." + n;
+  if (defines)
+    get = iget = "    return " + mine + "\n";
+  else {
+    // Asked first: a store no call reaches gives the class nothing.
+    src += "  " + cown + " = False\n";
+    std::string test = "    if " + k + "." + cown + ":\n      return " + mine + "\n    ";
+    std::string none = "has no attribute '" + n + "'\")\n";
+    get = test + (base.size() ? "return " + base + "." + n + "\n"
+                              : "raise AttributeError(\"type object '" + k + "' " + none);
+    iget = test + (base.size() ? "return " + base + "." + n + "\n"
+                               : "raise AttributeError(\"'" + k + "' object " + none);
+  }
+  std::string set = "    " + mine + " = v\n" + (defines ? "" : "    " + k + "." + cown + " = True\n");
+  if (inst) {
+    src += "  " + own + " = False\n";
+    src += "  def __pyc_set_" + n + "__(self, v):\n    self." + n + " = v\n    self." + own + " = True\n";
+  }
+  src += "  def __pyc_get_" + n + "__(self):\n";
+  if (inst) src += "    if self." + own + ":\n      return self." + n + "\n";
+  src += iget;
+  src += "  @__pyc_metamethod__\n  def __pyc_get_" + n + "__(cls):\n" + get;
+  src += "  @__pyc_metamethod__\n  def __pyc_set_" + n + "__(cls, v):\n" + set;
+  src += "  @staticmethod\n  def __pyc_cls_get_" + n + "__():\n" + get;
+  src += "  @staticmethod\n  def __pyc_cls_set_" + n + "__(v):\n" + set;
+  PyDAST *g = dparse_python_buf_to_ast("<class_attributes>", src.c_str(), (int)src.size());
+  if (!g || !g->children.n) fail("internal error: class attribute accessor generation failed to parse");
+  mark_raw_attribute(g, attr, c.name);
+  relocate(g, c.body->filename, c.def->line);
+  for (PyDAST *m : g->children[0]->children.last()->children) c.body->add(m);
+}
+
+static void lower_class_attributes(Vec<PyDAST *> &roots) {
+  class_attr_names.clear();
+  ClassAttrScan s;
+  for (PyDAST *r : roots) s.classes_in(r, true);
+  for (PyDAST *r : roots) s.scan(r, nullptr);
+  std::set<std::string> names = s.by_value;
+  for (auto &e : s.by_name) names.insert(e.first);
+  for (const std::string &n : names) {
+    cchar *attr = dupstr(n.c_str());
+    if (!s.read_through.count(n) && !s.by_value.count(n)) continue;
+    if (pyc_is_property_name(attr) || pyc_is_setter_name(attr)) continue;
+    bool any = false, ok = true;
+    for (ClassDecl &c : s.classes) {
+      if (class_body_defines(c.body, attr)) ok = false;  // a method (issues/253)
+      Vec<cchar *> v, annotated;
+      class_body_values(c.body, v, &annotated);
+      if (name_in(v, attr) || s.by_name[n].count(c.name)) {
+        any = true;
+        // A decorated class's annotated names are its instances' fields.
+        if (c.decorated && name_in(annotated, attr)) ok = false;
+      }
+    }
+    if (!any || !ok) continue;
+    class_attr_names.add(attr);
+  }
+  for (cchar *attr : class_attr_names) {
+    for (ClassDecl &c : s.classes)
+      if (s.has(c, attr)) {
+        add_class_attribute_accessors(s, c, attr);
+      }
+    pyc_add_property_name(attr);
+    pyc_add_setter_name(attr);
+  }
+}
+
+bool pyc_is_class_attr_name(cchar *name) { return name_in(class_attr_names, name); }
+
 // `imported` is the pre-parsed ASTs of every module `mods` imports
 // (prescan_imported_modules). import_file builds exactly these ASTs, so
 // the getters renamed here are the ones build_syms later sees.
@@ -1900,6 +2246,7 @@ static void inject_property_accessors(Vec<PycModule *> &mods, Vec<PyDAST *> &imp
   }
   for (PyDAST *a : imported) property_scan_roots.add(a);
   for (PyDAST *r : property_scan_roots) scan_properties(r);
+  lower_class_attributes(property_scan_roots);
   if (!pyc_has_property_names()) return;
   for (PyDAST *r : property_scan_roots) hide_inherited_properties(r);
   // One throwaway class of default accessors per builtin class, parsed at
@@ -1919,6 +2266,9 @@ static void inject_property_accessors(Vec<PycModule *> &mods, Vec<PyDAST *> &imp
     // `del o.attr` on a plain field has no effect a compiled program can
     // observe (emit_del_target), so the default deleter has none either.
     for (cchar *pname : pyc_deleter_names) fprintf(f, "  def __pyc_del_%s__(self):\n    pass\n", pname);
+    if (!strcmp(targets[k]->children[0]->str_val, "object"))  // a class value without accessors (issues/173)
+      for (cchar *pname : class_attr_names)
+        fprintf(f, "  @__pyc_metamethod__\n  def __pyc_get_%s__(cls):\n    return cls.%s\n", pname, pname);
   }
   fclose(f);
   PyDAST *gen = dparse_python_buf_to_ast("<property_accessors>", buf, (int)sz);
@@ -1934,7 +2284,8 @@ static void inject_property_accessors(Vec<PycModule *> &mods, Vec<PyDAST *> &imp
     for (PyDAST *m : body->children)
       if (m->kind == PY_funcdef && m->children.n && m->children[0]->str_val) own.add(m->children[0]->str_val);
     for (PyDAST *meth : gcls->children.last()->children)
-      if (meth->kind == PY_funcdef && !name_in(own, meth->children[0]->str_val)) body->children.add(meth);
+      if (meth->kind == PY_decorated || (meth->kind == PY_funcdef && !name_in(own, meth->children[0]->str_val)))
+        body->children.add(meth);
   }
 }
 
@@ -1970,6 +2321,12 @@ static const ReflectedOp reflected_ops[] = {
 };
 
 static cchar *bound_name(PyDAST *stmt) {
+  if (stmt->kind == PY_decorated && stmt->children.n >= 2) {  // a metamethod is not a member of the class
+    PyDAST *d = stmt->children[0];
+    if (d->kind == PY_suite && d->children.n) d = d->children[0];
+    char *dn = plain_decorator_name(d);
+    if (dn && !strcmp(dn, "__pyc_metamethod__")) return nullptr;
+  }
   if (stmt->kind == PY_decorated) stmt = stmt->children.last();
   if (stmt->kind == PY_funcdef && stmt->children.n) return stmt->children[0]->str_val;
   if (stmt->kind == PY_assign && stmt->children.n >= 2 && stmt->children[0]->kind == PY_name)

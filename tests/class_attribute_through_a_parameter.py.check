@@ -1,0 +1,2 @@
+class_attribute_through_a_parameter.py:5: error: 'n' is stored on a class value here, which is not supported (issues/173)
+fail: program does not type

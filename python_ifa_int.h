@@ -353,6 +353,7 @@ bool pyc_has_property_names();
 bool pyc_uses_notimplemented();  // issues/228 (python_ifa_main.cc)
 Sym *pyc_notimplemented_value(PycCompiler &ctx);  // (python_ifa_build_if1.cc)
 bool pyc_is_property_name(cchar *name);  // issues/171 #13 (python_ifa_main.cc)
+bool pyc_is_class_attr_name(cchar *name);
 // ifa/185: dispatch constraints on a formal of a GENERATED method, keyed on
 // the parameter's PyDAST. Python annotations are dropped by the grammar, so
 // the tuple-method generator (python_ifa_main.cc) records them here and

@@ -532,12 +532,12 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   `CFUNCTYPE` callbacks (through libffi), but no unions, bit fields or `cast`; declarations must
   be at module top level, and a program with foreign calls does not run under `--jit`
   ([issues/188](issues/188-static-ctypes-subset.md)).
-- **Class attributes stored through the class after it is used**: an instance or a subclass keeps
-  the value the class had when the instance or subclass was made, so `C.k += 1` is not seen
-  through `self.k`, nor `A.n = 4` through `B.n`. CPython looks the attribute up when it is read.
-  A store through `cls` in a classmethod (`cls.n += 1`) is lost. A function stored on a class
-  (`W.g = h`) is refused if an instance reads it. The others are silent differences ([issues/173](issues/173-silent-deviations-found-by-the-strict-suite-check.md)
-  item 1).
+- **A function stored on a class** (`W.g = h`) is refused if an instance reads it, and so is an
+  attribute stored through a parameter that holds a class (`def f(c): c.n = 1`). `C.n = 1`,
+  `cls.n += 1` and `type(self).n = 1` work ([issues/173](issues/173-silent-deviations-found-by-the-strict-suite-check.md),
+  [issues/253](issues/closed/253-assigning-a-function-over-a-method-is-ignored.md)).
+- **`__new__`** defined by a class is never called
+  ([issues/256](issues/256-a-user-defined-new-is-never-called.md)).
 - **Cross-class method assignment**: `a.x = b.x`, where `a` and `b` are instances of unrelated
   classes, is refused at compile time
   ([issues/180](issues/180-method-assigned-across-classes-crashes.md)).
