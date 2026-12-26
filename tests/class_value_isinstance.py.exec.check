@@ -1,0 +1,15 @@
+A A yes
+A B yes
+A C 3
+B A no
+B B yes
+B C 3
+C A no
+C B no
+C C yes
+[False, True]
+[False, False]
+[True, False, False] [False, True]
+Bad True [True, False, False]
+Worse True [True, True, False]
+ValueError True [False, False, True]

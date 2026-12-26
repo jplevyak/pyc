@@ -2169,11 +2169,22 @@ static void add_class_attribute_accessors(ClassAttrScan &s, ClassDecl &c, cchar 
   bool defines = name_in(v, attr);
   bool stored = s.by_name[n].count(k) || s.by_value.count(n);
   bool inst = s.by_instance.count(n);
-  if (!defines && !stored) return;  // the base's accessors serve it
+  // `c.n = v` may store on a class too, c a variable that holds one. The class
+  // then needs a setter of its own: the base's would change the base. Where no
+  // such store is reached, the flag stays False and its test folds away.
+  if (!defines && !stored && !inst) return;  // the base's accessors serve it
   std::string base;                 // where the value comes from until a store gives this class its own
   if (!defines)
     for (PyDAST *b : s.bases(c))
       if (s.base_has(b, attr, 0)) {
+        if (base.size() && !stored) {  // only a store through a variable could: refused if one is reached
+          std::string src = "class __pyc_attr__:\n  @__pyc_metamethod__\n  def __pyc_set_" + n +
+                            "__(cls, v):\n    cls.__pyc_class_attribute_of_several_bases__(v)\n";
+          PyDAST *g = dparse_python_buf_to_ast("<class_attributes>", src.c_str(), (int)src.size());
+          relocate(g, c.body->filename, c.def->line);
+          for (PyDAST *m : g->children[0]->children.last()->children) c.body->add(m);
+          return;
+        }
         if (base.size())
           fail("%s:%d: error: class '%s' may be given its own '%s' and inherits one from several bases, which is not "
                "supported (issues/173)",

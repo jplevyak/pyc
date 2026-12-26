@@ -1,0 +1,1 @@
+class_value_or_instance_refused.py:7: codegen: the attribute 'n' cannot be read through a class known only at run time: the value may be a class or an instance ('B') (issues/258)

@@ -536,6 +536,9 @@ pyc compiles a large subset of Python 3, not all of it. Bugs and gaps are tracke
   attribute stored through a parameter that holds a class (`def f(c): c.n = 1`). `C.n = 1`,
   `cls.n += 1` and `type(self).n = 1` work ([issues/173](issues/173-silent-deviations-found-by-the-strict-suite-check.md),
   [issues/253](issues/closed/253-assigning-a-function-over-a-method-is-ignored.md)).
+- **A class known only at run time** (`for c in [A, B]`) can be called and read. A builtin class
+  there, `issubclass(x, c)` and an unbound method `c.m(o)` are refused
+  ([issues/258](issues/closed/258-calling-a-class-taken-from-a-list.md)).
 - **`__new__`** in a subclass of a builtin type, or in cooperative multiple inheritance, is refused,
   and `copy.copy` does not call it ([issues/256](issues/closed/256-a-user-defined-new-is-never-called.md)).
 - **Cross-class method assignment**: `a.x = b.x`, where `a` and `b` are instances of unrelated

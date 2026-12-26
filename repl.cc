@@ -21,15 +21,20 @@
 #include "python_parse.h"
 #include "python_ifa.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <cstring>
 #include <csignal>
+#include <dirent.h>
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#include <string>
+#include <vector>
 
 static const size_t SESSION_MAX = 4 * 1024 * 1024;  // 4 MB session buffer
 static const size_t LINE_MAX_   = 4096;
@@ -191,8 +196,8 @@ static bool is_bare_expression(const char *buf) {
 
 // ---- Stage-2 bitcode cache ----------------------------------------------
 //
-// Cache key: FNV-64 of session file content (+ runtime_errors flag so
-// different flag values don't share compiled output).
+// Cache key: FNV-64 of session file content, the runtime_errors flag, and the
+// compiler and library that compiled it (compiler_id).
 // Cache location: $HOME/.cache/pyc_repl/<16hex>.bc
 //   Falls back to /tmp/pyc_repl_<uid>/ if HOME is unavailable.
 // Cache eviction: not automatic — the directory accumulates .bc files
@@ -205,6 +210,41 @@ static uint64_t fnv64(const char *buf, size_t len) {
   const auto *p = reinterpret_cast<const unsigned char *>(buf);
   for (size_t i = 0; i < len; i++) { h ^= p[i]; h *= 1099511628211ULL; }
   return h;
+}
+
+// The compiler that wrote an entry (issues/257): its bitcode is that build's
+// answer. The version alone does not tell two builds of one commit apart. The
+// library is outside the binary, so its files count too.
+static uint64_t compiler_id() {
+  static uint64_t id = 0;
+  if (id) return id;
+  char buf[1024], ver[1000];
+  get_version(ver);
+  id = fnv64(ver, strlen(ver));
+  auto add = [&](const char *path) {
+    struct stat st;
+    if (stat(path, &st)) return;
+    snprintf(buf, sizeof(buf), "%s %lld %lld %lld", path, (long long)st.st_size, (long long)st.st_mtime,
+             (long long)st.st_ino);
+    id = (id ^ fnv64(buf, strlen(buf))) * 1099511628211ULL;
+  };
+#ifdef __linux__
+  add("/proc/self/exe");
+#endif
+  for (const char *sub : {"__pyc__", "pyc_lib", "__pyc__.py"}) {
+    char dir[512];
+    snprintf(dir, sizeof(dir), "%s/%s", system_dir, sub);
+    add(dir);
+    std::vector<std::string> files;
+    if (DIR *d = opendir(dir)) {
+      while (dirent *e = readdir(d))
+        if (strstr(e->d_name, ".py")) files.push_back(std::string(dir) + "/" + e->d_name);
+      closedir(d);
+    }
+    std::sort(files.begin(), files.end());
+    for (const std::string &p : files) add(p.c_str());
+  }
+  return id;
 }
 
 static void setup_cache_dir() {
@@ -318,6 +358,7 @@ static int try_compile_jit(const char *tmpfile, const char *candidate, size_t cl
   if (s_cache_dir[0]) {
     uint64_t h = fnv64(candidate, clen);
     h ^= (uint64_t)(unsigned)runtime_errors * 0xc96c5795d7870f42ULL;
+    h ^= compiler_id();
     snprintf(cache_path, sizeof(cache_path), "%s/%016llx.bc",
              s_cache_dir, (unsigned long long)h);
   }
@@ -371,6 +412,10 @@ void pyc_repl() {
   committed[0] = defs[0] = new_buf[0] = '\0';
   size_t committed_len = 0, defs_len = 0, new_len = 0;
 
+  // The children share this file's offset. One that exits with input still in
+  // its copy of the buffer seeks back to it, and `pyc --repl < file` read the
+  // same lines for ever (issues/257).
+  setvbuf(stdin, nullptr, _IONBF, 0);
   setup_cache_dir();
   fprintf(stderr, "pyc REPL  (Ctrl-D or exit() to quit)\n");
 
