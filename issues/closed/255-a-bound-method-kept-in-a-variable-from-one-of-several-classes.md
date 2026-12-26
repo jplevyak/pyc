@@ -12,7 +12,7 @@ inliner then combines the read and the call into a method call.
 ## Fix
 
 A bound method is a closure of the method's name and the object. Where the object's class
-decides the method, `split_bound_method_calls` (`ifa/optimize/inline.cc`) loads the object from
+decides the method, `split_bound_method_calls` (since issues/260 part of `split_callees`, `ifa/optimize/inline.cc`) loads the object from
 the closure and turns the call into the method send `[g, o, args]`, which both backends already
 dispatch. `mark_live_avars` keeps the object in the closure, and the method slots, live. This
 also closes [ifa/220](../../ifa/issues/closed/220-codegen-calling-a-none-or-bound-method-union-has-no-arm.md)
@@ -30,7 +30,7 @@ also closes [ifa/220](../../ifa/issues/closed/220-codegen-calling-a-none-or-boun
 ## Refused, and filed
 
 - One variable that holds different methods, or a method and a plain function:
-  [260](../260-one-variable-holding-different-methods.md).
+  [260](260-one-variable-holding-different-methods.md).
 - A static or class method read through objects of several classes:
   [261](../261-a-static-method-through-objects-of-several-classes.md).
 
