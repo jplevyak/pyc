@@ -1,0 +1,6 @@
+A
+TypeError object.__new__() takes exactly one argument (the type to instantiate)
+new D
+1
+new Base
+Can't instantiate abstract class Base without an implementation for abstract method 'f'

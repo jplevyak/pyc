@@ -56,6 +56,7 @@ struct PycScope : public gc {
 extern Map<PyDAST *, PycAST *> pydmap;
 #define S(_x) extern Sym *sym_##_x;
 #include "pyc_symbols.h"
+#include <string>
 extern cchar *cannonical_self;
 extern Vec<Sym *> super_aspect_syms;
 extern Vec<Sym *> builtin_functions;
@@ -411,6 +412,7 @@ bool mentions_name(PyDAST *n, cchar *name);  // python_ifa_main.cc
 void lower_typing_and_dataclasses(Vec<PycModule *> &mods, Vec<PyDAST *> &imported);  // issues/195
 // The abstract methods a class cannot be instantiated with (issues/207).
 void pyc_abstract_methods(PyDAST *cdef, Sym *cls, Vec<Sym *> &mro, Vec<cchar *> &out);
+std::string pyc_abstract_message(Sym *cls, Vec<cchar *> &abstract);
 void pyc_dataclass_check(PycCompiler &ctx);  // issues/195, after build_syms
 void pyc_enum_check(PycCompiler &ctx);       // issues/208, after build_syms
 extern cchar *pyc_ffi_shim;

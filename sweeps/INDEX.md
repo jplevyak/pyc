@@ -47,6 +47,7 @@ COUNT. It also put the corrected figure at 8; the measurement found 6.)*
 
 | key | date | result |
 |---|---|---|
+| `check__default__6bb68c7f+aec02946` | 2026-12-25 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=1 with_warnings=21 cs/shapes=3087/891=3.46 pratio=2.11 n=77 |
 | `check__default__0661eb47+6b2d8f28` | 2026-12-25 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=1 with_warnings=21 cs/shapes=3087/891=3.46 pratio=2.11 n=77 |
 | `check__default__2e8856f0+62d65f91` | 2026-12-25 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=1 with_warnings=21 cs/shapes=3087/891=3.46 pratio=2.11 n=77 |
 | `check__default__80e4adac+3bd5d5e2` | 2026-12-25 | programs=77 compile_fail=0 run_fail=0 stdout_differs=1 unverifiable=1 with_warnings=21 cs/shapes=3087/891=3.46 pratio=2.11 n=77 |

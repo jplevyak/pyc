@@ -265,6 +265,12 @@ def __pyc_abstract_instantiation__(msg):
   raise TypeError(msg)
 
 
+# object.__new__(c, *extra), c a class value (issues/256). `extra` counts the
+# arguments after the class, which object.__new__ refuses.
+def __pyc_alloc_of__(c, extra=0):
+  return c.__pyc_alloc__(extra)
+
+
 # Reached when a pending exception escapes module-level code (or a
 # module-level `raise` has no enclosing try). Mirrors
 # __pyc_assert_fail__'s print+exit shape.

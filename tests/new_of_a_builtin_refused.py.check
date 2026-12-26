@@ -1,0 +1,1 @@
+fail: new_of_a_builtin_refused.py:2: error: class I has a `__new__` and derives from int, which is not supported (issues/256)

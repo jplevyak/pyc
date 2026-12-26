@@ -3313,6 +3313,13 @@ static void synthesize_class_name(PycCompiler &ctx, PycAST *ast, Sym *cls, Sym *
       ->ast = ast;
 }
 
+std::string pyc_abstract_message(Sym *cls, Vec<cchar *> &abstract) {
+  std::string msg = std::string("Can't instantiate abstract class ") + cls->name +
+                    " without an implementation for abstract method" + (abstract.n > 1 ? "s '" : " '");
+  for (int i = 0; i < abstract.n; i++) msg += (i ? std::string("', '") : std::string()) + abstract[i];
+  return msg + "'";
+}
+
 void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_size, bool derive_compare) {
   // cdef is the PY_classdef node
   Sym *fn = ast->rval, *cls = ast->sym;
@@ -3738,10 +3745,7 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
         // An abstract class: its constructor raises, and __init__ does not
         // run. The instance is returned for its type only; the caller's
         // exception check comes before any use of it.
-        std::string msg = std::string("Can't instantiate abstract class ") + cls->name +
-                          " without an implementation for abstract method" + (abstract.n > 1 ? "s '" : " '");
-        for (int i = 0; i < abstract.n; i++) msg += (i ? std::string("', '") : std::string()) + abstract[i];
-        msg += "'";
+        std::string msg = pyc_abstract_message(cls, abstract);
         PycSymbol *raiser = make_PycSymbol(ctx, "__pyc_abstract_instantiation__", PYC_USE);
         if1_send(if1, &body, 2, 1, raiser->sym, make_string(msg.c_str()), new_sym(ast))->ast = ast;
         if1_move(if1, &body, t, fn->ret);

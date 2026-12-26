@@ -2037,6 +2037,20 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
     if (!c || c->type_kind != Type_RECORD || !c->self || c->is_vector)
       fail("error line %d: __pyc_new_instance__ takes a class, by name", ctx.lineno);
     ast->rval = new_sym(ast);
+    Vec<cchar *> abstract;
+    PyDAST *cdef = c->self->ast ? ((PycAST *)c->self->ast)->xpyd : nullptr;  // made at the class statement
+    if (cdef && cdef->kind == PY_classdef) {
+      // An abstract class raises what its constructor would (issues/256).
+      Vec<Sym *> mro;
+      c3_mro(c, mro);
+      if (!mro.n) mro.add(c);
+      pyc_abstract_methods(cdef, c, mro, abstract);
+    }
+    if (abstract.n) {
+      PycSymbol *raiser = make_PycSymbol(ctx, "__pyc_abstract_instantiation__", PYC_USE);
+      if1_send(if1, &ast->code, 2, 1, raiser->sym, make_string(pyc_abstract_message(c, abstract).c_str()), new_sym(ast))->ast = ast;
+      emit_exc_check(&ast->code, ast, ctx);
+    }
     if1_send(if1, &ast->code, 3, 1, sym_primitive, sym_clone, c->self, ast->rval)->ast = ast;
   } else if (f == sym___pyc_c_call__) {
     Code *send = if1_send1(if1, &ast->code, ast);

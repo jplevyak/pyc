@@ -1,0 +1,1 @@
+fail: new_cooperative_refused.py:5: error: `super().__new__` means a different class's for C, which is not supported (issues/256)

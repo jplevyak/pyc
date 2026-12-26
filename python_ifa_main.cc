@@ -1961,6 +1961,9 @@ static void class_body_values(PyDAST *body, Vec<cchar *> &out, Vec<cchar *> *ann
   }
 }
 
+static cchar *bound_name(PyDAST *stmt);
+static PyDAST *copy_pyast(PyDAST *n);
+
 struct ClassAttrScan {
   Vec<ClassDecl> classes;
   std::set<std::string> class_names;
@@ -1973,8 +1976,17 @@ struct ClassAttrScan {
   void classes_in(PyDAST *n, bool top) {
     for (PyDAST *c : n->children) {
       PyDAST *d = c->kind == PY_decorated && c->children.n ? c->children.last() : c;
-      if (d->kind == PY_classdef && d->children.n >= 2 && d->children[0]->str_val &&
-          d->children.last()->kind == PY_suite) {
+      if (d->kind == PY_classdef && d->children.n >= 2 && d->children[0]->str_val) {
+        if (d->children.last()->kind != PY_suite) {  // `class B(A): pass`
+          PyDAST *st = d->children.last(), *body = new PyDAST;
+          body->kind = PY_suite;
+          body->filename = st->filename;
+          body->line = st->line;
+          body->col = st->col;
+          body->add(st);
+          body->parent = d;
+          d->children[d->children.n - 1] = body;
+        }
         classes.add(ClassDecl{d, d->children.last(), d->children[0]->str_val, top, d != c});
         class_names.insert(d->children[0]->str_val);
       }
@@ -2058,7 +2070,7 @@ struct ClassAttrScan {
       return;
     }
     if (n->kind == PY_funcdef && n->children.n > 1 && n->children[0]->str_val &&
-        !strcmp(n->children[0]->str_val, "__new__") && n->children[1]->children.n) {
+        !strcmp(n->children[0]->str_val, "__pyc_unew__") && n->children[1]->children.n) {
       PyDAST *vl = n->children[1]->children[0];  // a class is its first parameter too
       if (vl->children.n && vl->children[0]->kind == PY_name) cls_param = vl->children[0]->str_val;
     }
@@ -2237,6 +2249,416 @@ static void lower_class_attributes(Vec<PyDAST *> &roots) {
 
 bool pyc_is_class_attr_name(cchar *name) { return name_in(class_attr_names, name); }
 
+// issues/256: a class's own `__new__`.
+//
+//     class P:                              class P:
+//       def __new__(cls, x):                  @staticmethod
+//         o = super().__new__(cls)            def __pyc_unew__(cls, x):
+//         return o                              o = __pyc_alloc_of__(cls)
+//       def __init__(self, x): ...              return o
+//                                             @__pyc_metamethod__
+//                                             def __pyc_alloc__(cls, extra=0): return __pyc_new_instance__(P)
+//                                             @__pyc_metamethod__
+//                                             def __call__(cls, x):       # replaces the call of the class
+//                                               o = P.__pyc_unew__(cls, x)
+//                                               if isinstance(o, P): o.__pyc_init__(x)
+//                                               return o
+//                                             def __pyc_init__(self, x): self.__init__(x)
+//
+// Every class that inherits a `__new__` has its own `__call__`, `__pyc_alloc__`
+// and `__pyc_init__`. `__pyc_init__` is dispatched on what `__new__` returned,
+// as type.__call__ runs `type(o).__init__`: a factory returns a subclass's
+// instance. Both functions get the call's own arguments, and each fills its own
+// defaults. So the wrapper has their signature when the functions it may call
+// agree on one with constant defaults, and takes `*args` otherwise.
+struct NewLowering {
+  ClassAttrScan s;
+  bool any_def = false, any_call = false;
+
+  static PyDAST *def_in(ClassDecl *c, cchar *name) {
+    PyDAST *r = nullptr;
+    for (PyDAST *st : c->body->children) {
+      PyDAST *d = st->kind == PY_decorated ? st->children.last() : st;
+      if (d->kind == PY_funcdef && d->children.n && d->children[0]->str_val && !strcmp(d->children[0]->str_val, name))
+        r = d;
+    }
+    return r;
+  }
+
+  [[noreturn]] static void refuse(PyDAST *at, const std::string &msg) {
+    fail("%s:%d: error: %s (issues/256)", at->filename ? at->filename : "?", at->line, msg.c_str());
+    abort();
+  }
+
+  ClassDecl *find(PyDAST *b) {
+    cchar *n = b->kind == PY_name ? b->str_val : trailing_attr(b);
+    if (n)
+      for (ClassDecl &c : s.classes)
+        if (!strcmp(c.name, n)) return &c;
+    return nullptr;
+  }
+
+  // A base that holds no state and has no `__new__` of its own.
+  static bool plain_base(PyDAST *b) {
+    if (b->kind == PY_keyword_arg) return b->children.n == 2 && plain_base(b->children[1]);
+    cchar *n = b->kind == PY_name ? b->str_val : trailing_attr(b);
+    return n && (!strcmp(n, "object") || !strcmp(n, "ABC") || !strcmp(n, "ABCMeta"));
+  }
+
+  Vec<ClassDecl *> mro(ClassDecl *c, int depth = 0) {
+    std::vector<Vec<ClassDecl *>> lists;
+    Vec<ClassDecl *> out, direct;
+    out.add(c);
+    if (depth > 64) return out;
+    for (PyDAST *b : s.bases(*c))
+      if (ClassDecl *d = find(b))
+        if (d != c) lists.push_back(mro(d, depth + 1)), direct.add(d);
+    lists.push_back(direct);
+    while (true) {
+      ClassDecl *next = nullptr;
+      bool left = false;
+      for (auto &l : lists) {
+        if (!l.n) continue;
+        left = true;
+        bool ok = true;
+        for (auto &m : lists)
+          for (int i = 1; i < m.n; i++) ok = ok && m[i] != l[0];
+        if (ok) {
+          next = l[0];
+          break;
+        }
+      }
+      if (!left || !next) return out;
+      out.add(next);
+      for (auto &l : lists)
+        if (l.n && l[0] == next) l.remove_index(0);
+    }
+  }
+
+  PyDAST *opaque_base(ClassDecl *c) {
+    for (ClassDecl *k : mro(c))
+      for (PyDAST *b : s.bases(*k))
+        if (!find(b) && !plain_base(b)) return b;
+    return nullptr;
+  }
+
+  // The call of the class is already replaced (an enum, a namedtuple).
+  bool replaced_call(ClassDecl *c) {
+    for (ClassDecl *k : mro(c))
+      for (PyDAST *st : k->body->children)
+        if (st->kind == PY_decorated && !bound_name(st) && st->children.last()->kind == PY_funcdef &&
+            !strcmp(st->children.last()->children[0]->str_val, "__call__"))
+          return true;
+    return false;
+  }
+
+  ClassDecl *definer(ClassDecl *c, cchar *name, ClassDecl *after = nullptr) {
+    bool on = !after;
+    for (ClassDecl *k : mro(c)) {
+      if (on && def_in(k, name)) return k;
+      if (k == after) on = true;
+    }
+    return nullptr;
+  }
+
+  void find_uses(PyDAST *n) {
+    if (n->kind == PY_power)
+      for (int i = 1; i + 1 < n->children.n; i++) any_call = any_call || is_new_call(n, i);
+    for (PyDAST *c : n->children) find_uses(c);
+  }
+
+  static bool is_new_call(PyDAST *n, int i) {
+    PyDAST *a = n->children[i];
+    return a->kind == PY_attribute && a->children.n && a->children[0]->str_val &&
+           !strcmp(a->children[0]->str_val, "__new__") && n->children[i + 1]->kind == PY_call;
+  }
+
+  static PyDAST *expression(const std::string &text, PyDAST *at) {
+    std::string src = text + "\n";
+    PyDAST *g = dparse_python_buf_to_ast("<new>", src.c_str(), (int)src.size());
+    if (!g || !g->children.n) fail("internal error: __new__ lowering failed to parse");
+    PyDAST *e = g->children[0];
+    while (e->kind != PY_power && e->children.n == 1) e = e->children[0];
+    relocate(e, at->filename, at->line);
+    return e;
+  }
+
+  static Vec<PyDAST *> call_args(PyDAST *call) {
+    Vec<PyDAST *> out;
+    for (PyDAST *a : call->children)
+      if (a->kind == PY_arglist)
+        for (PyDAST *x : a->children) out.add(x);
+      else
+        out.add(a);
+    return out;
+  }
+
+  static bool is_name(PyDAST *n, cchar *name) { return n->kind == PY_name && n->str_val && !strcmp(n->str_val, name); }
+
+  // `H.__new__(X, ...)`, `in` the class whose body holds it.
+  void rewrite_call(PyDAST *n, int i, ClassDecl *in) {
+    PyDAST *h = n->children[0], *call = n->children[i + 1];
+    Vec<PyDAST *> args = call_args(call);
+    if (!args.n || args[0]->kind == PY_star_arg || args[0]->kind == PY_keyword_arg || args[0]->kind == PY_dstar_arg)
+      refuse(n, "`__new__` is called without its class");
+    ClassDecl *to = nullptr;
+    PyDAST *base = nullptr;  // the expression `to` is reached through
+    if (i == 2 && is_name(h, "super") && n->children[1]->kind == PY_call) {
+      Vec<PyDAST *> sa = call_args(n->children[1]);
+      ClassDecl *from = sa.n ? find(sa[0]) : in;
+      if (!from) refuse(n, "`super().__new__` outside a class");
+      if (PyDAST *b = opaque_base(from)) refuse(n, "`super().__new__` in a class that derives from " + dotted_text(b) + " is not supported");
+      to = definer(from, "__new__", from);
+      if (to)
+        for (ClassDecl &d : s.classes) {
+          bool below = false;
+          for (ClassDecl *k : mro(&d)) below = below || k == from;
+          if (below && definer(&d, "__new__", from) != to)
+            refuse(n, std::string("`super().__new__` means a different class's for ") + d.name + ", which is not supported");
+        }
+      else
+        for (ClassDecl &d : s.classes) {
+          bool below = false;
+          for (ClassDecl *k : mro(&d)) below = below || k == from;
+          if (below && definer(&d, "__new__", from))
+            refuse(n, std::string("`super().__new__` means a different class's for ") + d.name + ", which is not supported");
+        }
+      if (to)
+        for (PyDAST *b : s.bases(*from))
+          if (ClassDecl *d = find(b))
+            if (!base && definer(d, "__new__") == to) base = b;
+    } else if (i == 1 && is_name(h, "object")) {
+    } else {
+      PyDAST head = *n;
+      head.children.clear();
+      for (int k = 0; k < i; k++) head.children.add(n->children[k]);
+      PyDAST *e = i == 1 ? h : &head;
+      ClassDecl *c = find(e);
+      if (c) {
+        to = definer(c, "__new__");
+        if (!to && (opaque_base(c) || replaced_call(c)))
+          refuse(n, std::string("`") + c->name + ".__new__` is not one pyc can call");
+        if (to) base = copy_pyast(e);
+      } else if (any_def)
+        refuse(n, "`__new__` called on a class known only at run time is not supported where a class defines its own");
+    }
+    Vec<PyDAST *> out;
+    if (to) {
+      if (!base) refuse(n, "`super().__new__` could not be resolved");
+      PyDAST *b = copy_pyast(base);
+      if (b->kind == PY_power)
+        for (PyDAST *c : b->children) out.add(c);
+      else
+        out.add(b);
+      PyDAST *a = copy_pyast(n->children[i]);
+      a->children[0]->str_val = "__pyc_unew__";
+      out.add(a);
+      out.add(call);
+    } else {
+      // object.__new__ takes only the class when the class has its own.
+      std::string extra;
+      for (int k = 1; k < args.n; k++) {
+        PyDAST *a = args[k];
+        if ((a->kind != PY_star_arg && a->kind != PY_dstar_arg) || a->children.n != 1 || a->children[0]->kind != PY_name)
+          refuse(n, "object.__new__() takes exactly one argument (the type to instantiate)");
+        extra += (extra.size() ? " + len(" : ", len(") + std::string(a->children[0]->str_val) + ")";
+      }
+      PyDAST *g = expression("__pyc_alloc_of__(__pyc_cls__" + extra + ")", n);
+      PyDAST *gc = g->children[1];
+      if (gc->children[0]->kind == PY_arglist) gc = gc->children[0];
+      gc->children[0] = args[0];
+      args[0]->parent = gc;
+      for (PyDAST *c : g->children) out.add(c);
+    }
+    for (int k = i + 2; k < n->children.n; k++) out.add(n->children[k]);
+    n->children.clear();
+    for (PyDAST *c : out) n->add(c);
+  }
+
+  void rewrite_calls(PyDAST *n, ClassDecl *in) {
+    if (n->kind == PY_classdef)
+      for (ClassDecl &c : s.classes)
+        if (c.def == n) in = &c;
+    for (PyDAST *c : n->children) rewrite_calls(c, in);
+    if (n->kind == PY_power)
+      for (int i = 1; i + 1 < n->children.n; i++)
+        if (is_new_call(n, i)) {
+          rewrite_call(n, i, in);
+          break;
+        }
+  }
+
+  static PyDAST *params(PyDAST *def) {
+    return def->children.n > 1 && def->children[1]->kind == PY_parameters && def->children[1]->children.n
+               ? def->children[1]->children[0]
+               : nullptr;
+  }
+
+  static bool same(PyDAST *a, PyDAST *b) {
+    if (a->kind != b->kind || a->op != b->op || a->children.n != b->children.n ||
+        strcmp(a->str_val ? a->str_val : "", b->str_val ? b->str_val : ""))
+      return false;
+    for (int i = 0; i < a->children.n; i++)
+      if (!same(a->children[i], b->children[i])) return false;
+    return true;
+  }
+
+  static bool constant(PyDAST *n) {
+    if (n->kind == PY_unaryop && n->children.n == 1) return constant(n->children[0]);
+    // A dataclass keeps a field's default in a global of its own.
+    return n->kind == PY_number || n->kind == PY_string || is_name(n, "None") || is_name(n, "True") ||
+           is_name(n, "False") || (n->kind == PY_name && n->str_val && !strncmp(n->str_val, "__pyc_", 6));
+  }
+
+  static bool constant_defaults(PyDAST *p) {
+    for (PyDAST *c : p->children)
+      if (c->kind == PY_arg_default && !constant(c->children.last())) return false;
+    return true;
+  }
+
+  static bool same_params(PyDAST *a, PyDAST *b) {
+    if (a->children.n != b->children.n) return false;
+    for (int i = 1; i < a->children.n; i++)
+      if (!same(a->children[i], b->children[i])) return false;
+    return true;
+  }
+
+  // `__new__(cls, *args, **kw)` that never reads them: any call fits.
+  static bool ignores_arguments(PyDAST *def) {
+    PyDAST *p = params(def);
+    if (!p || p->children.n < 2) return false;
+    for (int i = 1; i < p->children.n; i++) {
+      PyDAST *c = p->children[i];
+      if ((c->kind != PY_star_arg && c->kind != PY_dstar_arg) || !c->children.n) return false;
+      if (mentions_name(def->children.last(), c->children[0]->str_val)) return false;
+    }
+    return true;
+  }
+
+  static std::string forwarded(PyDAST *p) {
+    std::string r;
+    bool kwonly = false;
+    for (int i = 1; i < p->children.n; i++) {
+      PyDAST *c = p->children[i];
+      std::string name = c->kind == PY_name ? c->str_val : c->children.n ? c->children[0]->str_val : "";
+      if (c->kind == PY_star_arg) {
+        kwonly = true;
+        if (name.size()) r += ", *" + name;
+      } else if (c->kind == PY_dstar_arg)
+        r += ", **" + name;
+      else
+        r += kwonly ? ", " + name + "=" + name : ", " + name;
+    }
+    return r;
+  }
+
+  void check(ClassDecl *c) {
+    if (PyDAST *b = opaque_base(c))
+      refuse(c->def, std::string("class ") + c->name + " has a `__new__` and derives from " +
+                         (b->kind == PY_name || trailing_attr(b) ? dotted_text(b) : "an expression") +
+                         ", which is not supported");
+    if (replaced_call(c)) refuse(c->def, std::string("class ") + c->name + ": a `__new__` here is not supported");
+    for (ClassDecl *k : mro(c))
+      for (PyDAST *st : k->body->children)
+        if (st->kind == PY_assign)
+          for (int i = 0; i < st->children.n - 1; i++)
+            if (is_name(st->children[i], "__new__") || is_name(st->children[i], "__init__"))
+              refuse(st, "a class with a `__new__` and an assigned constructor is not supported");
+  }
+
+  void add_wrappers(ClassDecl *c, std::map<ClassDecl *, bool> &made) {
+    std::string k = c->name, src = "class __pyc_new__:\n";
+    src += "  @__pyc_metamethod__\n  def __pyc_alloc__(cls, extra=0):\n"
+           "    if extra:\n      raise TypeError(\"object.__new__() takes exactly one argument (the type to "
+           "instantiate)\")\n    return __pyc_new_instance__(" + k + ")\n";
+    ClassDecl *n = made[c] ? definer(c, "__pyc_unew__") : nullptr;
+    PyDAST *sig = nullptr;
+    if (n) {
+      PyDAST *nd = def_in(n, "__pyc_unew__");
+      Vec<PyDAST *> rel;
+      bool none = ignores_arguments(nd), init = false;
+      if (!none) rel.add(nd);
+      for (ClassDecl &d : s.classes) {
+        bool below = false;
+        for (ClassDecl *m : mro(&d)) below = below || m == c;
+        ClassDecl *i = below ? definer(&d, "__init__") : nullptr;
+        if (!i) continue;
+        init = true;
+        PyDAST *id = def_in(i, "__init__");
+        if (!rel.in(id)) rel.add(id);
+      }
+      bool named = true;
+      for (PyDAST *r : rel) {
+        PyDAST *p = params(r);
+        named = named && p && p->children.n && constant_defaults(p) && same_params(p, params(rel[0]));
+      }
+      if (named && rel.n) sig = params(rel[0]);
+      std::string fwd = named ? (sig ? forwarded(sig) : "") : ", *__pyc_a__", bare = fwd.size() ? fwd.substr(2) : "";
+      std::string head = named ? ")" : ", *__pyc_a__)";
+      bool own_init = definer(c, "__init__");
+      src += "  @__pyc_metamethod__\n  def __call__(__pyc_c__" + head + ":\n    __pyc_o__ = " + k +
+             ".__pyc_unew__(__pyc_c__" + (none ? "" : fwd) + ")\n";
+      if (init) src += "    if isinstance(__pyc_o__, " + k + "):\n      __pyc_o__.__pyc_init__(" + bare + ")\n";
+      src += "    return __pyc_o__\n";
+      src += "  def __pyc_init__(__pyc_s__" + head + ":\n    " +
+             (own_init ? "__pyc_s__.__init__(" + bare + ")" : std::string("pass")) + "\n";
+    }
+    PyDAST *g = dparse_python_buf_to_ast("<new>", src.c_str(), (int)src.size());
+    if (!g || !g->children.n) fail("internal error: __new__ lowering failed to parse");
+    for (PyDAST *m : g->children[0]->children.last()->children) {
+      PyDAST *d = m->kind == PY_decorated ? m->children.last() : m;
+      if (sig && strcmp(d->children[0]->str_val, "__pyc_alloc__"))
+        for (int i = 1; i < sig->children.n; i++) params(d)->add(copy_pyast(sig->children[i]));
+      relocate(m, c->body->filename, c->def->line);
+      c->body->add(m);
+    }
+  }
+
+  void run(Vec<PyDAST *> &roots) {
+    for (PyDAST *r : roots) s.classes_in(r, true);
+    for (PyDAST *r : roots) find_uses(r);
+    for (ClassDecl &c : s.classes) any_def = any_def || def_in(&c, "__new__");
+    if (!any_def && !any_call) return;
+    std::map<ClassDecl *, bool> made;  // has a `__new__`
+    for (ClassDecl &c : s.classes) {
+      made[&c] = definer(&c, "__new__");
+      if (!made[&c]) continue;
+      for (ClassDecl &d : s.classes)
+        if (&d != &c && !strcmp(d.name, c.name))
+          refuse(c.def, std::string("class ") + c.name + " has a `__new__` and shares its name with another class, which is not supported");
+      check(&c);
+    }
+    std::set<ClassDecl *> allocates;
+    for (ClassDecl &c : s.classes)
+      if (made[&c] || (!opaque_base(&c) && !replaced_call(&c))) allocates.insert(&c);
+    for (PyDAST *r : roots) rewrite_calls(r, nullptr);
+    for (ClassDecl &c : s.classes)
+      for (int i = 0; i < c.body->children.n; i++) {
+        PyDAST *st = c.body->children[i], *d = st->kind == PY_decorated ? st->children.last() : st;
+        if (d->kind != PY_funcdef || !is_name(d->children[0], "__new__")) continue;
+        PyDAST *p = params(d);
+        if (!p || !p->children.n || p->children[0]->kind != PY_name) refuse(d, "`__new__` without a class parameter is not supported");
+        if (st != d) {
+          PyDAST *dec = st->children[0];
+          if (dec->kind == PY_suite && dec->children.n == 1) dec = dec->children[0];
+          char *dn = plain_decorator_name(dec);
+          if (!dn || strcmp(dn, "staticmethod")) refuse(d, "a decorated `__new__` is not supported");
+        } else {
+          cchar *t = "class __pyc_new__:\n  @staticmethod\n  def f():\n    pass\n";
+          PyDAST *w = dparse_python_buf_to_ast("<new>", t, (int)strlen(t))->children[0]->children.last()->children[0];
+          relocate(w, d->filename, d->line);
+          w->children[w->children.n - 1] = d;
+          d->parent = w;
+          c.body->children[i] = w;
+          w->parent = c.body;
+        }
+        d->children[0]->str_val = "__pyc_unew__";
+      }
+    for (ClassDecl &c : s.classes)
+      if (allocates.count(&c)) add_wrappers(&c, made);
+  }
+};
+
 // `imported` is the pre-parsed ASTs of every module `mods` imports
 // (prescan_imported_modules). import_file builds exactly these ASTs, so
 // the getters renamed here are the ones build_syms later sees.
@@ -2245,6 +2667,7 @@ static void inject_property_accessors(Vec<PycModule *> &mods, Vec<PyDAST *> &imp
     property_scan_roots.add(mods[i]->pymod);
   }
   for (PyDAST *a : imported) property_scan_roots.add(a);
+  NewLowering().run(property_scan_roots);  // issues/256
   for (PyDAST *r : property_scan_roots) scan_properties(r);
   lower_class_attributes(property_scan_roots);
   if (!pyc_has_property_names()) return;
@@ -2902,16 +3325,29 @@ static bool derives_from_container(PyDAST *n) {
   return false;
 }
 
+// A store to an attribute of a class (issues/173), which needs accessors.
+static bool stores_class_attribute(Vec<PycModule *> &mods, Vec<PyDAST *> &imported) {
+  ClassAttrScan s;
+  Vec<PyDAST *> roots;
+  for (int i = 1; i < mods.n; i++) roots.add(mods[i]->pymod);
+  for (PyDAST *a : imported) roots.add(a);
+  for (PyDAST *r : roots) s.classes_in(r, true);
+  for (PyDAST *r : roots) s.scan(r, nullptr);
+  return s.by_name.size() || s.by_value.size();
+}
+
 bool pyc_needs_whole_program_frontend(Vec<PycModule *> &mods) {
   Vec<PyDAST *> imported;
   prescan_imported_modules(mods, *make_search_path(), imported);
+  if (stores_class_attribute(mods, imported)) return true;
   for (int i = 1; i < mods.n; i++)
     if (class_wants_accessors(mods[i]->pymod) || mentions_name(mods[i]->pymod, "NotImplemented") ||
-        mentions_name(mods[i]->pymod, "Ellipsis") || derives_from_container(mods[i]->pymod) ||
+        mentions_name(mods[i]->pymod, "Ellipsis") || mentions_name(mods[i]->pymod, "__new__") || derives_from_container(mods[i]->pymod) ||
         reflects_builtin_operand(mods[i]->pymod))
       return true;
   for (PyDAST *a : imported)
     if (class_wants_accessors(a) || mentions_name(a, "NotImplemented") || mentions_name(a, "Ellipsis") ||
+        mentions_name(a, "__new__") ||
         reflects_builtin_operand(a))
       return true;
   return false;
