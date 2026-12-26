@@ -93,6 +93,28 @@ static Code *emit_member_read(Code **code, PycAST *ast, PycCompiler &ctx, Sym *o
   return send;
 }
 
+// issues/262: `o.name` where o may be None:
+//
+//   if o is None: raise AttributeError("'NoneType' object has no attribute ...")
+//
+// It folds away where the analysis finds that o cannot be None. Where it is
+// not emitted (a program that catches nothing), the backends' own check
+// (nil_receiver_rval) reports the same message and ends the program.
+static void emit_none_attribute_check(Code **code, PycAST *ast, PycCompiler &ctx, Sym *obj, cchar *name) {
+  static Sym *raiser = nullptr;
+  if (!raiser) {
+    PycSymbol *r = make_PycSymbol(ctx, "__pyc_none_attribute_error__", PYC_USE);
+    if (!r) fail("'__pyc_none_attribute_error__' not found (is __pyc__/08_exception.py loaded?)");
+    raiser = r->sym;
+  }
+  Sym *cond = new_sym(ast);
+  if1_send(if1, code, 4, 1, sym_primitive, make_symbol("isinstance"), obj, sym_nil_type, cond)->ast = ast;
+  Code *then_code = 0;
+  if1_send(if1, &then_code, 2, 1, raiser, make_string(name), new_sym(ast))->ast = ast;
+  emit_exc_check(&then_code, ast, ctx);
+  if1_if(if1, code, 0, cond, then_code, 0, 0, 0, 0, ast);
+}
+
 static char *pyda_trim(const char *s) {
   if (!s) return nullptr;
   int len = strlen(s);
@@ -1459,6 +1481,9 @@ static Sym *class_attr_accessor(Sym *cls, cchar *attr, cchar *kind) {
 // `getattr(o, "ATTR")`: the read of `o.ATTR`, through its accessor when the
 // name has one.
 static void emit_getattr(Code **code, PycAST *ast, PycCompiler &ctx, Sym *obj, Sym *sel, Sym *result) {
+  if (!ctx.is_builtin() && sel->is_symbol && sel->name && strncmp(sel->name, "__", 2) && pyc_program_catches &&
+      !(obj->self && obj->type_kind))
+    emit_none_attribute_check(code, ast, ctx, obj, sel->name);
   if (sel->is_symbol && sel->name && pyc_is_property_name(sel->name)) {
     if (Sym *get = class_attr_accessor(obj, sel->name, "get")) {
       if1_send(if1, code, 1, 1, get, result)->ast = ast;
@@ -5714,6 +5739,8 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             cur_val = t;
             continue;
           }
+          if (!ctx.is_builtin() && pyc_none_checked_attribute(n, i, ctx.fun(), ctx))
+            emit_none_attribute_check(&ast->code, ast, ctx, cur_val, attr);
           // issues/171 #13: a READ of a name some class defines as a
           // @property is the accessor call `o.__pyc_get_NAME__()`; dispatch
           // on o's class picks the getter or the default field read

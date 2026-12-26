@@ -105,6 +105,10 @@ class AttributeError(Exception):
 def __pyc_attribute_error__(msg):
   raise AttributeError(msg)
 
+# issues/262: what an attribute of None does (emit_none_attribute_check).
+def __pyc_none_attribute_error__(name):
+  raise AttributeError("'NoneType' object has no attribute '" + name + "'")
+
 class LookupError(Exception):
   pass
 

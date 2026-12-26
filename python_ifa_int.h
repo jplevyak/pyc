@@ -465,6 +465,10 @@ void compute_no_return(Vec<PycModule *> &mods, PycCompiler &ctx);
 void collect_builtin_raise_names(PyDAST *builtin_pymod, PycCompiler &ctx);
 // issues/219 (python_ifa_unset.cc): the fields each user class sets at
 // construction, and whether a read of attribute `name` must be checked.
+// issues/262: may the attribute step `power->children[i]`, in function `fn`, be
+// of an object that is None, in a program that can catch the AttributeError?
+extern bool pyc_program_catches;  // does user code catch exceptions?
+bool pyc_none_checked_attribute(PyDAST *power, int i, Sym *fn, PycCompiler &ctx);
 void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx);
 bool pyc_unset_check_name(cchar *name);
 // issues/011/049: whole-program precise scan -- true if user code

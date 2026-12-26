@@ -1,0 +1,5 @@
+['AttributeError', 'arg', 'g']
+AttributeError 'NoneType' object has no attribute 'g'
+5 fin
+exit 'NoneType' object has no attribute 'g'
+done

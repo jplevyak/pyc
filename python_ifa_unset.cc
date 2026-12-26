@@ -634,7 +634,37 @@ bool pyc_unset_check_name(cchar *name) {
   return name && unset_check_names.set_in((char *)if1_cannonicalize_string(if1, name));
 }
 
+// issues/262: does user code catch exceptions, or run code when one passes?
+bool pyc_program_catches = false;
+
+static bool catches(PyDAST *n) {
+  if (!n) return false;
+  if (n->kind == PY_except_clause || n->kind == PY_except_handler || n->kind == PY_finally_clause ||
+      n->kind == PY_with_stmt)
+    return true;
+  for (PyDAST *c : n->children) if (catches(c)) return true;
+  return false;
+}
+
+// The method's own `self`, a module and a class by name are never None, and
+// None has the `__x__` attributes every object has. (`A.g(None)` with `self`
+// None still ends the program, with CPython's message.)
+bool pyc_none_checked_attribute(PyDAST *n, int i, Sym *fn, PycCompiler &ctx) {
+  if (!pyc_program_catches) return false;
+  PyDAST *t = n->children[i];
+  if (t->kind != PY_attribute || !t->children.n || !t->children[0]->str_val) return false;
+  if (!strncmp(t->children[0]->str_val, "__", 2)) return false;
+  if (n->filename && !strcmp(n->filename, "<property_accessors>")) return false;
+  if (i > 1 || n->children[0]->kind != PY_name) return true;
+  Sym *s = getAST(n->children[0], ctx)->sym;
+  if (!s) return true;
+  if (s->is_module || (s->self && s->type_kind)) return false;
+  return !(fn && fn->in && !fn->in->is_fun && !fn->is_static_method && fn->has.n > 1 && fn->has[1] == s);
+}
+
 void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx) {
+  pyc_program_catches = false;
+  for (PycModule *m : mods) if (m && !m->is_builtin && catches(m->pymod)) pyc_program_catches = true;
   if (getenv("PYC_UNSET") && !strcmp(getenv("PYC_UNSET"), "0")) return;
   Analysis an(ctx);
   for (PycModule *m : mods)

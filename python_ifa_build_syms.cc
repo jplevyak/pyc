@@ -845,6 +845,7 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanR
       if (current_fn)
         for (int i = 1; i < n->children.n; i++) {
           PyDAST *t = n->children[i];
+          if (!ctx.is_builtin() && pyc_none_checked_attribute(n, i, current_fn, ctx)) g.raisers.add(current_fn);  // issues/262
           if (t->kind != PY_attribute || !t->children.n || !t->children[0]->str_val) continue;
           if (i + 1 < n->children.n && n->children[i + 1]->kind == PY_call) continue;  // a method call
           if (i == n->children.n - 1 && n->ctx == PY_STORE) continue;                  // the store itself

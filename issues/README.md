@@ -118,7 +118,9 @@ many libraries but are representation decisions, taken separately.
 | [259](259-one-module-variable-for-two-loops.md) | open: a module-level variable reused by a second loop over other classes keeps the first loop's types there, and is refused. |
 | [260](closed/260-one-variable-holding-different-methods.md) | closed 2026-12-26: `for f in [b.g, b.h, plain]`, then `f(1)`, compiles. |
 | [261](closed/261-a-static-method-through-objects-of-several-classes.md) | closed 2026-12-26: `o.g(1)` with `g` a static or class method and `o` of several classes compiles. |
-| [262](262-an-attribute-of-none-is-not-a-catchable-error.md) | open: an attribute read on a variable that holds None stops the program, past an `except AttributeError`. |
+| [262](closed/262-an-attribute-of-none-is-not-a-catchable-error.md) | closed 2026-12-26: `except AttributeError` catches an attribute read, call or store on None. |
+| [263](263-hasattr-of-a-property-is-false.md) | open: `hasattr(o, "x")` is False when `x` is a property. |
+| [264](264-repr-of-an-exception-is-object.md) | open: `repr(e)` of an exception prints `<object>`. |
 | [216](216-dataclasses-functions-and-operator-getters.md) | closed on landing 2026-11-25: `dataclasses.fields/astuple/asdict/replace` as methods the lowering generates when used, and `operator.attrgetter/methodcaller` with constant names lowered per call site. Found and fixed a frozen dataclass with a default raising at class creation. |
 | [212](212-flow-analysis-never-finishes-a-pass-on-fysphun.md) | flow analysis never finishes pass 1 on fysphun when `int.__floordiv__` is Python-level arithmetic: a widened `{int, float}` field plus operator calls in the body. Avoided in 211 by a runtime call; the analysis defect is open, with the reproduction. |
 | [211](211-round-and-floor-division.md) | closed on landing 2026-11-24: `round()` is CPython's (half to even, `ndigits` on floats and ints, `__round__`); it rounded half away from zero and had no `ndigits`. Fixed with it: `//` near int64's limits, `//=` (truncated / true division), the sign of a zero float floor quotient. |
