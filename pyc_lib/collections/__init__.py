@@ -209,7 +209,7 @@ class defaultdict(dict):
     # inserted None, silently).
     def __missing__(self, key):
         if self.default_factory is None:
-            raise KeyError(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
+            raise __pyc_key_error__(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
         v = self.default_factory()
         self[key] = v
         return v
@@ -520,7 +520,7 @@ class ChainMap:
         self.maps = list(maps) or [{}]
 
     def __missing__(self, key):
-        raise KeyError(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
+        raise __pyc_key_error__(repr(key))  # as dict does: str(KeyError(k)) is repr(k)
 
     def __getitem__(self, key):
         for m in self.maps:
@@ -592,7 +592,7 @@ class ChainMap:
 
     def __delitem__(self, key):
         if key not in self.maps[0]:
-            raise KeyError(repr("Key not found in the first mapping: " + repr(key)))
+            raise __pyc_key_error__(repr("Key not found in the first mapping: " + repr(key)))
         del self.maps[0][key]
 
     def setdefault(self, key, default=None):
@@ -607,12 +607,12 @@ class ChainMap:
 
     def popitem(self):
         if not self.maps[0]:
-            raise KeyError(repr("No keys found in the first mapping."))
+            raise __pyc_key_error__(repr("No keys found in the first mapping."))
         return self.maps[0].popitem()
 
     def pop(self, key, *args):
         if key not in self.maps[0] and len(args) == 0:
-            raise KeyError(repr("Key not found in the first mapping: " + repr(key)))
+            raise __pyc_key_error__(repr("Key not found in the first mapping: " + repr(key)))
         return self.maps[0].pop(key, *args)
 
     def clear(self):

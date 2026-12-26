@@ -61,6 +61,10 @@ static int unify_seq_enabled() {
 
 static int build_if1_pyda(PyDAST *n, PycCompiler &ctx);
 static void emit_assign_to_target(PyDAST *tgt, Sym *val, Code **code, PycAST *ast, PycCompiler &ctx);
+static Label *exc_transfer_target(PycCompiler &ctx);
+static Sym *exc_slot(PycCompiler &ctx);
+static void goto_exc_target(Code **code, PycAST *ast, PycCompiler &ctx, Label *target);
+static Sym *resolve_global_class(cchar *name, PycCompiler &ctx);
 static void emit_exc_check(Code **code, PycAST *ast, PycCompiler &ctx, Sym *known_callee = nullptr);
 static Sym *resolve_plain_callee(Sym *cur_val, PycCompiler &ctx);
 
@@ -1363,6 +1367,22 @@ static cchar *literal_identifier(PyDAST *n) {
 // issues/219: the selector of `getattr(o, name)` / `hasattr(o, name)`: the
 // member symbol for a literal identifier, else `to_symbol(name)`, which the
 // analysis resolves per contour.
+// Can `hasattr(o, "NAME")` or `getattr(o, "NAME"[, d])`, called by name in
+// user code, raise? A property's getter may (emit_attr_test), and so may the
+// read of an attribute of None (issues/262).
+bool pyc_attr_call_may_raise(PyDAST *n) {
+  if (n->kind != PY_power || n->children.n < 2 || n->children[0]->kind != PY_name || !n->children[0]->str_val ||
+      n->children[1]->kind != PY_call || !n->children[1]->children.n)
+    return false;
+  bool get = !strcmp(n->children[0]->str_val, "getattr");
+  if (!get && strcmp(n->children[0]->str_val, "hasattr")) return false;
+  PyDAST *args = n->children[1]->children[0];
+  if (args->children.n < 2) return false;
+  if (get && args->children.n == 2 && pyc_program_catches) return true;
+  cchar *name = literal_identifier(args->children[1]);
+  return name && pyc_is_property_name(name);
+}
+
 static Sym *attr_selector(PyDAST *name_arg, PycAST *ast, PycCompiler &ctx) {
   if (cchar *member = literal_identifier(name_arg)) return make_symbol(member);
   PycAST *name_ast = getAST(name_arg, ctx);
@@ -1500,6 +1520,46 @@ static void emit_getattr(Code **code, PycAST *ast, PycCompiler &ctx, Sym *obj, S
   emit_member_read(code, ast, ctx, obj, sel, result);
 }
 
+// issues/263: the test of `hasattr(o, "P")`, and of `getattr(o, "P", d)`, for a
+// property P: go to `yes` with the value in `value` when o's class has a
+// member P and, for a property, its getter does not raise AttributeError.
+static void emit_attr_test(Code **code, PycAST *ast, PycCompiler &ctx, Sym *obj, Sym *sel, Sym *value, bool wants_value,
+                           Label *yes, Label *no) {
+  Sym *has = new_sym(ast);
+  if1_send(if1, code, 4, 1, sym_primitive, make_symbol("has_attr"), obj, sel, has)->ast = ast;
+  Label *get = if1_alloc_label(if1);
+  Code *ifc = if1_if_goto(if1, code, has, ast);
+  if1_if_label_true(if1, ifc, get, ast);
+  if1_if_label_false(if1, ifc, no, ast);
+  if1_label(if1, code, ast, get);
+  char acc[512];
+  snprintf(acc, sizeof(acc), wants_value ? "__pyc_get_%s__" : "__pyc_try_%s__", sel->name);
+  call_method(code, ast, obj, make_symbol(acc), value, 0);
+  Label *target = pyc_program_has_raise && !ctx.is_builtin() ? exc_transfer_target(ctx) : nullptr;
+  if (target) {  // as emit_exc_check, but an AttributeError means no
+    Sym *t = new_sym(ast), *none = new_sym(ast), *attr = new_sym(ast);
+    if1_move(if1, code, exc_slot(ctx), t, ast);
+    if1_send(if1, code, 4, 1, sym_primitive, make_symbol("isinstance"), t, sym_nil_type, none)->ast = ast;
+    Code *chk = if1_if_goto(if1, code, none, ast);
+    chk->exc_check = 1;
+    Label *pending = if1_alloc_label(if1), *clear = if1_alloc_label(if1), *propagate = if1_alloc_label(if1);
+    if1_if_label_false(if1, chk, pending, ast);
+    if1_if_label_true(if1, chk, yes, ast);
+    if1_label(if1, code, ast, pending);
+    if1_send(if1, code, 4, 1, sym_primitive, make_symbol("isinstance"), t, resolve_global_class("AttributeError", ctx),
+             attr)->ast = ast;
+    Code *which = if1_if_goto(if1, code, attr, ast);
+    if1_if_label_true(if1, which, clear, ast);
+    if1_if_label_false(if1, which, propagate, ast);
+    if1_label(if1, code, ast, propagate);
+    goto_exc_target(code, ast, ctx, target);
+    if1_label(if1, code, ast, clear);
+    if1_move(if1, code, sym_nil, exc_slot(ctx), ast);
+    if1_goto(if1, code, no)->ast = ast;
+  } else
+    if1_goto(if1, code, yes)->ast = ast;
+}
+
 static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAST *ast, PycCompiler &ctx) {
   Sym *f = atom_ast->sym;
   // Collect positional and keyword args from the call trailer
@@ -1619,6 +1679,29 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
     if (fn_sym && f == fn_sym->sym) {
       PycAST *obj_ast = getAST(pos_args[0], ctx);
       Sym *sel = attr_selector(pos_args[1], ast, ctx);
+      if (sel->is_symbol && sel->name && pyc_is_real_property_name(sel->name) &&
+          !(obj_ast->rval->self && obj_ast->rval->type_kind)) {
+        Sym *value = new_sym(ast);
+        Label *yes = if1_alloc_label(if1), *no = if1_alloc_label(if1), *end = if1_alloc_label(if1);
+        Sym *dflt = pos_args.n == 3 ? getAST(pos_args[2], ctx)->rval : sym_false;
+        emit_attr_test(&ast->code, ast, ctx, obj_ast->rval, sel, value, pos_args.n == 3, yes, no);
+        ast->rval = new_sym(ast);
+        if (pos_args.n == 2) {
+          ast->test_code = ast->code;
+          ast->test_yes = yes;
+          ast->test_no = no;
+          ast->code = nullptr;
+          if1_gen(if1, &ast->code, ast->test_code);
+          ctx.bool_vals.set_add(ast->rval);
+        }
+        if1_label(if1, &ast->code, ast, yes);
+        if1_move(if1, &ast->code, pos_args.n == 3 ? value : sym_true, ast->rval, ast);
+        if1_goto(if1, &ast->code, end)->ast = ast;
+        if1_label(if1, &ast->code, ast, no);
+        if1_move(if1, &ast->code, dflt, ast->rval, ast);
+        if1_label(if1, &ast->code, ast, end);
+        return 1;
+      }
       Sym *has = new_sym(ast);
       if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("has_attr"), obj_ast->rval, sel, has)->ast = ast;
       if (pos_args.n == 2) {
@@ -2528,12 +2611,22 @@ static void guard_reuse_end(int pushed, PycCompiler &ctx) {
 // established about its variable: after `while isinstance(x, A) and p:` the
 // body saw every class x can hold. `not` over an `and` / `or` swaps the
 // targets; any other `not` is a leaf, whose __not__ the analysis sees through.
+// `hasattr(o, "P")` with a property name P branches too (emit_attr_test).
+static bool is_property_test(PyDAST *n) {
+  if (n->kind != PY_power || n->children.n != 2 || n->children[0]->kind != PY_name || !n->children[0]->str_val ||
+      strcmp(n->children[0]->str_val, "hasattr") || n->children[1]->kind != PY_call || !n->children[1]->children.n)
+    return false;
+  PyDAST *args = n->children[1]->children[0];
+  if (args->children.n != 2 || args->children[1]->kind == PY_keyword_arg) return false;
+  return true;
+}
 static bool is_short_circuit(PyDAST *n) {
   while (n->kind == PY_bool_not && n->children.n) n = n->children[0];
+  if (is_property_test(n)) return true;
   return n->kind == PY_bool_and || n->kind == PY_bool_or;
 }
 static void build_test_pyda(PyDAST *n, PycAST *ast, Code **code, Label *yes, Label *no, PycCompiler &ctx) {
-  if (is_short_circuit(n)) {
+  if (is_short_circuit(n) && n->kind != PY_power) {
     if (n->kind == PY_bool_not) return build_test_pyda(n->children[0], ast, code, no, yes, ctx);
     bool is_and = n->kind == PY_bool_and;
     int reused = 0, nc = n->children.n;
@@ -2551,6 +2644,14 @@ static void build_test_pyda(PyDAST *n, PycAST *ast, Code **code, Label *yes, Lab
   }
   build_if1_pyda(n, ctx);
   PycAST *v = getAST(n, ctx);
+  if (v->test_code) {
+    if1_gen(if1, code, v->test_code);
+    if1_label(if1, code, ast, v->test_yes);
+    if1_goto(if1, code, yes)->ast = ast;
+    if1_label(if1, code, ast, v->test_no);
+    if1_goto(if1, code, no)->ast = ast;
+    return;
+  }
   if1_gen(if1, code, v->code);
   Sym *t = v->rval;
   if (!holds_bool(n, ctx)) {
@@ -6762,7 +6863,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         msg_val = new_sym(ast);
         call_method(&ast->code, ast, msg_ast->rval, sym___str__, msg_val, 0);
       } else {
-        msg_val = make_string("");
+        msg_val = make_string("", 1);  // the "\0" of no argument (BaseException.__init__, issues/264)
       }
       PycSymbol *fail_fn = make_PycSymbol(ctx, "__pyc_assert_fail__", PYC_USE);
       if (!fail_fn) fail("error line %d, '__pyc_assert_fail__' not found (is __pyc__/05_builtins.py loaded?)", n->line);

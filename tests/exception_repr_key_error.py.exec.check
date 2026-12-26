@@ -1,0 +1,6 @@
+5 KeyError(5)
+"it's" KeyError("it's") True
+'plain' KeyError('plain')
+'q' K('q')  KeyError()
+AssertionError() []
+AssertionError('why')

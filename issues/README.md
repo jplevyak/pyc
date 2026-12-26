@@ -119,8 +119,10 @@ many libraries but are representation decisions, taken separately.
 | [260](closed/260-one-variable-holding-different-methods.md) | closed 2026-12-26: `for f in [b.g, b.h, plain]`, then `f(1)`, compiles. |
 | [261](closed/261-a-static-method-through-objects-of-several-classes.md) | closed 2026-12-26: `o.g(1)` with `g` a static or class method and `o` of several classes compiles. |
 | [262](closed/262-an-attribute-of-none-is-not-a-catchable-error.md) | closed 2026-12-26: `except AttributeError` catches an attribute read, call or store on None. |
-| [263](263-hasattr-of-a-property-is-false.md) | open: `hasattr(o, "x")` is False when `x` is a property. |
-| [264](264-repr-of-an-exception-is-object.md) | open: `repr(e)` of an exception prints `<object>`. |
+| [263](closed/263-hasattr-of-a-property-is-false.md) | closed 2026-12-26: `hasattr` and `getattr` with a default see properties, and run the getter. |
+| [264](closed/264-repr-of-an-exception-is-object.md) | closed 2026-12-26: `repr(e)`, `str(KeyError(k))` and `str(e)` of a class with its own `__init__` match CPython. |
+| [265](265-percent-of-a-variable-of-several-classes.md) | open: `"%s" % x` is refused when `x` may be of several classes. |
+| [266](266-a-generators-return-value-is-none.md) | open: a generator's `return` value is None in the StopIteration `next` raises. |
 | [216](216-dataclasses-functions-and-operator-getters.md) | closed on landing 2026-11-25: `dataclasses.fields/astuple/asdict/replace` as methods the lowering generates when used, and `operator.attrgetter/methodcaller` with constant names lowered per call site. Found and fixed a frozen dataclass with a default raising at class creation. |
 | [212](212-flow-analysis-never-finishes-a-pass-on-fysphun.md) | flow analysis never finishes pass 1 on fysphun when `int.__floordiv__` is Python-level arithmetic: a widened `{int, float}` field plus operator calls in the body. Avoided in 211 by a runtime call; the analysis defect is open, with the reproduction. |
 | [211](211-round-and-floor-division.md) | closed on landing 2026-11-24: `round()` is CPython's (half to even, `ndigits` on floats and ints, `__round__`); it rounded half away from zero and had no `ndigits`. Fixed with it: `//` near int64's limits, `//=` (truncated / true division), the sign of a zero float floor quotient. |

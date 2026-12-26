@@ -422,7 +422,7 @@ class dict:
   # receiver's class defines none. Dispatch on the receiver gives the same
   # answer statically: a subclass's __missing__ overrides this one.
   def __missing__(self, key):
-    raise KeyError(repr(key))
+    raise __pyc_key_error__(repr(key))
   def __setitem__(self, key, value):
     if (self._len + 1) * 2 > self._mask:
       self.__pyc_rehash__()
@@ -443,7 +443,7 @@ class dict:
     return self
   def __delitem__(self, key):
     if self._mask == 0:
-      raise KeyError(repr(key))
+      raise __pyc_key_error__(repr(key))
     h = key.__hash__()
     m = self._mask
     s = (h ^ (h >> 4) ^ (h >> 11)) & m
@@ -459,7 +459,7 @@ class dict:
       p = self._index[s]
     # A missing key raises, as CPython's: this returned None and deleted
     # nothing (issues/205).
-    raise KeyError(repr(key))
+    raise __pyc_key_error__(repr(key))
   def pop(self, key, *default):
     # shedskin_examples/sudoku5 (`cols.append(X.pop(j))`) needed this; the
     # class had none, so the call was unresolved. Removes and returns the
@@ -485,13 +485,13 @@ class dict:
         p = self._index[s]
     if default:
       return default[0]
-    raise KeyError(repr(key))
+    raise __pyc_key_error__(repr(key))
   # The last item inserted. No probe chain runs through its slot -- only a
   # later insert could have probed past it -- so the slot is simply cleared.
   def popitem(self):
     n = self._len
     if n == 0:
-      raise KeyError(repr("popitem(): dictionary is empty"))
+      raise __pyc_key_error__(repr("popitem(): dictionary is empty"))
     k = self._keys[n - 1]
     v = self._vals[n - 1]
     h = k.__hash__()
@@ -631,7 +631,7 @@ class dict:
         raise TypeError("not enough arguments for format string")
       k = s.rfind(")")
       if self._len == 0:
-        raise KeyError(repr(s[1:k]))
+        raise __pyc_key_error__(repr(s[1:k]))
       v = self[s[1:k]].__pyc_fmtarg__(s[k + 1:])
       i += 1
       r = __pyc_c_call__(str, "_CG_fmt_join", str, r, str, v, str, __pyc_c_call__(str, "_CG_fmt_text", str, f, int, i))

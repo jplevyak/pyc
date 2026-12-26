@@ -1,0 +1,6 @@
+ValueError("invalid literal for int() with base 10: 'z'")
+IndexError('list index out of range')
+ZeroDivisionError('integer division or modulo by zero')
+KeyError('k')
+FileNotFoundError(2, 'No such file or directory')
+StopIteration()

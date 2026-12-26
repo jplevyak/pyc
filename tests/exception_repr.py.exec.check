@@ -1,0 +1,7 @@
+ValueError('x') ValueError() My("it's") My()
+R! a
+ValueError('x') x
+KeyError('k') 'k'
+IndexError('i') i
+TypeError('t') t
+My('boom') My('boom') [My('boom')]

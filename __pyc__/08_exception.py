@@ -17,10 +17,38 @@
 
 class BaseException(object):
   args = ""
-  def __init__(self, args=""):
-    self.args = args
+  # issues/264: what `args` holds. 0: __init__ below has not run (a class with
+  # its own, which __pyc_init_str__ and __pyc_init_repr__ speak for); 1: it got
+  # no argument; 2: one; 3: `args` is a key's repr (__pyc_key_error__).
+  __pyc_given__ = 0
+  def __init__(self, args="\0"):
+    if args == "\0":
+      self.__pyc_given__ = 1
+    else:
+      self.args = args
+      self.__pyc_given__ = 2
   def __str__(self):
+    if self.__pyc_given__ == 0 and self.args == "":
+      return self.__pyc_init_str__()
     return self.args
+  # `Name(arguments)`, the arguments as repr shows them.
+  def __repr__(self):
+    return self.__pyc_type_name__() + "(" + self.__pyc_args_repr__() + ")"
+  def __pyc_args_repr__(self):
+    if self.__pyc_given__ == 0 and self.args == "":
+      return self.__pyc_init_repr__()
+    if self.__pyc_given__ == 1:
+      return ""
+    if self.__pyc_given__ == 3:
+      return self.args
+    return repr(self.args)
+  # The arguments the class was called with, for a class whose own __init__
+  # does not pass them on: CPython keeps those (inject_exception_args,
+  # python_ifa_main.cc, overrides both).
+  def __pyc_init_str__(self):
+    return ""
+  def __pyc_init_repr__(self):
+    return ""
 
 # Derives from BaseException, as in CPython. It used to derive from
 # object with its own copy of __init__/__str__, so the hierarchy was flat:
@@ -47,6 +75,8 @@ class SystemExit(BaseException):
   code = 0
   def __init__(self, code=0):
     self.code = code
+  def __pyc_args_repr__(self):
+    return repr(self.code)
 
 class KeyboardInterrupt(BaseException):
   pass
@@ -82,6 +112,9 @@ class StopIteration(Exception):
   value = None
   def __init__(self, value=None):
     self.value = value
+  def __pyc_args_repr__(self):
+    v = self.value
+    return "" if v is None else repr(v)
 
 class ArithmeticError(Exception):
   pass
@@ -115,8 +148,17 @@ class LookupError(Exception):
 class IndexError(LookupError):
   pass
 
+# str() of one is the key's repr, as in CPython.
 class KeyError(LookupError):
-  pass
+  def __str__(self):
+    return self.__pyc_args_repr__()
+
+# A missing key of any type: `args` is a str here, so it holds repr(key).
+def __pyc_key_error__(text):
+  e = KeyError()
+  e.args = text
+  e.__pyc_given__ = 3
+  return e
 
 class EOFError(Exception):
   pass
@@ -147,6 +189,11 @@ class OSError(Exception):
   strerror = None
   filename = None
   filename2 = None
+  def __pyc_args_repr__(self):
+    n = self.errno
+    if n is None:
+      return BaseException.__pyc_args_repr__(self)
+    return repr(n) + ", " + repr(self.strerror)
 
 class RuntimeError(Exception):
   pass
@@ -167,6 +214,7 @@ class SyntaxError(Exception):
   end_offset = None
   def __init__(self, msg="", details=None):
     self.args = msg
+    self.__pyc_given__ = 2 if msg != "" else 1
     self.msg = msg
     if details is not None:
       self.filename = details[0]

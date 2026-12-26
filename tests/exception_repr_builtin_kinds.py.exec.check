@@ -1,0 +1,4 @@
+KeyError('k') 'k'
+StopIteration(3) StopIteration()
+SystemExit(2) KeyboardInterrupt()
+SyntaxError('bad')

@@ -1,0 +1,7 @@
+Base | 1 | Base(1)
+Sub | ('x', 2.5) | Sub('x', 2.5)
+NoInit | 7 | NoInit(7)
+Many | (1, 'b', [3]) | Many(1, 'b', [3])
+Zero |  | Zero()
+Sup | n is 4 | Sup('n is 4')
+Empty |  | Empty()

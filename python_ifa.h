@@ -30,6 +30,9 @@ class PycCallbacks : public IFACallbacks {
   cchar *narrowing_is_none_name() { return "__is__"; }
   cchar *narrowing_is_not_none_name() { return "__nis__"; }
   int narrowing_wrapper_polarity(Sym *selector);
+  // A class with a property NAME has the marker method `__pyc_prop_NAME__`
+  // (python_ifa_main.cc): the accessors themselves are on every class.
+  bool has_computed_member(Sym *t, cchar *name);
 };
 
 class PycSymbol : public IFASymbol {
@@ -74,6 +77,10 @@ class PycAST : public IFAAST {
   // unaffected case). Set once in build_syms_pyda, read back during
   // build_if1_pyda's construction of the closure-creation-site code.
   Sym *closure_cls;
+  // `hasattr(o, "P")`, P a property: the code up to where it goes to
+  // test_yes or test_no, for build_test_pyda (issues/263).
+  Code *test_code = nullptr;
+  Label *test_yes = nullptr, *test_no = nullptr;
   Sym *member_class;  // a store target `C.ATTR`, C a class by name: that class (issues/173)
 
   uint32 is_builtin : 1;

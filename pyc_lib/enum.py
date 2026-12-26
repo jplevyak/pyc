@@ -87,7 +87,7 @@ class Enum:
         # Tested first: a dict read of a missing key does not raise
         # (issues/175).
         if name not in cls.__members__:
-            raise KeyError(repr(name))
+            raise __pyc_key_error__(repr(name))
         return cls.__members__[name]
 
     @__pyc_metamethod__

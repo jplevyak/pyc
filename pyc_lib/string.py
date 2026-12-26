@@ -113,7 +113,7 @@ class Template:
                 elif mapping is not None and name in mapping:
                     out.append(str(mapping[name]))
                 else:
-                    raise KeyError(repr(name))
+                    raise __pyc_key_error__(repr(name))
         out.append(self.template[last:])
         return ''.join(out)
 

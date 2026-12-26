@@ -3,6 +3,7 @@
 #include "python_parse.h"
 #include <algorithm>
 #include <map>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -1446,6 +1447,7 @@ static void inject_tuple_methods_over(Vec<PycModule *> &mods, Vec<PyDAST *> &ast
 // inject_tuple_methods is), including every module reached by import
 // (prescan_imported_modules).
 static Vec<cchar *> pyc_property_names;
+static Vec<cchar *> real_property_names;
 static Vec<cchar *> pyc_setter_names;  // also a ctypes Structure's fields (issues/188)
 static Vec<cchar *> pyc_deleter_names;
 
@@ -1457,6 +1459,11 @@ static bool name_in(Vec<cchar *> &v, cchar *name) {
 }
 
 bool pyc_is_property_name(cchar *name) { return name_in(pyc_property_names, name); }
+bool pyc_is_real_property_name(cchar *name) { return name_in(real_property_names, name); }
+bool PycCallbacks::has_computed_member(Sym *t, cchar *name) {
+  if (!name_in(real_property_names, name)) return false;
+  return type_has_method(t, (std::string("__pyc_prop_") + name + "__").c_str());
+}
 bool pyc_is_setter_name(cchar *name) { return name_in(pyc_setter_names, name); }
 bool pyc_is_deleter_name(cchar *name) { return name_in(pyc_deleter_names, name); }
 bool pyc_has_property_names() { return pyc_property_names.n || pyc_setter_names.n || pyc_deleter_names.n; }
@@ -1842,6 +1849,8 @@ static void scan_class_properties(PyDAST *cls, Vec<PyDAST *> *hoist) {
     if (!p.defines) continue;
     // What the property lacks raises, as CPython's descriptor does.
     static cchar *kinds[] = {"get", "set", "del"}, *what[] = {"getter", "setter", "deleter"};
+    gen += std::string("  def __pyc_prop_") + p.name + "__(self):\n    pass\n";  // has_computed_member
+    if (!name_in(real_property_names, p.name)) real_property_names.add(p.name);
     bool has[] = {p.get, p.set, p.del};
     for (int k = 0; k < 3; k++) {
       if (has[k]) continue;
@@ -2675,6 +2684,95 @@ struct NewLowering {
   }
 };
 
+// issues/264: CPython's BaseException.__new__ keeps the arguments the class was
+// called with, and `str(e)` and `repr(e)` show them unless BaseException.__init__
+// replaced them. So an exception class whose own __init__ may not reach that one
+// stores its parameters first:
+//
+//     class E(Exception):
+//       def __init__(self, n):
+//         self.__pyc_init_3_0__ = n
+//         self.n = n
+//       def __pyc_init_str__(self): return str(self.__pyc_init_3_0__)
+//       def __pyc_init_repr__(self): return repr(self.__pyc_init_3_0__)
+//
+// The fields are the class's own: a subclass's __init__ that calls this one was
+// called with other arguments. A parameter left to its default is shown too,
+// which CPython does not do.
+static void inject_exception_args(Vec<PyDAST *> &roots, PyDAST *builtin) {
+  NewLowering user, lib;
+  for (PyDAST *r : roots) user.s.classes_in(r, true);
+  lib.s.classes_in(builtin, true);
+  auto is_exception = [&](ClassDecl *c) {
+    for (ClassDecl *k : user.mro(c))
+      for (PyDAST *b : user.s.bases(*k))
+        if (!user.find(b))
+          if (ClassDecl *l = lib.find(b))
+            for (ClassDecl *m : lib.mro(l))
+              if (!strcmp(m->name, "BaseException")) return true;
+    return false;
+  };
+  std::function<bool(PyDAST *)> calls_init = [&](PyDAST *n) {
+    cchar *a = n->kind == PY_attribute && n->children.n ? n->children[0]->str_val : nullptr;
+    if (a && !strcmp(a, "__init__")) return true;
+    for (PyDAST *c : n->children)
+      if (calls_init(c)) return true;
+    return false;
+  };
+  int serial = 0;
+  for (ClassDecl &c : user.s.classes) {
+    PyDAST *init = NewLowering::def_in(&c, "__init__");
+    if (!init || !is_exception(&c)) continue;
+    // The base's __init__ it calls is a builtin exception's.
+    if (calls_init(init->children.last()) && !user.definer(&c, "__init__", &c)) continue;
+    PyDAST *p = NewLowering::params(init);
+    if (!p || !p->children.n || p->children[0]->kind != PY_name || !p->children[0]->str_val) continue;
+    std::string self = p->children[0]->str_val, store;
+    std::vector<std::string> fields;
+    for (int i = 1; i < p->children.n; i++) {
+      PyDAST *a = p->children[i];
+      if (a->kind == PY_star_arg || a->kind == PY_dstar_arg) break;
+      while (a->kind != PY_name && a->children.n) a = a->children[0];  // `n: int = 3`
+      if (a->kind != PY_name || !a->str_val) break;
+      fields.push_back("__pyc_init_" + std::to_string(serial) + "_" + std::to_string(i - 1) + "__");
+      store += "    " + self + "." + fields.back() + " = " + a->str_val + "\n";
+    }
+    serial++;
+    if (!fields.size()) continue;
+    std::string all;
+    for (auto &f : fields) all += (all.size() ? " + \", \" + " : "") + ("repr(self." + f + ")");
+    std::string one = "str(self." + fields[0] + ")";
+    std::string gen = "  def __init__(" + self + "):\n" + store + "  def __pyc_init_repr__(self):\n    return " + all +
+                      "\n  def __pyc_init_str__(self):\n    return " +
+                      (fields.size() == 1 ? one : "\"(\" + " + all + " + \")\"") + "\n";
+    std::string src = "class __pyc_exc_args__:\n" + gen;
+    PyDAST *g = dparse_python_buf_to_ast("<exception>", src.c_str(), (int)src.size());
+    if (!g || !g->children.n) fail("internal error: exception argument generation failed to parse");
+    Vec<PyDAST *> made;
+    for (PyDAST *m : g->children[0]->children.last()->children) made.add(m);
+    PyDAST *body = init->children.last(), *stores = made[0]->children.last();
+    relocate(stores, init->filename, init->line);
+    if (body->kind != PY_suite) {  // `def __init__(self, n): self.n = n`
+      stores->add(body);
+      stores->parent = init;
+      init->children[init->children.n - 1] = stores;
+    } else {
+      Vec<PyDAST *> rest;
+      for (PyDAST *st : body->children) rest.add(st);
+      body->children.clear();
+      if (stores->kind == PY_suite)
+        for (PyDAST *st : stores->children) body->add(st);
+      else
+        body->add(stores);
+      for (PyDAST *st : rest) body->add(st);
+    }
+    for (int i = 1; i < made.n; i++) {
+      relocate(made[i], init->filename, init->line);
+      c.body->add(made[i]);
+    }
+  }
+}
+
 // `imported` is the pre-parsed ASTs of every module `mods` imports
 // (prescan_imported_modules). import_file builds exactly these ASTs, so
 // the getters renamed here are the ones build_syms later sees.
@@ -2684,6 +2782,7 @@ static void inject_property_accessors(Vec<PycModule *> &mods, Vec<PyDAST *> &imp
   }
   for (PyDAST *a : imported) property_scan_roots.add(a);
   NewLowering().run(property_scan_roots);  // issues/256
+  inject_exception_args(property_scan_roots, mods[0]->pymod);
   for (PyDAST *r : property_scan_roots) scan_properties(r);
   lower_class_attributes(property_scan_roots);
   if (!pyc_has_property_names()) return;
@@ -2705,7 +2804,14 @@ static void inject_property_accessors(Vec<PycModule *> &mods, Vec<PyDAST *> &imp
     // `del o.attr` on a plain field has no effect a compiled program can
     // observe (emit_del_target), so the default deleter has none either.
     for (cchar *pname : pyc_deleter_names) fprintf(f, "  def __pyc_del_%s__(self):\n    pass\n", pname);
-    if (!strcmp(targets[k]->children[0]->str_val, "object"))  // a class value without accessors (issues/173)
+    // What `hasattr(o, NAME)` calls (emit_attr_test): an object's getter, and
+    // nothing for a class, whose attribute NAME is the property itself.
+    bool is_object = !strcmp(targets[k]->children[0]->str_val, "object");
+    for (cchar *pname : real_property_names) {
+      fprintf(f, "  def __pyc_try_%s__(self):\n    return self.__pyc_get_%s__()\n", pname, pname);
+      if (is_object) fprintf(f, "  @__pyc_metamethod__\n  def __pyc_try_%s__(cls):\n    return None\n", pname);
+    }
+    if (is_object)  // a class value without accessors (issues/173)
       for (cchar *pname : class_attr_names)
         fprintf(f, "  @__pyc_metamethod__\n  def __pyc_get_%s__(cls):\n    return cls.%s\n", pname, pname);
   }

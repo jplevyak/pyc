@@ -213,7 +213,7 @@ class str:
       elif "." in name or "[" in name:
         raise ValueError("pyc: attribute or index access in a str.format field of a non-literal format string is not supported")
       else:
-        raise KeyError(repr(name))  # the convention: args is one string (dict.__getitem__)
+        raise __pyc_key_error__(repr(name))  # the convention: args is one string (dict.__getitem__)
       if idx >= len(args):
         raise IndexError("Replacement index " + str(idx) + " out of range for positional args tuple")
       if "{" in spec:

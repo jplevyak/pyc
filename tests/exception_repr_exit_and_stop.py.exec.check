@@ -1,0 +1,4 @@
+StopIteration(3) StopIteration()
+SystemExit(3) 3
+m Err('m') 4
+[ValueError('a'), ValueError('')]  ValueError('')

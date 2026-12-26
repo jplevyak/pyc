@@ -531,7 +531,7 @@ class _Environ:
 
     def __getitem__(self, key):
         if key not in self._data:
-            raise KeyError(repr(key))
+            raise __pyc_key_error__(repr(key))
         return self._data[key]
 
     def __setitem__(self, key, value):
@@ -542,7 +542,7 @@ class _Environ:
 
     def __delitem__(self, key):
         if key not in self._data:
-            raise KeyError(repr(key))
+            raise __pyc_key_error__(repr(key))
         __pyc_c_call__(int, "_CG_os_unsetenv", str, key)
         del self._data[key]
 
@@ -581,7 +581,7 @@ class _Environ:
     # reach the caller's handler yet (issues/175), and a call's does.
     def pop(self, key):
         if key not in self._data:
-            raise KeyError(repr(key))
+            raise __pyc_key_error__(repr(key))
         v = self._data[key]
         __pyc_c_call__(int, "_CG_os_unsetenv", str, key)
         del self._data[key]

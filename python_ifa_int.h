@@ -359,6 +359,7 @@ bool pyc_is_deleter_name(cchar *name);  // issues/007
 bool pyc_has_property_names();
 bool pyc_uses_notimplemented();  // issues/228 (python_ifa_main.cc)
 Sym *pyc_notimplemented_value(PycCompiler &ctx);  // (python_ifa_build_if1.cc)
+bool pyc_is_real_property_name(cchar *name);  // a property somewhere, not only a class attribute
 bool pyc_is_property_name(cchar *name);  // issues/171 #13 (python_ifa_main.cc)
 bool pyc_is_class_attr_name(cchar *name);
 // ifa/185: dispatch constraints on a formal of a GENERATED method, keyed on
@@ -467,6 +468,7 @@ void collect_builtin_raise_names(PyDAST *builtin_pymod, PycCompiler &ctx);
 // construction, and whether a read of attribute `name` must be checked.
 // issues/262: may the attribute step `power->children[i]`, in function `fn`, be
 // of an object that is None, in a program that can catch the AttributeError?
+bool pyc_attr_call_may_raise(PyDAST *n);
 extern bool pyc_program_catches;  // does user code catch exceptions?
 bool pyc_none_checked_attribute(PyDAST *power, int i, Sym *fn, PycCompiler &ctx);
 void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx);
