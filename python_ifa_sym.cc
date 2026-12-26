@@ -188,6 +188,8 @@ static void finalize_function(Fun *f) {
 }
 
 void PycCompiler::finalize_functions() {
+  for (int i = 0; i < instance_forwarders.n; i++)
+    if (instance_forwarders[i].key) instance_forwarders[i].key->fun->forwards = instance_forwarders[i].value->fun;
   for (auto fun : pdb->funs.values()) {
     // ROADMAP 6.1, issues/182: where a def's `*args`, keyword-only and
     // `**kw` formals are. The matcher routes each call of a function with

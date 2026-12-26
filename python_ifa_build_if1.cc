@@ -1985,6 +1985,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       ast->rval = new_sym(ast);
       ast->rval->aspect = ctx.cls();
       super_aspect_syms.add(ast->rval);
+      if (ctx.fun()->is_class_method) super_class_aspect_syms.add(ast->rval);
       // issues/193: `super()` is `super(__class__, <first argument>)`.
       // `ctx.fun()->self` is not that: it is null in an ordinary method.
       if1_move(if1, &ast->code, fun_has[0], ast->rval);
@@ -1994,6 +1995,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       ast->rval = new_sym(ast);
       ast->rval->aspect = cls_ast->sym;
       super_aspect_syms.add(ast->rval);
+      if (ctx.fun()->is_class_method) super_class_aspect_syms.add(ast->rval);
       if1_move(if1, &ast->code, fun_has[0], ast->rval);
     } else {
       if (n > 2) fail("bad number of arguments to builtin function 'super'");
@@ -2003,6 +2005,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       ast->rval = new_sym(ast);
       ast->rval->aspect = a0->sym;
       super_aspect_syms.add(ast->rval);
+      if (ctx.fun()->is_class_method) super_class_aspect_syms.add(ast->rval);
       if1_move(if1, &ast->code, a1->rval, ast->rval);
     }
   } else if (f == sym___pyc_symbol__) {
@@ -4281,6 +4284,50 @@ static void build_generator_wrapper(Sym *wrapper, Sym *body_fn, Sym *dispatch0, 
   if1_closure(if1, wrapper, wbody, was.n, was.v);
 }
 
+// issues/261: a @classmethod called on an INSTANCE is dispatched on the
+// instance's class, as an ordinary method is. So it has a second function,
+// found by dispatch alone (the class's member stays the method, for `C.g`):
+//
+//   def g(self, <params>): return <the class method>(self.__class__, <params>)
+//
+// Formals carry their names and kinds, as a generator's wrapper's do; the
+// shared AST gives the defaults (finalize_function: `self` is where `cls` is).
+static void build_instance_forwarder(Sym *target, Sym *cls, PycAST *ast, PycCompiler &ctx) {
+  Sym *fn = new_fun(ast);
+  fn->in = cls;
+  ctx.instance_forwarders.put(fn, target);
+  fn->nesting_depth = target->nesting_depth;
+  Vec<Sym *> as;
+  as.add(new_sym(ast));
+  as[0]->must_implement_and_specialize(if1_make_symbol(if1, ast->rval->name));
+  fn->self = new_sym(ast, "self");
+  fn->self->must_implement_and_specialize(cls);
+  as.add(fn->self);
+  Code *body = 0;
+  Sym *cv = new_sym(ast);
+  if1_send(if1, &body, 3, 1, sym_primitive, make_symbol("typeof"), fn->self, cv)->ast = ast;
+  Code *send = if1_send1(if1, &body, ast);
+  if1_add_send_arg(if1, send, target);
+  if1_add_send_arg(if1, send, cv);
+  bool starred = false;
+  for (Sym *h : target->has.values())
+    if (ctx.star_formals.set_in(h) || ctx.dstar_formals.set_in(h)) starred = true;
+  for (int i = 2; i < target->has.n; i++) {
+    Sym *tf = target->has[i];
+    Sym *wf = new_sym(ast, tf->name);
+    if (ctx.star_formals.set_in(tf)) ctx.star_formals.set_add(wf), wf->is_rest = 1;
+    if (ctx.dstar_formals.set_in(tf)) ctx.dstar_formals.set_add(wf), wf->is_rest = 1;
+    if (ctx.kwonly_formals.set_in(tf)) ctx.kwonly_formals.set_add(wf);
+    as.add(wf);
+    if1_add_send_arg(if1, send, wf, !starred && ctx.kwonly_formals.set_in(tf) ? tf->name : nullptr);
+  }
+  Sym *t = new_sym(ast);
+  if1_add_send_result(if1, send, t);
+  if1_move(if1, &body, t, fn->ret, ast);
+  if1_send(if1, &body, 4, 0, sym_primitive, sym_reply, fn->cont, fn->ret)->ast = ast;
+  if1_closure(if1, fn, body, as.n, as.v);
+}
+
 static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
   if (!n) return 0;
   PycAST *ast = getAST(n, ctx);
@@ -4468,6 +4515,8 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           }
           build_generator_wrapper(gen_wrapper, def_ast->sym, gen_wrapper, def_ast, ctx);
         }
+        if (def_ast->is_classmethod && ctx.in_class() && ctx.cls()->type_kind == Type_RECORD && def_ast->sym->has.n > 1)
+          build_instance_forwarder(gen_wrapper ? gen_wrapper : def_ast->sym, ctx.cls(), def_ast, ctx);
         // issues/007: actually APPLY the decorators. With split
         // identity (build_syms_pyda), the def's public name
         // (def_ast->rval) is an ordinary variable and the raw

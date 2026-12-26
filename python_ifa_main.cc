@@ -683,6 +683,11 @@ static void fixup_aspect() {
     s->aspect = s->aspect->dispatch_types[1];
   }
   super_aspect_syms.clear();
+  for (Sym *s : super_class_aspect_syms) if (s && s->aspect) {
+    if (!s->aspect->meta_type) make_meta_type(s->aspect);
+    s->aspect = s->aspect->meta_type;
+  }
+  super_class_aspect_syms.clear();
 }
 
 void build_module_attributes_if1(PycModule *mod, PycCompiler &ctx, Code **code) {

@@ -26,6 +26,7 @@ cchar *cannonical_self = 0;
 // else -- issue 027's class-qualified static dispatch -- are FINAL
 // and deliberately not registered here.
 Vec<Sym *> super_aspect_syms;
+Vec<Sym *> super_class_aspect_syms;
 Vec<Sym *> builtin_functions;
 // issue 011: set during build_syms when ANY module contains a
 // `raise` statement; gates the post-call pending-exception checks so

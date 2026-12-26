@@ -32,7 +32,7 @@ also closes [ifa/220](../../ifa/issues/closed/220-codegen-calling-a-none-or-boun
 - One variable that holds different methods, or a method and a plain function:
   [260](260-one-variable-holding-different-methods.md).
 - A static or class method read through objects of several classes:
-  [261](../261-a-static-method-through-objects-of-several-classes.md).
+  [261](261-a-static-method-through-objects-of-several-classes.md).
 
 ## Verification
 

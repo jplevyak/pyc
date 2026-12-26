@@ -477,8 +477,12 @@ struct Analysis {
     for (PyDAST *c : stmts) {
       PyDAST *d = c->kind == PY_decorated ? c->children.last() : c;
       if ((d->kind == PY_funcdef || d->kind == PY_async_funcdef || d->kind == PY_classdef) && d->children.n &&
-          d->children[0]->str_val)
-        by_assignment.put(canon(d->children[0]->str_val), 0);
+          d->children[0]->str_val) {
+        // issues/261: a static method is a value too, a plain function.
+        Sym *fn = d->kind == PY_funcdef ? getAST(d, ctx)->sym : nullptr;
+        by_assignment.put(canon(d->children[0]->str_val), fn && fn->is_static_method);
+        if1_make_symbol(if1, canon(d->children[0]->str_val));
+      }
       if (d->kind == PY_assign || (d->kind == PY_annassign && d->children.n == 3)) {
         Vec<cchar *> names;
         for (int i = 0; i < (d->kind == PY_assign ? d->children.n - 1 : 1); i++) collect_names(d->children[i], names);

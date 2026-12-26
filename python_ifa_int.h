@@ -59,6 +59,8 @@ extern Map<PyDAST *, PycAST *> pydmap;
 #include <string>
 extern cchar *cannonical_self;
 extern Vec<Sym *> super_aspect_syms;
+// Those whose receiver is a class value: super() in a @classmethod (issues/261).
+extern Vec<Sym *> super_class_aspect_syms;
 extern Vec<Sym *> builtin_functions;
 extern bool pyc_program_has_raise;
 // issues/172: the send-cell decision (python_ifa_main.cc), taken from reanalyze.
@@ -216,6 +218,10 @@ class PycCompiler : public PycCallbacks {
   // the raw handle: `for x in count(n - 1)` looped over an int
   // (shedskin_examples/sudoku5's recursive `solve`).
   Map<Sym *, Sym *> gen_def_wrapper;
+  // issues/261: a class method's function for instances -> the method
+  // (build_instance_forwarder). finalize_functions makes it Fun::forwards,
+  // by which the analysis knows it (period_bindings).
+  Map<Sym *, Sym *> instance_forwarders;
   // issues/171 #7: per wrapped generator's coroutine-body Fun, a hidden
   // formal (has[1]) bound to its own __pyc_generator__ object. `return X`
   // stores X in that object's `retval`, so the return value has its own
