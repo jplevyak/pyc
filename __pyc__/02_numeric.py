@@ -205,7 +205,7 @@ class int:
   def __invert__(self):
     return __pyc_operator__(__pyc_symbol__("~"), self)
   def __pos__(self):
-    return __pyc_operator__(__pyc_symbol__("+"), self)
+    return self
   def __neg__(self):
     return __pyc_operator__(__pyc_symbol__("-"), self)
   # abs(x) dispatches here (05_builtins.py), as CPython's does.
@@ -389,7 +389,7 @@ class float:
   # `~<float>` crashed the whole compiler (sha.py's `~B`, issue found
   # digging into that crash).
   def __pos__(self):
-    return __pyc_operator__(__pyc_symbol__("+"), self)
+    return self
   def __neg__(self):
     return __pyc_operator__(__pyc_symbol__("-"), self)
   # libm fabs: abs(-0.0) is 0.0, and the sign of a nan is cleared.

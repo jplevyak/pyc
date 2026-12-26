@@ -3137,10 +3137,30 @@ static void synthesize_derived_compare(PycCompiler &ctx, PyDAST *cdef, PycAST *a
 // synthesize_derived_compare's "skipped if the class defines its
 // own" (own-scope only, not inherited -- same precedent, same
 // rationale: this file's existing pattern for this exact question).
+static Vec<Sym *> default_iops;  // the functions it made for want of one
 static void synthesize_default_iop(PycCompiler &ctx, PycAST *ast, Sym *cls, Sym *fn, Code **classbody,
                                     cchar *iopname, cchar *opname) {
   if (ctx.scope_stack.last()->map.get(if1_cannonicalize_string(if1, iopname))) return;  // user-defined __i<op>__
-  if (!ctx.scope_stack.last()->map.get(if1_cannonicalize_string(if1, opname))) return;   // no __<op>__ to fall back to
+  // CPython falls back only when NO class in the MRO has `__i<op>__`, so one
+  // the class inherits wins over its own `__<op>__`, and over a fallback made
+  // here for a base that comes first (issues/254).
+  Sym *owner = nullptr;
+  bool hidden = false;
+  Vec<Sym *> mro;
+  c3_mro(cls, mro);
+  for (int i = 1; i < mro.n && !owner; i++) {
+    Sym *k = mro[i];
+    // Their `__i<op>__` is this fallback, written out: CPython's have none.
+    if (k == sym_int || k == sym_float || k == sym_string || k == sym_tuple || k == sym_bytes) continue;
+    for (Sym *m : k->has)
+      if (m && m->name && m->in == k && m->alias && m->alias->is_fun && !strcmp(m->name, iopname)) {
+        if (default_iops.set_in(m->alias)) hidden = true;
+        else owner = k;
+        break;
+      }
+  }
+  bool has_op = ctx.scope_stack.last()->map.get(if1_cannonicalize_string(if1, opname)) != nullptr;
+  if (owner ? !hidden : !has_op) return;  // inherited as it is, or no __<op>__ to fall back to
   Sym *mfn = new_fun(ast);
   mfn->nesting_depth = fn->nesting_depth + 1;
   mfn->self = new_sym(ast);
@@ -3154,12 +3174,18 @@ static void synthesize_default_iop(PycCompiler &ctx, PycAST *ast, Sym *cls, Sym 
   mfn->name = as[0]->name;
   as.add(mfn->self);
   as.add(other);
+  if (!owner) default_iops.set_add(mfn);
   Code *b = 0;
   Sym *res = new_sym(ast);
   // issues/228: where the operator itself goes on to `__<op>__`, "no
   // __i<op>__" is what NotImplemented says, and calling __<op>__ here would
   // run it twice when it returns NotImplemented too.
-  if (pyc_uses_notimplemented())
+  if (owner) {
+    Sym *obj = new_sym(ast);  // return <owner>.__i<op>__(self, other)
+    obj->aspect = owner;
+    if1_move(if1, &b, mfn->self, obj, ast);
+    call_method(&b, ast, obj, if1_make_symbol(if1, iopname), res, 1, other);
+  } else if (pyc_uses_notimplemented())
     if1_move(if1, &b, pyc_notimplemented_value(ctx), res, ast);
   else
     call_method(&b, ast, mfn->self, if1_make_symbol(if1, opname), res, 1, other);  // return self.__<op>__(other)
