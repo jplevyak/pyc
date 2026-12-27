@@ -26,8 +26,34 @@ An edge taken out of a contour stands for the part of its argument that contour'
 `route_by_class` narrows to it before asking whether several classes are left. With one class, the
 split takes effect.
 
+**That was half of it, and alone it was worse than the refusal.** Commit `0be1c2be` had only the
+above. A call could still end with two contours for one class: a split that took some of its edges, or
+a CreationSet of the class that came after a split. Every edge of a call has the call's own arguments,
+so nothing but the class sets them apart. Codegen's class test (`poly_dispatch_class_plan`) refuses two
+clones for one class, the call fell to the receiver's method slot, and the program ran the wrong one,
+with the ifa/121 warning. No suite, corpus or random program had the shape.
+
+`join_class_contours`, asked at quiescence with `route_new_classes`, keeps one contour per class at each
+call of a class-partitioned function.
+
+300 random visitors (3 to 6 classes; optional argument, override, generic visit, lists of nodes),
+against CPython:
+
+| | match | refused | wrong |
+| --- | --- | --- | --- |
+| both parts, C and LLVM | 270 | 30 | 0 |
+
+Of the first 80 of them, on C, 37 matched and 43 were refused before 275; with `0be1c2be` alone 63
+matched, 10 were refused and 7 were wrong.
+
+## Not covered
+
+The 30 refused ones. Some stop at the attribute name, some at `__iter__` on `kids`.
+
 ## Verification
 
 `tests/visitor_with_optional_argument.py` and `tests/visitor_without_generic_visit.py` match CPython
-on both backends; both were refused before. Whether this is what stops shedskin is being measured
+on both backends; both were refused before. `tests/visitor_over_a_list.py`,
+`visitor_override_over_lists.py`, `visitor_split_by_argument.py` and `visitor_late_nodes.py` are of
+the second kind. Whether this is what stops shedskin is being measured
 (226, run `main1`).
