@@ -42,7 +42,7 @@ silently ignored, and is refused now.
 ## Not covered
 
 - Several builtin classes in one variable, `for f in (int, float)`:
-  [270](../270-several-builtin-classes-in-one-variable.md).
+  [270](270-several-builtin-classes-in-one-variable.md).
 - `map(bytearray, xs)`: refused; the constructor takes only a length.
 - `int(x, base)` and `str(b, encoding)` through a value: refused.
 

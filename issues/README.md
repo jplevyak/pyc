@@ -126,7 +126,7 @@ many libraries but are representation decisions, taken separately.
 | [267](closed/267-an-exception-raised-in-str-is-lost.md) | closed 2026-12-26: an exception raised in `__str__`, `__repr__` or `__format__` can be caught. |
 | [268](closed/268-the-value-of-a-classs-own-stopiteration.md) | closed 2026-12-27: `next(c)` calls the class's own `__next__`, and its StopIteration passes through. |
 | [269](closed/269-builtin-classes-as-function-values.md) | closed 2026-12-26: `str`, `bool`, `bytes` and the container classes can be passed as functions. |
-| [270](270-several-builtin-classes-in-one-variable.md) | open: `for f in (int, float)` and `[str, repr]` are refused. |
+| [270](closed/270-several-builtin-classes-in-one-variable.md) | closed 2026-12-27: builtin classes, user classes and functions can share one variable. |
 | [271](closed/271-sort-calls-key-more-than-once.md) | closed 2026-12-26: `sort`, `min` and `max` call `key` once per element, in order. |
 | [272](closed/272-library-code-runs-on-after-an-exception.md) | closed 2026-12-26: library code and comprehensions stop where a function they call raises. |
 | [273](closed/273-a-match-guard-runs-when-its-pattern-does-not-match.md) | closed 2026-12-26: a `match` guard, comparison or binding runs only when all before it matched. |
