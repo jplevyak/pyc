@@ -15,6 +15,8 @@ Checks what the explorer promises and what has broken before:
      reason, products and the partition it acted on.
   4. pyc -x: the value-taking explorer options are skipped by the script
      pre-scan, and the source view holds the program, not the cache copy.
+  5. pyc -j: the collector scans the JIT's globals (ifa/236). Not explorer
+     code, but this is the test that runs a program inside pyc.
 
 Usage: ./test_explorer.py   (PYC=./pyc by default; run from the repo root)
 """
@@ -148,6 +150,49 @@ def test_exec_mode(tmp):
           "-x: the source view is not the program (it read the cache copy)")
 
 
+# Objects only module globals hold, then enough allocation to collect.
+JIT_PROGRAM = """\
+class Node:
+    def __init__(self, n, nxt):
+        self.n = n
+        self.nxt = nxt
+        self.name = "node" + str(n)
+head = None
+for i in range(1000): head = Node(i, head)
+words = ["w" + str(i) for i in range(1000)]
+table = {"k" + str(i): i for i in range(1000)}
+def churn():
+    t = 0
+    for r in range(300):
+        l = [Node(j, None) for j in range(3000)]
+        t += len(l) + len(l[-1].name)
+    return t
+print(churn())
+def total():
+    s = 0
+    p = head
+    while p is not None:
+        s += p.n + len(p.name)
+        p = p.nxt
+    return s
+print(total(), sum([len(w) for w in words]), words[7], table["k999"], len(table))
+"""
+
+
+def test_jit_globals(tmp):
+    """pyc -j with a small first heap: pyc's own large one hides a missed root."""
+    print("-- -j with collections")
+    work = os.path.join(tmp, "jit")
+    os.makedirs(work)
+    with open(os.path.join(work, "jit_globals.py"), "w") as f:
+        f.write(JIT_PROGRAM)
+    r = subprocess.run([PYC, "-D", ROOT, "-j", "jit_globals.py"], cwd=work, capture_output=True, text=True,
+                       timeout=600, env={**os.environ, "GC_INITIAL_HEAP_SIZE": "1048576"})
+    want = ["902400", "506390 3890 w7 999 1000"]
+    check(r.returncode == 0 and r.stdout.split("\n")[:2] == want,
+          f"-j: rc {r.returncode}, output {r.stdout[-200:]!r} {r.stderr[-200:]!r}")
+
+
 def main():
     if not os.path.exists(PYC):
         sys.exit(f"no compiler at {PYC}")
@@ -156,6 +201,7 @@ def main():
             test_program(name, [], tmp)
             test_program(name, ["-b"], tmp)
         test_exec_mode(tmp)
+        test_jit_globals(tmp)
     if failures:
         print(f"explorer smoke: {len(failures)} failure(s)")
         sys.exit(1)
