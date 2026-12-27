@@ -47,7 +47,11 @@ Two silent errors in user code had the same effect and are fixed too:
 - A function whose only raising code was a loop over a generator was taken as one that cannot
   raise, so its caller used a value that was never made.
 
-The heaviest compile in the suite (the ast module, 95 s) takes 7% longer.
+The checks add about 8% to what the analysis builds. As first landed they made it up to 75% slower
+(`datetime_datetime`), because every library function now reads the exception slot and three walks
+in fa.cc took each of its uses, or of its AVars, once per function or contour: `foreach_var`,
+`is_only_used_by_phy_or_phi` and `receiver_reads_correlated_field`. Each now asks once. The
+analysis takes 10 to 15% longer than before the checks, and the emitted C did not change.
 
 ## Not covered
 
