@@ -318,17 +318,14 @@ class __callable_iter__:
     return r
 
 def next(it, *default):
-  # pyc iterators' __next__ self-advances (list/base/generator
-  # iterators all do). Past exhaustion CPython raises StopIteration; ask
-  # __pyc_more__ first, as the for-loop protocol does.
-  if not it.__pyc_more__():
-    # next(it, default): CPython's optional second argument. `*default`
-    # rather than a sentinel default, so each call shape is its own
-    # contour and a one-argument call's result is never the sentinel's.
-    if default:
+  # next(it, default): CPython's optional second argument. `*default`
+  # rather than a sentinel default, so each call shape is its own
+  # contour and a one-argument call's result is never the sentinel's.
+  if default:
+    if not it.__pyc_more__():
       return default[0]
-    raise StopIteration(it.__pyc_return_value__())
-  return it.__next__()
+    return it.__next__()
+  return it.__pyc_next__()
 
 # ---- issue 025 "has no type" bucket: previously-missing builtins ----
 # Pure-Python implementations. Py3 returns lazy iterators from

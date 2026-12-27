@@ -124,7 +124,7 @@ many libraries but are representation decisions, taken separately.
 | [265](closed/265-percent-of-a-variable-of-several-classes.md) | closed 2026-12-26: `"%s" % x` with `x` of several classes. |
 | [266](closed/266-a-generators-return-value-is-none.md) | closed 2026-12-26: `next()` puts a generator's `return` value in the StopIteration. |
 | [267](closed/267-an-exception-raised-in-str-is-lost.md) | closed 2026-12-26: an exception raised in `__str__`, `__repr__` or `__format__` can be caught. |
-| [268](268-the-value-of-a-classs-own-stopiteration.md) | open: the value of a StopIteration that a class's own `__next__` raises is None. |
+| [268](closed/268-the-value-of-a-classs-own-stopiteration.md) | closed 2026-12-27: `next(c)` calls the class's own `__next__`, and its StopIteration passes through. |
 | [269](closed/269-builtin-classes-as-function-values.md) | closed 2026-12-26: `str`, `bool`, `bytes` and the container classes can be passed as functions. |
 | [270](270-several-builtin-classes-in-one-variable.md) | open: `for f in (int, float)` and `[str, repr]` are refused. |
 | [271](closed/271-sort-calls-key-more-than-once.md) | closed 2026-12-26: `sort`, `min` and `max` call `key` once per element, in order. |

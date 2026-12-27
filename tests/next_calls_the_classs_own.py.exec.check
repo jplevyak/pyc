@@ -1,0 +1,23 @@
+  next 1
+1
+  next 2
+why
+  next 3
+why
+  next 1
+1
+  next 2
+2
+  next 3
+  next 4
+7
+  next 5
+  next 6
+stop
+  next 1
+  next 2
+  next 3
+  next 1
+  next 2
+  next 1
+[1, 2] True 5

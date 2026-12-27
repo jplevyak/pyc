@@ -7,6 +7,12 @@ class __pyc_any_type__:
   # overrides it with the value its body returned.
   def __pyc_return_value__(self):
     return None
+  # next(it) (05_builtins.py). Past exhaustion CPython raises StopIteration;
+  # the library's iterators are asked first, as the for-loop protocol does.
+  def __pyc_next__(self):
+    if not self.__pyc_more__():
+      raise StopIteration(self.__pyc_return_value__())
+    return self.__next__()
   # issues/174: `fmt % x` with a constant fmt of n conversions lowers to
   # x.__pyc_fmtargs__(n), then indexes 0..n-1 (python_ifa_build_if1.cc). A
   # non-tuple right operand is ONE argument; tuple overrides this. Here, not
@@ -458,31 +464,31 @@ class object:
 # iterator keeps the cheap path, because they all define __pyc_more__
 # and so are never given this base.
 class __pyc_iterator__(object):
+  # A value was fetched ahead and not handed out yet.
   __pyc_peek_primed__ = False
-  __pyc_peek_has__ = False
   # No initializer for __pyc_peek__ on purpose: an `= 0` here would pin
   # the value channel to int for every bridged class, the exact bug
   # issues/114 fixed in __pyc_generator__. Its type comes from
   # __pyc_user_next__'s return type instead.
   def __pyc_more__(self):
-    if not self.__pyc_peek_primed__:
-      try:
-        self.__pyc_peek__ = self.__pyc_user_next__()
-        self.__pyc_peek_has__ = True
-      except StopIteration:
-        self.__pyc_peek_has__ = False
+    if self.__pyc_peek_primed__:
+      return True
+    try:
+      self.__pyc_peek__ = self.__pyc_user_next__()
       self.__pyc_peek_primed__ = True
-    return self.__pyc_peek_has__
+    except StopIteration:
+      # Not remembered: CPython asks the class again next time.
+      return False
+    return True
   def __next__(self):
-    # Also the entry point for a bare next(obj)/obj.__next__() outside
-    # any loop: nothing has peeked, so this peeks and consumes in one
-    # go, and re-raises StopIteration past exhaustion like CPython.
-    if not self.__pyc_peek_primed__:
-      self.__pyc_more__()
-    self.__pyc_peek_primed__ = False
-    if not self.__pyc_peek_has__:
-      raise StopIteration()
-    return self.__pyc_peek__
+    if self.__pyc_peek_primed__:
+      self.__pyc_peek_primed__ = False
+      return self.__pyc_peek__
+    # The class's own answer, its StopIteration (and that one's value)
+    # included (issues/268).
+    return self.__pyc_user_next__()
+  def __pyc_next__(self):
+    return self.__next__()
   def __contains__(self, item):
     # `x in it`. python_ifa_build_if1.cc lowers `in` to a direct
     # __contains__ dispatch with no fallback to the iterable protocol,

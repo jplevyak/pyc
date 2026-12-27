@@ -28,7 +28,7 @@ It raises `StopIteration(it.__pyc_return_value__())`, which is None for every it
 not a generator.
 
 Not covered: a StopIteration a class's own `__next__` raises with a value
-([268](../268-the-value-of-a-classs-own-stopiteration.md)); a second `next()` after the end, which
+([268](268-the-value-of-a-classs-own-stopiteration.md)); a second `next()` after the end, which
 gives the value again where CPython gives None; and several generators with return values of
 different types in one program (issues/172).
 
