@@ -1,6 +1,6 @@
 # 265 — `"%s" % x` is refused when `x` may be an object of several classes
 
-**Status:** open. Found 2026-12-26 while fixing [264](closed/264-repr-of-an-exception-is-object.md).
+**Status:** closed 2026-12-26. Found 2026-12-26 while fixing [264](264-repr-of-an-exception-is-object.md).
 A refusal, not a wrong answer.
 
 ## Symptom
@@ -26,11 +26,13 @@ classes. `str(e)`, f-strings, `format` and `"%d: %s" % (i, e)` work.
 `fmt % x` calls `x.__pyc_fmtargs__(n)`, which returns the tuple `(self,)`: a different type for
 each class.
 
-## Proposed fix
+## Fix
 
-With one conversion, `x` is the argument itself unless it is a tuple. Test that, and pass `x` on
-without the tuple.
+With one conversion, the compiled code tests whether `x` is a tuple. If it is not, `x` is
+converted and formatted itself. The test folds away where the analysis knows the answer.
+
+Still refused: an `x` that may be a tuple or a str, which no tag tells apart at run time.
 
 ## Verification
 
-The program above and the exception case match CPython on both backends.
+`tests/percent_*` match CPython on both backends and under `--strict`.

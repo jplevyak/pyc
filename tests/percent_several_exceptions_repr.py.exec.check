@@ -1,0 +1,18 @@
+err My('boom')
+0: My('boom')
+My('boom') boom boom
+err ValueError('v')
+1: ValueError('v')
+ValueError('v') v v
+err R('r')
+2: R('r')
+R('r') R! R!
+err KeyError('k')
+3: KeyError('k')
+KeyError('k') 'k' 'k'
+err N('n')
+4: N('n')
+N('n') n n
+err IndexError('list index out of range')
+5: IndexError('list index out of range')
+IndexError('list index out of range') list index out of range list index out of range

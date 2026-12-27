@@ -1,0 +1,9 @@
+<1> <s> <2> <[1, 2]> <None> <2.5> <A> <4> <{'k': 1}> <b'b'>
+TE not all arguments converted during string formatting
+TE not enough arguments for format string
+TE not all arguments converted during string formatting
+5 %  1.50| ff z A 'q' ab   | 7 1.500000
+TE %d format: a real number is required, not str
+3 (3,) [(3,)]
+got None
+got A

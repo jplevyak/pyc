@@ -3,6 +3,10 @@ __pyc_insert_c_header__('pyc_c_runtime.h')
 class __pyc_any_type__:
   def __null__(self):
     return False
+  # issues/266: what next() puts in the StopIteration it raises. A generator
+  # overrides it with the value its body returned.
+  def __pyc_return_value__(self):
+    return None
   # issues/174: `fmt % x` with a constant fmt of n conversions lowers to
   # x.__pyc_fmtargs__(n), then indexes 0..n-1 (python_ifa_build_if1.cc). A
   # non-tuple right operand is ONE argument; tuple overrides this. Here, not

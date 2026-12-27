@@ -1,0 +1,18 @@
+err boom
+0: boom
+boom boom boom
+err v
+1: v
+v v v
+err R!
+2: R!
+R! R! R!
+err 'k'
+3: 'k'
+'k' 'k' 'k'
+err n
+4: n
+n n n
+err list index out of range
+5: list index out of range
+list index out of range list index out of range list index out of range

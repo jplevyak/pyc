@@ -340,7 +340,7 @@ def next(it, *default):
     # contour and a one-argument call's result is never the sentinel's.
     if default:
       return default[0]
-    raise StopIteration()
+    raise StopIteration(it.__pyc_return_value__())
   return it.__next__()
 
 # ---- issue 025 "has no type" bucket: previously-missing builtins ----

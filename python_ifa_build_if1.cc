@@ -1029,7 +1029,8 @@ static void build_fstring_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
 // into the value that conversion prints: text for %s %r %a %c, a number for
 // the rest. Dispatched on the argument (__pyc_any_type__, 00_runtime.py), so
 // one that does not fit raises CPython's TypeError.
-static Sym *convert_format_arg(PycAST *ast, PycCompiler &ctx, Sym *av, char c) {
+static Sym *convert_format_arg(PycAST *ast, PycCompiler &ctx, Sym *av, char c, Code **code = nullptr) {
+  if (!code) code = &ast->code;
   cchar *m = c == 's'                      ? "__str__"
              : c == 'r'                    ? "__repr__"
              : c == 'a'                    ? "__pyc_ascii__"
@@ -1040,10 +1041,10 @@ static Sym *convert_format_arg(PycAST *ast, PycCompiler &ctx, Sym *av, char c) {
   Sym *sv = new_sym(ast);
   if (strchr("diuxXo", c)) {
     char cs[2] = {c, 0};
-    call_method(&ast->code, ast, av, make_symbol(m), sv, 1, make_string(cs));
+    call_method(code, ast, av, make_symbol(m), sv, 1, make_string(cs));
   } else
-    call_method(&ast->code, ast, av, make_symbol(m), sv, 0);
-  if (!strchr("sra", c)) emit_exc_check(&ast->code, ast, ctx);
+    call_method(code, ast, av, make_symbol(m), sv, 0);
+  if (!strchr("sra", c)) emit_exc_check(code, ast, ctx);
   return sv;
 }
 
@@ -5668,27 +5669,51 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         // TypeError: __pyc_fmtargs__ raises it.
         if (plain_convs) {
           if1_gen(if1, &ast->code, rv->code);
-          Sym *fargs = new_sym(ast);
-          call_method(&ast->code, ast, rv->rval, make_symbol("__pyc_fmtargs__"), fargs, 1, int64_constant(convs.n));
-          // It raises CPython's TypeError on a count mismatch; without the
-          // check the indexing below read the raising call's undefined
-          // result (issues/175's operator gap, for a send made here).
-          emit_exc_check(&ast->code, ast, ctx);
-          Vec<Sym *> argv;
-          for (int i = 0; i < convs.n; i++) {
-            Sym *av = new_sym(ast);
-            call_method(&ast->code, ast, fargs, sym___getitem__, av, 1, int64_constant(i));
-            argv.add(convert_format_arg(ast, ctx, av, convs[i]));
-          }
-          Code *send = if1_send1(if1, &ast->code, ast);
-          if1_add_send_arg(if1, send, sym_primitive);
-          if1_add_send_arg(if1, send, sym_make);
-          if1_add_send_arg(if1, send, sym_tuple);
-          for (Sym *av : argv) if1_add_send_arg(if1, send, av);
-          Sym *targs = new_sym(ast);
-          if1_add_send_result(if1, send, targs);
           ast->rval = new_sym(ast);
-          if1_send(if1, &ast->code, 3, 1, make_symbol("__pyc_mod__"), fmt_sym, targs, ast->rval)->ast = ast;
+          // The converted arguments as a fresh tuple, formatted into `out`.
+          auto emit_format = [&](Code **code, Vec<Sym *> &args, Sym *out) {
+            Vec<Sym *> argv;
+            for (int i = 0; i < args.n; i++) argv.add(convert_format_arg(ast, ctx, args[i], convs[i], code));
+            Code *send = if1_send1(if1, code, ast);
+            if1_add_send_arg(if1, send, sym_primitive);
+            if1_add_send_arg(if1, send, sym_make);
+            if1_add_send_arg(if1, send, sym_tuple);
+            for (Sym *av : argv) if1_add_send_arg(if1, send, av);
+            Sym *targs = new_sym(ast);
+            if1_add_send_result(if1, send, targs);
+            if1_send(if1, code, 3, 1, make_symbol("__pyc_mod__"), fmt_sym, targs, out)->ast = ast;
+          };
+          auto emit_from_tuple = [&](Code **code, Sym *out) {
+            Sym *fargs = new_sym(ast);
+            call_method(code, ast, rv->rval, make_symbol("__pyc_fmtargs__"), fargs, 1, int64_constant(convs.n));
+            // It raises CPython's TypeError on a count mismatch; without the
+            // check the indexing below read the raising call's undefined
+            // result (issues/175's operator gap, for a send made here).
+            emit_exc_check(code, ast, ctx);
+            Vec<Sym *> args;
+            for (int i = 0; i < convs.n; i++) {
+              Sym *av = new_sym(ast);
+              call_method(code, ast, fargs, sym___getitem__, av, 1, int64_constant(i));
+              args.add(av);
+            }
+            emit_format(code, args, out);
+          };
+          if (convs.n != 1) {
+            emit_from_tuple(&ast->code, ast->rval);
+            return 0;
+          }
+          // issues/265: one conversion takes the operand itself unless it is
+          // a tuple. Wrapped as `(x,)`, an x of several classes made a tuple
+          // type for each, and no dispatch told them apart.
+          Sym *is_tuple = new_sym(ast), *t_out = new_sym(ast), *v_out = new_sym(ast);
+          if1_send(if1, &ast->code, 4, 1, sym_primitive, make_symbol("isinstance"), rv->rval, sym_tuple, is_tuple)->ast =
+              ast;
+          Code *t_code = nullptr, *v_code = nullptr;
+          emit_from_tuple(&t_code, t_out);
+          Vec<Sym *> one;
+          one.add(rv->rval);
+          emit_format(&v_code, one, v_out);
+          if1_if(if1, &ast->code, nullptr, is_tuple, t_code, t_out, v_code, v_out, ast->rval, ast);
           return 0;
         }
       }
