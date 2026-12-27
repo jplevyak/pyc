@@ -841,7 +841,9 @@ int ast_to_if1_extend(Vec<PycModule *> &all_mods, BaselineIF1State bl) {
     Vec<PycModule *> user_mods;
     for (int i = 1; i < all_mods.n; i++) user_mods.add(all_mods[i]);
     compute_construction_set_fields(user_mods, *ctx);  // issues/219: before can_raise, which reads it
-    compute_can_raise(user_mods, *ctx);
+    // issues/272: the library again too. `any(xs)` or `x in l` can raise only
+    // because of a method the program defines.
+    compute_can_raise(all_mods, *ctx);
     compute_no_return(user_mods, *ctx);  // issues/196
     // issues/011/049: the 5 AST-shape-specific arms in build_syms_pyda
     // (raise/assert/yield family) miss an ordinary call into a

@@ -650,6 +650,20 @@ static bool catches(PyDAST *n) {
 // and `__format__` among them? Then making one may run user code, which may
 // raise.
 bool pyc_user_text_methods = false, pyc_user_format_method = false;
+// issues/272: the same for the methods a truth test (`if x:`) and a dict or
+// set display call.
+// Iteration runs user code where there is an iterator class or a generator.
+bool pyc_user_truth_methods = false, pyc_user_hash_methods = false, pyc_user_iterators = false;
+
+bool pyc_protocol_may_raise(PyDAST *n) {
+  switch (n->kind) {
+    case PY_if_stmt: case PY_elif_clause: case PY_while_stmt: case PY_ternary: case PY_comp_if: case PY_list_if: case PY_bool_or:
+    case PY_bool_and: case PY_bool_not: case PY_match_stmt: return pyc_user_truth_methods;
+    case PY_dict: case PY_set: return pyc_user_hash_methods;
+    case PY_for_stmt: case PY_list_for: case PY_comp_for: return pyc_user_iterators;
+    default: return false;
+  }
+}
 
 static void find_text_methods(PyDAST *n) {
   if (!n) return;
@@ -657,7 +671,11 @@ static void find_text_methods(PyDAST *n) {
     cchar *s = n->children[0]->str_val;
     if (!strcmp(s, "__format__")) pyc_user_format_method = pyc_user_text_methods = true;
     if (!strcmp(s, "__str__") || !strcmp(s, "__repr__")) pyc_user_text_methods = true;
+    if (!strcmp(s, "__bool__") || !strcmp(s, "__len__")) pyc_user_truth_methods = true;
+    if (!strcmp(s, "__hash__")) pyc_user_hash_methods = true;
+    if (!strcmp(s, "__iter__") || !strcmp(s, "__next__") || !strcmp(s, "__getitem__")) pyc_user_iterators = true;
   }
+  if (n->kind == PY_genexpr || n->kind == PY_yield_expr || n->kind == PY_yield_stmt) pyc_user_iterators = true;
   for (PyDAST *c : n->children) find_text_methods(c);
 }
 
@@ -681,6 +699,7 @@ void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx) {
   pyc_program_catches = false;
   for (PycModule *m : mods) if (m && !m->is_builtin && catches(m->pymod)) pyc_program_catches = true;
   pyc_user_text_methods = pyc_user_format_method = false;
+  pyc_user_truth_methods = pyc_user_hash_methods = pyc_user_iterators = false;
   for (PycModule *m : mods) if (m && !m->is_builtin) find_text_methods(m->pymod);
   if (getenv("PYC_UNSET") && !strcmp(getenv("PYC_UNSET"), "0")) return;
   Analysis an(ctx);

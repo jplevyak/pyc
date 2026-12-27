@@ -1,0 +1,27 @@
+key 5
+[5]
+key 3
+key 1
+key 2
+[1, 2, 3]
+key b
+key a
+key c
+['c', 'b', 'a']
+neg 3
+neg 1
+neg 2
+neg 3
+neg 1
+neg 2
+key 1
+key 2
+key 4
+key 1
+key 9
+key 2
+key 7
+3 1 1 9
+caught two [3, 2, 1]
+caught two
+[]

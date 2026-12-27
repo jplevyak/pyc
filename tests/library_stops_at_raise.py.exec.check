@@ -1,0 +1,15 @@
+f 1
+f 2
+caught at 2
+f 1
+f 2
+caught at 2
+f 1
+f 2
+caught at 2
+eq 1
+eq 2
+caught eq 2
+eq 1
+eq 2
+caught eq 2

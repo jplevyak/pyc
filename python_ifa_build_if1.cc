@@ -68,6 +68,13 @@ static Sym *resolve_global_class(cchar *name, PycCompiler &ctx);
 static void emit_exc_check(Code **code, PycAST *ast, PycCompiler &ctx, Sym *known_callee = nullptr);
 static Sym *resolve_plain_callee(Sym *cur_val, PycCompiler &ctx);
 
+// The check after `x[k]`, `x[k] = v`. Library code has none (issues/272): it
+// indexes its own lists in range, in the inner loops of sort and dict, where
+// the check costs up to 40% of the run time.
+static void emit_subscript_check(Code **code, PycAST *ast, PycCompiler &ctx) {
+  if (!ctx.is_builtin()) emit_exc_check(code, ast, ctx);
+}
+
 // issues/219: an attribute read. A read of a name some user class may
 // leave unset (pyc_unset_check_name, python_ifa_unset.cc) carries the
 // raiser `__pyc_attribute_error__` as a trailing operand (prim_period_checked)
@@ -124,6 +131,16 @@ static void emit_none_attribute_check(Code **code, PycAST *ast, PycCompiler &ctx
 // optimiser removes the check where the methods called cannot.
 static void emit_text_check(Code **code, PycAST *ast, PycCompiler &ctx) {
   if (pyc_user_text_methods) emit_exc_check(code, ast, ctx);
+}
+
+// issues/272: the same after a truth test's `__pyc_to_bool__`, and after the
+// store of a dict or set display, which hashes the key. Library code is built
+// before the program is seen, so it always has the check.
+static void emit_truth_check(Code **code, PycAST *ast, PycCompiler &ctx) {
+  if (ctx.is_builtin() || pyc_user_truth_methods) emit_exc_check(code, ast, ctx);
+}
+static void emit_hash_check(Code **code, PycAST *ast, PycCompiler &ctx) {
+  if (ctx.is_builtin() || pyc_user_hash_methods) emit_exc_check(code, ast, ctx);
 }
 
 static char *pyda_trim(const char *s) {
@@ -429,12 +446,14 @@ void pyc_operator_method_names(PyDAST *n, Vec<cchar *> &out) {
 // before either comparison call site falls through to map_pyop_to_cmp);
 // `not in` is `__contains__` followed by `__not__`, mirroring how `is not`
 // is already lowered a few lines up.
-static void emit_in_pyda(Code **code, PycAST *ast, Sym *item, Sym *container, int op, Sym *result) {
+static void emit_in_pyda(Code **code, PycAST *ast, Sym *item, Sym *container, int op, Sym *result, PycCompiler &ctx) {
   if (op == PY_CMP_IN) {
     call_method(code, ast, container, make_symbol("__contains__"), result, 1, item);
+    emit_exc_check(code, ast, ctx);  // issues/272: an __eq__ or __contains__ can raise
   } else {
     Sym *tmp = new_sym(ast);
     call_method(code, ast, container, make_symbol("__contains__"), tmp, 1, item);
+    emit_exc_check(code, ast, ctx);
     if1_send(if1, code, 2, 1, make_symbol("__not__"), tmp, result)->ast = ast;
   }
 }
@@ -1962,6 +1981,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
         if1_add_send_arg(if1, send, a0->rval);
         Sym *ret = new_sym(ast);
         if1_add_send_result(if1, send, ret);
+        emit_exc_check(&ast->code, ast, ctx);  // issues/272: as list(x)
         return 1;
       }
     }
@@ -1992,6 +2012,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
         if1_add_send_arg(if1, send, a0->rval);
         Sym *ret = new_sym(ast);
         if1_add_send_result(if1, send, ret);
+        emit_exc_check(&ast->code, ast, ctx);  // issues/272: as list(x)
         add_keywords(dict_inst);
         return 1;
       }
@@ -2054,6 +2075,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
     PycAST *a0 = getAST(pos_args[0], ctx);
     ast->rval = new_sym(ast);
     call_method(&ast->code, ast, a0->rval, sym___pyc_to_bool__, ast->rval, 0);
+    emit_truth_check(&ast->code, ast, ctx);
     return 1;
   }
   if (f && f->name && !strcmp(f->name, "int") && pos_args.n == 2) {
@@ -2420,6 +2442,7 @@ static void build_list_comp_inner_pyda(PyDAST *iter_node, Vec<PyDAST *> &elts, P
     }
     Sym *new_val = new_sym(ast);
     call_method_v(code, ast, ast->rval, accum_method, new_val, args);
+    if (accum_method != sym_append) emit_hash_check(code, ast, ctx);
     // Feed the accumulator method's RESULT back into the accumulator.
     //
     // At runtime this is a no-op: `_CG_list_resize_internal` always
@@ -2471,6 +2494,7 @@ static void build_list_comp_pyda(PyDAST *list_for, Vec<PyDAST *> &elts, PycAST *
   Sym *iter = new_sym(ast), *cond_var = new_sym(ast), *tmp = new_sym(ast);
   if1_gen(if1, &before, i_ast->code);
   if1_send(if1, &before, 2, 1, sym___iter__, i_ast->rval, iter)->ast = ast;
+  emit_exc_check(&before, ast, ctx);
   // issues/116: an iterator advance is a CALL, so it needs the same
   // post-call pending-exception check every other call site gets.
   // Without these two, ANY exception raised while advancing an
@@ -2687,6 +2711,7 @@ static void build_test_pyda(PyDAST *n, PycAST *ast, Code **code, Label *yes, Lab
   if (!holds_bool(n, ctx)) {
     t = new_sym(ast);
     call_method(code, ast, v->rval, sym___pyc_to_bool__, t, 0);
+    emit_truth_check(code, ast, ctx);
   }
   Code *ifcode = if1_if_goto(if1, code, t, ast);
   if1_if_label_true(if1, ifcode, yes);
@@ -2778,6 +2803,7 @@ static Sym *eval_case_guard(PyDAST *guard, Code **code, PycAST *case_ast, PycCom
   } else {
     guard_bool = new_sym(case_ast);
     call_method(code, case_ast, cond_ast->rval, sym___pyc_to_bool__, guard_bool, 0);
+    emit_truth_check(code, case_ast, ctx);
   }
   return guard_bool;
 }
@@ -2869,7 +2895,7 @@ static Sym *exc_slot(PycCompiler &ctx) {
 static Label *exc_transfer_target(PycCompiler &ctx) {
   if (ctx.try_stack.n && ctx.try_stack.last().fun == ctx.fun()) return ctx.try_stack.last().dispatch;
   if (ctx.fun()) return ctx.lreturn();
-  if (ctx.scope_stack.n == 1) {  // module toplevel
+  if (ctx.code_scope() == ctx.scope_stack[0]) {  // module toplevel (issues/272: or a comprehension there)
     if (!ctx.module_unhandled) ctx.module_unhandled = if1_alloc_label(if1);
     return ctx.module_unhandled;
   }
@@ -2948,30 +2974,12 @@ static Sym *resolve_plain_callee(Sym *cur_val, PycCompiler &ctx) {
 // call site, this behaves exactly as before -- the whole-program
 // gate remains the fallback for anything this pass can't prove safe.
 static void emit_exc_check(Code **code, PycAST *ast, PycCompiler &ctx, Sym *known_callee) {
-  // issues/116: builtin-module code does not PROPAGATE exceptions --
-  // the library was written before issue 011 and its calls are not
-  // check-guarded, which is what this exemption has always meant. But
-  // it may now CATCH one: a check is emitted inside a `try` whose
-  // handler is in the same builtin function, so the transfer target is
-  // that try's own dispatch block and nothing escapes into the
-  // library's unguarded call chain. Needed by __pyc_iterator__
-  // (__pyc__/00_runtime.py), which has to catch StopIteration out of a
-  // user class's `__next__` -- without this its `except` was dead code
-  // and the exception ran straight past it to "Unhandled exception".
-  //
-  // Deliberately NOT gated on pyc_program_has_raise, which every other
-  // caller is: the builtin module's IF1 is built in the baseline pass,
-  // before any user module has been scanned, so that flag is still
-  // false here and always would be. Cost when the program turns out
-  // never to raise is one never-taken branch per bridged iteration.
-  //
-  // Narrow by construction: no other builtin function contains a `try`
-  // at all, so this changes nothing else today.
-  bool in_own_try = ctx.try_stack.n && ctx.try_stack.last().fun == ctx.fun();
-  if (ctx.is_builtin()) {
-    if (!in_own_try) return;
-  } else if (!pyc_program_has_raise)
-    return;
+  // Library code is checked as user code is (issues/272; it was not, and
+  // `map(f, xs)` went on calling an f that had raised). Its IF1 is built
+  // before any user module is seen, when pyc_program_has_raise is not known,
+  // so it always has the checks; the analysis removes them in each contour
+  // whose callee cannot raise.
+  if (!ctx.is_builtin() && !pyc_program_has_raise) return;
   if (known_callee && !known_callee->can_raise) return;
   // Calling an `async def` only CREATES the coroutine; its body, and any
   // exception from it, runs at the `await`. A check here is wrong in
@@ -3398,6 +3406,7 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
                     int64_constant(n_leading + n_trailing));
       Sym *len_bool = new_sym(case_ast);
       call_method(then_code, case_ast, len_eq, sym___pyc_to_bool__, len_bool, 0);
+      emit_truth_check(then_code, case_ast, ctx);
 
       // Per-element recursive match, ALSO nested inside its own
       // guarded_bool -- subject[j] must not be emitted unconditionally
@@ -3715,6 +3724,7 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
     return guarded_bool(is_bool, code, case_ast, [&](Code **then_code) -> Sym * {
       Sym *truthy = new_sym(case_ast);
       call_method(then_code, case_ast, subject, sym___pyc_to_bool__, truthy, 0);
+      emit_truth_check(then_code, case_ast, ctx);
       Sym *bool_result = truthy;
       if (!want_true) {
         bool_result = new_sym(case_ast);
@@ -3756,6 +3766,7 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
     else
       call_method(cmp_code, case_ast, subject, sym___eq__, cmp_result, 1, pat_ast->rval);
     call_method(cmp_code, case_ast, cmp_result, sym___pyc_to_bool__, bool_result, 0);
+    emit_truth_check(cmp_code, case_ast, ctx);
     if (guard_eval) bool_result = combine_bool(bool_result, (*guard_eval)(cmp_code), "__and__", cmp_code, case_ast);
     return bool_result;
   };
@@ -4033,7 +4044,7 @@ static void emit_assign_to_target(PyDAST *tgt, Sym *val, Code **code, PycAST *as
         emit_exc_check(code, a, ctx);
       } else {
         call_method(code, ast, a->rval, sym___setitem__, (ast->rval = new_sym(ast)), 2, a->sym, val);
-        emit_exc_check(code, ast, ctx);
+        emit_subscript_check(code, ast, ctx);
       }
     } else {
       if (ctx.decorated_self_refs.set_in(a->sym))
@@ -5028,7 +5039,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           emit_exc_check(&ast->code, a, ctx);  // issues/175
         } else {
           call_method(&ast->code, ast, a->rval, sym___setitem__, new_sym(ast), 2, a->sym, v->rval);
-          emit_exc_check(&ast->code, ast, ctx);  // issues/175
+          emit_subscript_check(&ast->code, ast, ctx);  // issues/175
         }
       } else {
         if1_move(if1, &ast->code, v->rval, a->sym, a);
@@ -5055,7 +5066,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             emit_exc_check(&ast->code, a, ctx);  // issues/175
           } else {
             call_method(&ast->code, ast, a->rval, sym___setitem__, new_sym(ast), 2, a->sym, v->rval);
-            emit_exc_check(&ast->code, ast, ctx);  // issues/175
+            emit_subscript_check(&ast->code, ast, ctx);  // issues/175
           }
         } else {
           if1_move(if1, &ast->code, v->rval, a->sym, a);
@@ -5126,10 +5137,10 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // shape one case up.
           Sym *cur = new_sym(ast), *result = new_sym(ast);
           call_method(&ast->code, ast, t->rval, sym___getitem__, cur, 1, t->sym);
-          emit_exc_check(&ast->code, ast, ctx);  // issues/175: d[missing] += 1
+          emit_subscript_check(&ast->code, ast, ctx);  // issues/175: d[missing] += 1
           emit_inplace_operator(&ast->code, ast, ctx, op, cur, v->rval, result);
           call_method(&ast->code, ast, t->rval, sym___setitem__, (ast->rval = new_sym(ast)), 2, t->sym, result);
-          emit_exc_check(&ast->code, ast, ctx);  // issues/175
+          emit_subscript_check(&ast->code, ast, ctx);  // issues/175
         }
       } else {
         emit_inplace_operator(&ast->code, ast, ctx, op, t->rval, v->rval, (ast->rval = new_sym(ast)));
@@ -5146,6 +5157,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       Sym *iter = new_sym(ast), *tmp = new_sym(ast), *tmp2 = new_sym(ast);
       if1_gen(if1, &ast->code, i_ast->code);
       if1_send(if1, &ast->code, 2, 1, sym___iter__, i_ast->rval, iter)->ast = ast;
+      emit_exc_check(&ast->code, ast, ctx);
       Code *cond = 0, *body = 0, *orelse = 0, *next = 0;
       // issues/116: an iterator advance is a CALL, so it needs the same
       // post-call pending-exception check every other call site gets.
@@ -5382,6 +5394,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         } else {
           t = new_sym(ast);
           call_method(&ast->code, ast, v->rval, sym___pyc_to_bool__, t, 0);
+          emit_truth_check(&ast->code, ast, ctx);
         }
         bool known_bool = !bool_ctx && holds_bool(n->children[i], ctx);
         if (!known_bool) all_bool = false;
@@ -5409,6 +5422,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         } else {
           t = new_sym(ast);
           call_method(&ast->code, ast, v->rval, sym___pyc_to_bool__, t, 0);
+          emit_truth_check(&ast->code, ast, ctx);
         }
         if1_move(if1, &ast->code, t, ast->rval, ast);
         if1_goto(if1, &ast->code, end_label);
@@ -5547,7 +5561,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
                      make_symbol("__not__"), tmp, ast->rval)->ast = ast;
           }
         } else if (op == PY_CMP_IN || op == PY_CMP_NOT_IN) {
-          emit_in_pyda(&ast->code, ast, lv->rval, rv->rval, op, ast->rval);
+          emit_in_pyda(&ast->code, ast, lv->rval, rv->rval, op, ast->rval, ctx);
         } else {
           emit_operator(&ast->code, ast, ctx, map_pyop_to_cmp(op), lv->rval, rv->rval, ast->rval);
         }
@@ -5564,7 +5578,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           if1_gen(if1, &ast->code, rv->code);
           s = new_sym(ast);
           if (op_node->op == PY_CMP_IN || op_node->op == PY_CMP_NOT_IN) {
-            emit_in_pyda(&ast->code, ast, ls, rv->rval, op_node->op, s);
+            emit_in_pyda(&ast->code, ast, ls, rv->rval, op_node->op, s, ctx);
           } else {
             emit_operator(&ast->code, ast, ctx, map_pyop_to_cmp(op_node->op), ls, rv->rval, s);
           }
@@ -6141,7 +6155,12 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           // variable holding a callable) -- emit_exc_check falls back
           // to the whole-program gate in either case, unchanged from
           // before this optimization.
-          emit_exc_check(&ast->code, ast, ctx, resolve_plain_callee(plain_callee, ctx));
+          //
+          // A primitive or C runtime call never leaves one pending
+          // (collect_can_raise's `intrinsic`), and a check would keep the
+          // library's one-line wrappers of them from being inlined.
+          if (plain_callee != sym_primitive && plain_callee != sym_operator && plain_callee != sym___pyc_c_call__)
+            emit_exc_check(&ast->code, ast, ctx, resolve_plain_callee(plain_callee, ctx));
         } else if (trailer->kind == PY_subscript) {
           // Flush pending member
           if (pending_member) {
@@ -6259,7 +6278,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
             } else {
               call_method(&ast->code, ast, cur_val, sym___getitem__, (ast->rval = new_sym(ast)), 1, sub_ast->rval);
               // issues/175: d[missing] raises KeyError.
-              emit_exc_check(&ast->code, ast, ctx);
+              emit_subscript_check(&ast->code, ast, ctx);
               cur_val = ast->rval;
             }
           }
@@ -7005,6 +7024,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           call_method(&ast->code, ast, dict_inst, sym___setitem__, new_sym(ast), 2,
                       getAST(n->children[i], ctx)->rval,
                       getAST(n->children[i + 1], ctx)->rval);
+          emit_hash_check(&ast->code, ast, ctx);
         }
       }
       return 0;
@@ -7031,6 +7051,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           build_if1_pyda(c, ctx);
           if1_gen(if1, &ast->code, getAST(c, ctx)->code);
           call_method(&ast->code, ast, set_inst, make_symbol("add"), new_sym(ast), 1, getAST(c, ctx)->rval);
+          emit_hash_check(&ast->code, ast, ctx);
         }
       }
       return 0;

@@ -1,0 +1,22 @@
+eq 1
+eq 2
+caught eq2
+eq 1
+eq 2
+caught eq2
+eq 1
+eq 2
+caught eq2
+eq 1
+eq 2
+caught eq2
+eq 1
+eq 2
+caught eq2
+eq 1
+False
+eq 1
+False
+eq 1
+eq 2
+caught eq2

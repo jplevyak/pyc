@@ -808,6 +808,7 @@ struct CanRaiseGraph {
 
 static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanRaiseGraph &g) {
   if (!n) return;
+  if (current_fn && pyc_protocol_may_raise(n)) g.raisers.add(current_fn);  // issues/272
   switch (n->kind) {
     case PY_funcdef: {
       Sym *fn_sym = getAST(n, ctx)->sym;

@@ -181,10 +181,12 @@ class __pyc_generator__:
       self.has_next = __pyc_c_call__(bool, "_CG_generator_advance", int, self.handle)
       if self.has_next:
         raise RuntimeError("generator ignored GeneratorExit")
-      if __pyc_exc__ is not None:
-        if not isinstance(__pyc_exc__, (GeneratorExit, StopIteration)):
-          raise __pyc_exc__
-        __pyc_exc__ = None
+      # Taken out of the slot first: a call made while it is pending would
+      # leave here with it (issues/272).
+      e = __pyc_exc__
+      __pyc_exc__ = None
+      if e is not None and not isinstance(e, (GeneratorExit, StopIteration)):
+        raise e
     self.closed = True
   def __pyc_delegate_throw__(self, e):
     # What is thrown into a generator paused at `yield from self`.

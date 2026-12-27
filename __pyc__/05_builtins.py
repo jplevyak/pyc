@@ -301,11 +301,6 @@ class __callable_iter__:
     if self.done:
       return False
     self.value = self.f()
-    # f raised: no more values, and the exception is pending for the caller
-    # (library code does not propagate it itself, emit_exc_check).
-    if __pyc_exc__ is not None:
-      self.done = True
-      return False
     if self.value == self.sentinel:
       self.done = True
       return False
@@ -325,16 +320,8 @@ class __callable_iter__:
 def next(it, *default):
   # pyc iterators' __next__ self-advances (list/base/generator
   # iterators all do). Past exhaustion CPython raises StopIteration; ask
-  # __pyc_more__ first, as the for-loop protocol does. The raise is in
-  # next()'s own body: builtin-module code does not propagate a callee's
-  # (emit_exc_check), and this makes call sites check.
+  # __pyc_more__ first, as the for-loop protocol does.
   if not it.__pyc_more__():
-    # A generator whose body RAISED also reports no more values; that
-    # exception is pending, and is not exhaustion (09_generator.py's
-    # __next__ makes the same test). Return without masking it: the call
-    # site's own check propagates it.
-    if __pyc_exc__ is not None:
-      return it.__next__()
     # next(it, default): CPython's optional second argument. `*default`
     # rather than a sentinel default, so each call shape is its own
     # contour and a one-argument call's result is never the sentinel's.
@@ -593,24 +580,59 @@ def min(a, b=None, c=None, d=None, e=None, f=None, g=None, h=None, *, key=None, 
         return default
       raise ValueError("min() iterable argument is empty")
     return m
-  if c is not None:
-    m = min(min(a, b, key=key), c, key=key)
-    if d is not None:
-      m = min(m, d, key=key)
-      if e is not None:
-        m = min(m, e, key=key)
-        if f is not None:
-          m = min(m, f, key=key)
-          if g is not None:
-            m = min(m, g, key=key)
-            if h is not None:
-              m = min(m, h, key=key)
+  if key is not None:
+    # issues/271: `key` is called once for each argument, in order.
+    m = a
+    km = key(a)
+    kx = key(b)
+    if kx < km:
+      m = b
+      km = kx
+    if c is not None:
+      kx = key(c)
+      if kx < km:
+        m = c
+        km = kx
+      if d is not None:
+        kx = key(d)
+        if kx < km:
+          m = d
+          km = kx
+        if e is not None:
+          kx = key(e)
+          if kx < km:
+            m = e
+            km = kx
+          if f is not None:
+            kx = key(f)
+            if kx < km:
+              m = f
+              km = kx
+            if g is not None:
+              kx = key(g)
+              if kx < km:
+                m = g
+                km = kx
+              if h is not None:
+                kx = key(h)
+                if kx < km:
+                  m = h
+                  km = kx
     return m
-  if key is None:
-    if b < a:
-      return b
-    return a
-  if key(b) < key(a):
+  if c is not None:
+    m = min(min(a, b), c)
+    if d is not None:
+      m = min(m, d)
+      if e is not None:
+        m = min(m, e)
+        if f is not None:
+          m = min(m, f)
+          if g is not None:
+            m = min(m, g)
+            if h is not None:
+              m = min(m, h)
+    return m
+  if b < a:
     return b
   return a
 
@@ -645,24 +667,59 @@ def max(a, b=None, c=None, d=None, e=None, f=None, g=None, h=None, *, key=None, 
         return default
       raise ValueError("max() iterable argument is empty")
     return m
-  if c is not None:
-    m = max(max(a, b, key=key), c, key=key)
-    if d is not None:
-      m = max(m, d, key=key)
-      if e is not None:
-        m = max(m, e, key=key)
-        if f is not None:
-          m = max(m, f, key=key)
-          if g is not None:
-            m = max(m, g, key=key)
-            if h is not None:
-              m = max(m, h, key=key)
+  if key is not None:
+    # issues/271: `key` is called once for each argument, in order.
+    m = a
+    km = key(a)
+    kx = key(b)
+    if kx > km:
+      m = b
+      km = kx
+    if c is not None:
+      kx = key(c)
+      if kx > km:
+        m = c
+        km = kx
+      if d is not None:
+        kx = key(d)
+        if kx > km:
+          m = d
+          km = kx
+        if e is not None:
+          kx = key(e)
+          if kx > km:
+            m = e
+            km = kx
+          if f is not None:
+            kx = key(f)
+            if kx > km:
+              m = f
+              km = kx
+            if g is not None:
+              kx = key(g)
+              if kx > km:
+                m = g
+                km = kx
+              if h is not None:
+                kx = key(h)
+                if kx > km:
+                  m = h
+                  km = kx
     return m
-  if key is None:
-    if b > a:
-      return b
-    return a
-  if key(b) > key(a):
+  if c is not None:
+    m = max(max(a, b), c)
+    if d is not None:
+      m = max(m, d)
+      if e is not None:
+        m = max(m, e)
+        if f is not None:
+          m = max(m, f)
+          if g is not None:
+            m = max(m, g)
+            if h is not None:
+              m = max(m, h)
+    return m
+  if b > a:
     return b
   return a
 

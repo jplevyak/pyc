@@ -256,7 +256,13 @@ class PycCompiler : public PycCallbacks {
   Sym *cls() { return scope_stack.last()->cls; }
   Label *&lbreak() { return scope_stack.last()->lbreak; }
   Label *&lcontinue() { return scope_stack.last()->lcontinue; }
-  Label *&lreturn() { return scope_stack.last()->lreturn; }
+  // The scope whose code this is: a comprehension's is the enclosing one's.
+  PycScope *code_scope() {
+    int i = scope_stack.n - 1;
+    while (i > 0 && scope_stack[i]->inline_scope) i--;
+    return scope_stack[i];
+  }
+  Label *&lreturn() { return code_scope()->lreturn; }
   Label *&lyield() { return scope_stack.last()->lyield; }
   bool in_class() { return (cls() && scope_stack.last()->in == cls()); }
 
@@ -470,6 +476,8 @@ void collect_builtin_raise_names(PyDAST *builtin_pymod, PycCompiler &ctx);
 // of an object that is None, in a program that can catch the AttributeError?
 bool pyc_attr_call_may_raise(PyDAST *n);
 extern bool pyc_user_text_methods, pyc_user_format_method;  // issues/267
+extern bool pyc_user_truth_methods, pyc_user_hash_methods;  // issues/272
+bool pyc_protocol_may_raise(PyDAST *n);
 bool pyc_is_fstring(PyDAST *n);
 extern bool pyc_program_catches;  // does user code catch exceptions?
 bool pyc_none_checked_attribute(PyDAST *power, int i, Sym *fn, PycCompiler &ctx);

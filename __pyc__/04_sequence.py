@@ -455,15 +455,31 @@ class list:
     # SymMerge (Kim & Kutzner; the algorithm of Go's sort.Stable). It was a
     # plain insertion sort, quadratic on the common "sorted prefix +
     # appended batch" shape -- linalg's iterate_sort spent 2.8 s where
-    # CPython takes 7 ms. In place on purpose: a buffer list allocated here
+    # CPython takes 7 ms. Elements move in place: a buffer list allocated here
     # is one creation point shared by every element type sort is called on.
+    # The keys do get a list, `ks`, which every move keeps in step: CPython
+    # calls `key` once per element, in order, before it compares anything
+    # (issues/271).
     # Stability: an element moves past another only when it compares
     # strictly before it, and reverse=True swaps the operands of `<` rather
     # than reversing afterwards, which is what Python's stability under
-    # reverse means. The key-is-None split keeps each contour monomorphic
-    # (min/max in 05_builtins.py use the same pattern): `key(x)`'s type
-    # never unions with the element type. Comparisons use ONLY `<`
+    # reverse means. `ks` is None without a key, which keeps each contour
+    # monomorphic: a key's type never unions with the element type.
+    # Comparisons use ONLY `<`
     # (CPython's contract: voronoi2's Site defines only __lt__/__eq__).
+    if key is None:
+      self.__pyc_sort__(None, reverse)
+    else:
+      ks = []
+      n = len(self)
+      for x in self:
+        ks.append(key(x))  # if it raises, the list stays as it was
+        # Here, not after the loop: a `key` that always raises leaves `ks`
+        # with no element type, and the sort is dead code only from here.
+        if len(ks) == n:
+          self.__pyc_sort__(ks, reverse)
+    return None
+  def __pyc_sort__(self, ks, reverse):
     n = len(self)
     bs = 20
     a = 0
@@ -471,7 +487,7 @@ class list:
       b = a + bs
       if b > n:
         b = n
-      self.__pyc_isort__(a, b, key, reverse)
+      self.__pyc_isort__(a, b, ks, reverse)
       a = b
     while n != 0 and bs < n:
       a = 0
@@ -479,67 +495,70 @@ class list:
         b = a + 2 * bs
         if b > n:
           b = n
-        self.__pyc_symmerge__(a, a + bs, b, key, reverse)
+        self.__pyc_symmerge__(a, a + bs, b, ks, reverse)
         a = b
       bs = bs * 2
     return None
-  def __pyc_before__(self, i, j, key, reverse):
+  def __pyc_before__(self, i, j, ks, reverse):
     # Does element i sort strictly before element j?
-    if key is None:
+    if ks is None:
       if reverse:
         return self[j] < self[i]
       return self[i] < self[j]
     if reverse:
-      return key(self[j]) < key(self[i])
-    return key(self[i]) < key(self[j])
-  def __pyc_isort__(self, a, b, key, reverse):
+      return ks[j] < ks[i]
+    return ks[i] < ks[j]
+  def __pyc_swap__(self, i, j, ks):
+    t = self[i]
+    self[i] = self[j]
+    self[j] = t
+    if ks is not None:
+      k = ks[i]
+      ks[i] = ks[j]
+      ks[j] = k
+    return None
+  def __pyc_isort__(self, a, b, ks, reverse):
     i = a + 1
     while i < b:
       j = i
-      while j > a and self.__pyc_before__(j, j - 1, key, reverse):
-        t = self[j]
-        self[j] = self[j - 1]
-        self[j - 1] = t
+      while j > a and self.__pyc_before__(j, j - 1, ks, reverse):
+        self.__pyc_swap__(j, j - 1, ks)
         j = j - 1
       i = i + 1
     return None
-  def __pyc_swaprange__(self, a, b, n):
+  def __pyc_swaprange__(self, a, b, n, ks):
     i = 0
     while i < n:
-      t = self[a + i]
-      self[a + i] = self[b + i]
-      self[b + i] = t
+      self.__pyc_swap__(a + i, b + i, ks)
       i = i + 1
     return None
-  def __pyc_rotate__(self, a, m, b):
+  def __pyc_rotate__(self, a, m, b, ks):
     # Swap the adjacent blocks [a, m) and [m, b).
     i = m - a
     j = b - m
     while i != j:
       if i > j:
-        self.__pyc_swaprange__(m - i, m, j)
+        self.__pyc_swaprange__(m - i, m, j, ks)
         i = i - j
       else:
-        self.__pyc_swaprange__(m - i, m + j - i, i)
+        self.__pyc_swaprange__(m - i, m + j - i, i, ks)
         j = j - i
-    self.__pyc_swaprange__(m - i, m, i)
+    self.__pyc_swaprange__(m - i, m, i, ks)
     return None
-  def __pyc_symmerge__(self, a, m, b, key, reverse):
+  def __pyc_symmerge__(self, a, m, b, ks, reverse):
     # Merge the sorted runs [a, m) and [m, b) in place, stably.
     if m - a == 1:
       i = m
       j = b
       while i < j:
         h = (i + j) // 2
-        if self.__pyc_before__(h, a, key, reverse):
+        if self.__pyc_before__(h, a, ks, reverse):
           i = h + 1
         else:
           j = h
       k = a
       while k < i - 1:
-        t = self[k]
-        self[k] = self[k + 1]
-        self[k + 1] = t
+        self.__pyc_swap__(k, k + 1, ks)
         k = k + 1
       return None
     if b - m == 1:
@@ -547,15 +566,13 @@ class list:
       j = m
       while i < j:
         h = (i + j) // 2
-        if not self.__pyc_before__(m, h, key, reverse):
+        if not self.__pyc_before__(m, h, ks, reverse):
           i = h + 1
         else:
           j = h
       k = m
       while k > i:
-        t = self[k]
-        self[k] = self[k - 1]
-        self[k - 1] = t
+        self.__pyc_swap__(k, k - 1, ks)
         k = k - 1
       return None
     mid = (a + b) // 2
@@ -568,17 +585,17 @@ class list:
     p = n - 1
     while start < r:
       c = (start + r) // 2
-      if not self.__pyc_before__(p - c, c, key, reverse):
+      if not self.__pyc_before__(p - c, c, ks, reverse):
         start = c + 1
       else:
         r = c
     end = n - start
     if start < m and m < end:
-      self.__pyc_rotate__(start, m, end)
+      self.__pyc_rotate__(start, m, end, ks)
     if a < start and start < mid:
-      self.__pyc_symmerge__(a, start, mid, key, reverse)
+      self.__pyc_symmerge__(a, start, mid, ks, reverse)
     if mid < end and end < b:
-      self.__pyc_symmerge__(mid, end, b, key, reverse)
+      self.__pyc_symmerge__(mid, end, b, ks, reverse)
     return None
   def __str__(self):
     x = "["

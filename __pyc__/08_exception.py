@@ -327,7 +327,9 @@ def __pyc_alloc_of__(c, extra=0):
 # module-level `raise` has no enclosing try). Mirrors
 # __pyc_assert_fail__'s print+exit shape.
 def __pyc_unhandled_exception__():
+    global __pyc_exc__
     e = __pyc_exc__
+    __pyc_exc__ = None  # else the first call below would leave with it (issues/272)
     if isinstance(e, SystemExit):
         c = e.code
         if isinstance(c, str):

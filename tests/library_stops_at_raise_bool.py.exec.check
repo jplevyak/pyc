@@ -1,0 +1,8 @@
+bool 1
+bool 2
+caught bool2
+bool 3
+caught bool3
+bool 1
+bool 2
+caught bool2
