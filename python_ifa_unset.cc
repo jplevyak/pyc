@@ -646,6 +646,21 @@ static bool catches(PyDAST *n) {
   return false;
 }
 
+// issues/267: does user code define the methods that make an object's text,
+// and `__format__` among them? Then making one may run user code, which may
+// raise.
+bool pyc_user_text_methods = false, pyc_user_format_method = false;
+
+static void find_text_methods(PyDAST *n) {
+  if (!n) return;
+  if (n->kind == PY_funcdef && n->children.n && n->children[0]->str_val) {
+    cchar *s = n->children[0]->str_val;
+    if (!strcmp(s, "__format__")) pyc_user_format_method = pyc_user_text_methods = true;
+    if (!strcmp(s, "__str__") || !strcmp(s, "__repr__")) pyc_user_text_methods = true;
+  }
+  for (PyDAST *c : n->children) find_text_methods(c);
+}
+
 // The method's own `self`, a module and a class by name are never None, and
 // None has the `__x__` attributes every object has. (`A.g(None)` with `self`
 // None still ends the program, with CPython's message.)
@@ -665,6 +680,8 @@ bool pyc_none_checked_attribute(PyDAST *n, int i, Sym *fn, PycCompiler &ctx) {
 void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx) {
   pyc_program_catches = false;
   for (PycModule *m : mods) if (m && !m->is_builtin && catches(m->pymod)) pyc_program_catches = true;
+  pyc_user_text_methods = pyc_user_format_method = false;
+  for (PycModule *m : mods) if (m && !m->is_builtin) find_text_methods(m->pymod);
   if (getenv("PYC_UNSET") && !strcmp(getenv("PYC_UNSET"), "0")) return;
   Analysis an(ctx);
   for (PycModule *m : mods)

@@ -839,6 +839,9 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanR
     case PY_assert_stmt:
       if (current_fn) g.raisers.add(current_fn);
       break;
+    case PY_string:
+      if (current_fn && !ctx.is_builtin() && pyc_user_text_methods && pyc_is_fstring(n)) g.raisers.add(current_fn);
+      break;
     case PY_power:
       // issues/219: a read of an attribute some class may leave unset can
       // raise AttributeError (emit_member_read lowers it with a raiser).

@@ -1,0 +1,42 @@
+ok
+F
+   OK
+a ok b
+ok
+1-ok
+F
+OK
+F
+[OK]
+(1, OK)
+{'a': OK}
+[OK]
+OK
+[OK]
+got ok
+ok
+['ok']
+  ok
+{OK}
+OK
+caught in str
+caught in format
+caught in repr
+a caught in str
+caught in str
+caught in str
+caught in format
+caught in repr
+caught in format
+caught in repr
+caught in repr
+caught in repr
+caught in repr
+caught in repr
+caught in repr
+caught in str
+caught in str
+caught in str
+caught in str
+caught in repr
+caught in repr

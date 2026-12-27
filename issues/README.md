@@ -123,8 +123,9 @@ many libraries but are representation decisions, taken separately.
 | [264](closed/264-repr-of-an-exception-is-object.md) | closed 2026-12-26: `repr(e)`, `str(KeyError(k))` and `str(e)` of a class with its own `__init__` match CPython. |
 | [265](closed/265-percent-of-a-variable-of-several-classes.md) | closed 2026-12-26: `"%s" % x` with `x` of several classes. |
 | [266](closed/266-a-generators-return-value-is-none.md) | closed 2026-12-26: `next()` puts a generator's `return` value in the StopIteration. |
-| [267](267-an-exception-raised-in-str-is-lost.md) | open: an exception raised in a class's `__str__` is lost. |
+| [267](closed/267-an-exception-raised-in-str-is-lost.md) | closed 2026-12-26: an exception raised in `__str__`, `__repr__` or `__format__` can be caught. |
 | [268](268-the-value-of-a-classs-own-stopiteration.md) | open: the value of a StopIteration that a class's own `__next__` raises is None. |
+| [269](269-builtin-classes-as-function-values.md) | open: `map(str, xs)` and `key=str` are refused; so are `list`, `tuple`, `set`, `dict` and `bytes` as function values, and `map(bool, xs)` is wrong. |
 | [216](216-dataclasses-functions-and-operator-getters.md) | closed on landing 2026-11-25: `dataclasses.fields/astuple/asdict/replace` as methods the lowering generates when used, and `operator.attrgetter/methodcaller` with constant names lowered per call site. Found and fixed a frozen dataclass with a default raising at class creation. |
 | [212](212-flow-analysis-never-finishes-a-pass-on-fysphun.md) | flow analysis never finishes pass 1 on fysphun when `int.__floordiv__` is Python-level arithmetic: a widened `{int, float}` field plus operator calls in the body. Avoided in 211 by a runtime call; the analysis defect is open, with the reproduction. |
 | [211](211-round-and-floor-division.md) | closed on landing 2026-11-24: `round()` is CPython's (half to even, `ndigits` on floats and ints, `__round__`); it rounded half away from zero and had no `ndigits`. Fixed with it: `//` near int64's limits, `//=` (truncated / true division), the sign of a zero float floor quotient. |

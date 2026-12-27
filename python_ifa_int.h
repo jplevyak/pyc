@@ -469,6 +469,8 @@ void collect_builtin_raise_names(PyDAST *builtin_pymod, PycCompiler &ctx);
 // issues/262: may the attribute step `power->children[i]`, in function `fn`, be
 // of an object that is None, in a program that can catch the AttributeError?
 bool pyc_attr_call_may_raise(PyDAST *n);
+extern bool pyc_user_text_methods, pyc_user_format_method;  // issues/267
+bool pyc_is_fstring(PyDAST *n);
 extern bool pyc_program_catches;  // does user code catch exceptions?
 bool pyc_none_checked_attribute(PyDAST *power, int i, Sym *fn, PycCompiler &ctx);
 void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx);

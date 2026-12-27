@@ -1,0 +1,56 @@
+class E(Exception): pass
+class V:
+    def __init__(self, k=0): self.k = k
+    def __str__(self):
+        if self.k == 0: raise E("in str")
+        return "ok"
+    def __repr__(self):
+        if self.k == 0: raise E("in repr")
+        return "OK"
+    def __format__(self, spec):
+        if self.k == 0: raise E("in format")
+        return "F"
+for k in (1, 0):
+    v = V(k)
+    try: print(str(v))
+    except E as e: print("caught", e)
+    try: print(f"{v}")
+    except E as e: print("caught", e)
+    try: print(f"{v!r:>5}")
+    except E as e: print("caught", e)
+    try: print("a", v, "b")
+    except E as e: print("caught", e)
+    try: print("%s" % v)
+    except E as e: print("caught", e)
+    try: print("%r-%s" % (1, v))
+    except E as e: print("caught", e)
+    try: print("{}".format(v))
+    except E as e: print("caught", e)
+    try: print(repr(v))
+    except E as e: print("caught", e)
+    try: print(format(v, ""))
+    except E as e: print("caught", e)
+    try: print([v])
+    except E as e: print("caught", e)
+    try: print((1, v))
+    except E as e: print("caught", e)
+    try: print({"a": v})
+    except E as e: print("caught", e)
+    try: print(str([v]))
+    except E as e: print("caught", e)
+    try: print(ascii(v))
+    except E as e: print("caught", e)
+    try: print(f"{[v]}")
+    except E as e: print("caught", e)
+    try: x = str(v); print("got", x)
+    except E as e: print("caught", e)
+    try: print("-".join([str(v)]))
+    except E as e: print("caught", e)
+    try: print([str(x) for x in [v]])
+    except E as e: print("caught", e)
+    try: print("{:>4}".format(str(v)))
+    except E as e: print("caught", e)
+    try: print({v})
+    except E as e: print("caught", e)
+    try: print("{0!r}".format(v))
+    except E as e: print("caught", e)

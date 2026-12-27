@@ -119,6 +119,13 @@ static void emit_none_attribute_check(Code **code, PycAST *ast, PycCompiler &ctx
   if1_if(if1, code, 0, cond, then_code, 0, 0, 0, 0, ast);
 }
 
+// issues/267: the check after a `__str__`, `__repr__` or `__format__` call the
+// compiler makes itself. Only a program with such a method can raise there; the
+// optimiser removes the check where the methods called cannot.
+static void emit_text_check(Code **code, PycAST *ast, PycCompiler &ctx) {
+  if (pyc_user_text_methods) emit_exc_check(code, ast, ctx);
+}
+
 static char *pyda_trim(const char *s) {
   if (!s) return nullptr;
   int len = strlen(s);
@@ -944,14 +951,20 @@ static void scan_fstring_field(const char **pp, const char *end, int lineno,
 // `!s` conversion, repr() for `!r`, ascii() for `!a`, and `__format__(spec)` for a non-empty spec, applied to the
 // already-converted string when there is also a conversion, in CPython's
 // order. Shared by f-strings and a literal's str.format.
-static Sym *emit_format_field(PycAST *ast, Sym *value, char conv, cchar *spec) {
+static Sym *emit_format_field(PycAST *ast, PycCompiler &ctx, Sym *value, char conv, cchar *spec) {
   Sym *str_piece = new_sym(ast);
+  if (!conv && !(spec && *spec) && pyc_user_format_method) {  // f"{v}" is format(v, ""), str(v) unless overridden
+    call_method(&ast->code, ast, value, make_symbol("__format__"), str_piece, 1, make_string(""));
+    emit_text_check(&ast->code, ast, ctx);
+    return str_piece;
+  }
   cchar *method_name = conv == 'r' ? "__repr__" : conv == 'a' ? "__pyc_ascii__" : "__str__";
   if (spec && *spec) {
     Sym *spec_sym = make_string(spec);
     if (conv) {
       Sym *converted = new_sym(ast);
       call_method(&ast->code, ast, value, make_symbol(method_name), converted, 0);
+      emit_text_check(&ast->code, ast, ctx);
       call_method(&ast->code, ast, converted, make_symbol("__format__"), str_piece, 1, spec_sym);
     } else {
       call_method(&ast->code, ast, value, make_symbol("__format__"), str_piece, 1, spec_sym);
@@ -959,7 +972,20 @@ static Sym *emit_format_field(PycAST *ast, Sym *value, char conv, cchar *spec) {
   } else {
     call_method(&ast->code, ast, value, make_symbol(method_name), str_piece, 0);
   }
+  emit_text_check(&ast->code, ast, ctx);
   return str_piece;
+}
+
+// Has the literal, or one adjacent to it, an `f` prefix?
+bool pyc_is_fstring(PyDAST *n) {
+  for (const char *p = n->str_val; p && *p;) {
+    const char *b, *e;
+    bool raw, f, bytes;
+    p = scan_string_literal(p, &b, &e, &raw, &f, &bytes);
+    if (p && f) return true;
+    if (p) p = skip_between_string_literals(p);
+  }
+  return false;
 }
 
 // f-strings (PEP 498). Splits the (already prefix/quote-stripped) content
@@ -1013,7 +1039,7 @@ static void build_fstring_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
         scan_fstring_field(&p, end, ctx.lineno, &expr_src, &conv, &spec);
         PycAST *e_ast = build_fstring_subexpr_pyda(expr_src, ctx.lineno, ctx);
         if1_gen(if1, &ast->code, e_ast->code);
-        fstring_append_piece(ast, ctx, &result, emit_format_field(ast, e_ast->rval, conv, spec));
+        fstring_append_piece(ast, ctx, &result, emit_format_field(ast, ctx, e_ast->rval, conv, spec));
         continue;
       }
       lit.add(*p);
@@ -1045,6 +1071,7 @@ static Sym *convert_format_arg(PycAST *ast, PycCompiler &ctx, Sym *av, char c, C
   } else
     call_method(code, ast, av, make_symbol(m), sv, 0);
   if (!strchr("sra", c)) emit_exc_check(code, ast, ctx);
+  else emit_text_check(code, ast, ctx);
   return sv;
 }
 
@@ -1149,7 +1176,7 @@ static bool lower_literal_format(PyDAST *lit, Vec<PyDAST *> &pos_args, Vec<PyDAS
   flush();
   Sym *result = nullptr;
   for (auto &pc : pieces) {
-    Sym *piece = pc.value ? emit_format_field(ast, pc.value, pc.conv, pc.spec) : make_string(pc.lit, pc.lit_len);
+    Sym *piece = pc.value ? emit_format_field(ast, ctx, pc.value, pc.conv, pc.spec) : make_string(pc.lit, pc.lit_len);
     fstring_append_piece(ast, ctx, &result, piece);
   }
   ast->rval = result ? result : make_string("");
@@ -1596,6 +1623,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       PycAST *a0 = getAST(pos_args[0], ctx);
       ast->rval = new_sym(ast);
       call_method(&ast->code, ast, a0->rval, sym___str__, ast->rval, 0);
+      emit_text_check(&ast->code, ast, ctx);
       return 1;
     }
   }
@@ -2247,6 +2275,7 @@ static int build_builtin_call_pyda(PycAST *atom_ast, PyDAST *call_trailer, PycAS
       if (i) emit_write(sep);
       Sym *t = new_sym(ast);
       call_method(&ast->code, ast, a->rval, sym___str__, t, 0);
+      emit_text_check(&ast->code, ast, ctx);
       emit_write(t);
     }
     if (end_node)
@@ -6886,7 +6915,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         PycAST *msg_ast = getAST(n->children[1], ctx);
         if1_gen(if1, &ast->code, msg_ast->code);
         msg_val = new_sym(ast);
-        call_method(&ast->code, ast, msg_ast->rval, sym___str__, msg_val, 0);
+        call_method(&ast->code, ast, msg_ast->rval, sym___str__, msg_val, 0);  // an exception it raises gives way to the AssertionError
       } else {
         msg_val = make_string("", 1);  // the "\0" of no argument (BaseException.__init__, issues/264)
       }
