@@ -836,6 +836,13 @@ static void collect_can_raise(PyDAST *n, PycCompiler &ctx, Sym *current_fn, CanR
         for (cchar *nm : names) ops->set_add(cannonicalize_string(nm));
       }
       break;
+    case PY_match_stmt:  // a literal or value pattern compares (issues/273)
+      if (current_fn) {
+        Vec<cchar *> *ops = g.op_edges.get(current_fn);
+        if (!ops) g.op_edges.put(current_fn, (ops = new Vec<cchar *>));
+        ops->set_add(cannonicalize_string("__eq__"));
+      }
+      break;
     case PY_raise_stmt:
     case PY_assert_stmt:
       if (current_fn) g.raisers.add(current_fn);
