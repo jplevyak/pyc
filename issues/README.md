@@ -125,7 +125,10 @@ many libraries but are representation decisions, taken separately.
 | [266](closed/266-a-generators-return-value-is-none.md) | closed 2026-12-26: `next()` puts a generator's `return` value in the StopIteration. |
 | [267](closed/267-an-exception-raised-in-str-is-lost.md) | closed 2026-12-26: an exception raised in `__str__`, `__repr__` or `__format__` can be caught. |
 | [268](268-the-value-of-a-classs-own-stopiteration.md) | open: the value of a StopIteration that a class's own `__next__` raises is None. |
-| [269](269-builtin-classes-as-function-values.md) | open: `map(str, xs)` and `key=str` are refused; so are `list`, `tuple`, `set`, `dict` and `bytes` as function values, and `map(bool, xs)` is wrong. |
+| [269](closed/269-builtin-classes-as-function-values.md) | closed 2026-12-26: `str`, `bool`, `bytes` and the container classes can be passed as functions. |
+| [270](270-several-builtin-classes-in-one-variable.md) | open: `for f in (int, float)` and `[str, repr]` are refused. |
+| [271](271-sort-calls-key-more-than-once.md) | open: `sort` calls `key` at every comparison, and not at all for one element. |
+| [272](272-library-code-runs-on-after-an-exception.md) | open: `map`, `filter` and `max` keep calling a function that raised; an exception from `__eq__` in `x in l` is not caught. |
 | [216](216-dataclasses-functions-and-operator-getters.md) | closed on landing 2026-11-25: `dataclasses.fields/astuple/asdict/replace` as methods the lowering generates when used, and `operator.attrgetter/methodcaller` with constant names lowered per call site. Found and fixed a frozen dataclass with a default raising at class creation. |
 | [212](212-flow-analysis-never-finishes-a-pass-on-fysphun.md) | flow analysis never finishes pass 1 on fysphun when `int.__floordiv__` is Python-level arithmetic: a widened `{int, float}` field plus operator calls in the body. Avoided in 211 by a runtime call; the analysis defect is open, with the reproduction. |
 | [211](211-round-and-floor-division.md) | closed on landing 2026-11-24: `round()` is CPython's (half to even, `ndigits` on floats and ints, `__round__`); it rounded half away from zero and had no `ndigits`. Fixed with it: `//` near int64's limits, `//=` (truncated / true division), the sign of a zero float floor quotient. |

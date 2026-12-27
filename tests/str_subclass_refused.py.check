@@ -1,0 +1,1 @@
+fail: error line 2: class 'S': a subclass of str is not supported (issues/221); keep one in a field instead

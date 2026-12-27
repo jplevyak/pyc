@@ -14,6 +14,9 @@ class __pyc_bytes_fmtarg__:
 class bytes:
   def __pyc_type_name__(self):
     return "bytes"
+  @__pyc_metamethod__
+  def __call__(cls, x):  # issues/269: see class str
+    return bytes(x)
   def __pyc_bytes_fmtarg__(self):
     return __pyc_bytes_fmtarg__(2, 0, 0.0, self)
   # bytes shares str's exact length-prefixed char* buffer layout (see

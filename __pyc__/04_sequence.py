@@ -64,6 +64,9 @@ def __pyc_list_assignment_index_error__():
 class list:
   def __pyc_type_name__(self):
     return "list"
+  @__pyc_metamethod__
+  def __call__(cls, x):  # issues/269: see class str
+    return list(x)
   def __pyc_fmt_mapping__(self):  # issues/201
     return True
   def __len__(self):
@@ -656,6 +659,9 @@ class __tuple_iter__:
 class tuple:
   def __pyc_type_name__(self):
     return "tuple"
+  @__pyc_metamethod__
+  def __call__(cls, x):  # issues/269: see class str
+    return tuple(x)
   # issues/174: a tuple right operand of `%` is the argument list itself,
   # whatever its layout (a runtime-length tuple from tuple(list) or a slice
   # is list layout and was passed to the format as ONE pointer). CPython's

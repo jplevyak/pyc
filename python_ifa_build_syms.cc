@@ -1608,7 +1608,7 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
         bool record_cls = ctx.in_class() && ctx.cls()->type_kind == Type_RECORD;
         bool marker_method = ((marker_static || marker_class) && record_cls) ||
                              (marker_static && ctx.in_class() && ctx.is_builtin());
-        if (marker_meta && !(ctx.in_class() && ctx.cls()->type_kind == Type_RECORD))
+        if (marker_meta && !(ctx.in_class() && (ctx.cls()->type_kind == Type_RECORD || ctx.is_builtin())))
           fail("error line %d: @__pyc_metamethod__ is for a method of a class", n->line);
         // A metamethod is NOT a member of the class: its name is not bound in
         // the class scope (so no prototype slot, no instance method, and an
@@ -1623,7 +1623,10 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
           def_ast->sym = new_sym(def_ast, 1);
           def_ast->rval->alias = def_ast->sym;
           def_ast->sym = def_fun_pyda(def, def_ast, def_ast->sym, ctx);
-          if (!strcmp(def->children[0]->str_val, "__call__")) ctx.meta_call_classes.set_add(ctx.cls());
+          // issues/269: a builtin class's meta `__call__` (`class str`) is the
+          // class called through a value, one more signature beside its
+          // constructor. It replaces nothing, there or in a subclass.
+          if (!strcmp(def->children[0]->str_val, "__call__") && !ctx.is_builtin()) ctx.meta_call_classes.set_add(ctx.cls());
         } else if (marker_method) {
           // Method-FIELD shape (mirrors PY_funcdef's is_method branch):
           // the public name is a class prototype field whose alias is
@@ -1971,6 +1974,20 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
           fail("error line %d: class '%s': a subclass of %s is not supported (issues/242)%s", cdef->line,
                cdef_ast->sym->name, base->name,
                base == sym_list ? "; keep a list in a field instead" : "; a NamedTuple is");
+        // issues/269, 221: the constructor such a class inherits makes a plain
+        // str (int, ...), so what the class adds would be lost, silently.
+        Sym *rep = base->type_kind == Type_ALIAS ? unalias_type(base) : base;
+        if (!ctx.is_builtin() && (rep == sym_string || rep == sym_bytes) && !pyda_class_body_has_method(cdef, "__init__"))
+          fail("error line %d: class '%s': a subclass of %s is not supported (issues/221); keep one in a field instead",
+               cdef->line, cdef_ast->sym->name, rep == sym_string ? "str" : "bytes");
+        if (!ctx.is_builtin() && (rep == sym_int64 || rep == sym_float64) && cdef->children.last()->kind == PY_suite)
+          for (PyDAST *c : cdef->children.last()->children.values()) {
+            PyDAST *d = c->kind == PY_decorated ? c->children.last() : c;
+            cchar *m = d->kind == PY_funcdef ? d->children[0]->str_val : nullptr;
+            if (m && !strncmp(m, "__", 2) && strcmp(m, "__init__") && strcmp(m, "__new__"))
+              fail("error line %d: class '%s': a %s in a subclass of %s is not supported (issues/221)", d->line,
+                   cdef_ast->sym->name, m, rep == sym_int64 ? "int" : "float");
+          }
       };
       bool any_base = false;
       for (int i = 1; i < cdef->children.n - 1; i++) {
@@ -3855,7 +3872,7 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
     // direct pointer comparison is correct as-is.
     bool is_int_ctor = cls->name && !strcmp(cls->name, "int64");
     bool is_float_ctor = cls->name && !strcmp(cls->name, "float64");
-    if (is_int_ctor || is_float_ctor || cls == sym_bool || cls == sym_list || cls == sym_tuple) {
+    if (is_int_ctor || is_float_ctor || cls == sym_bool || cls == sym_list || cls == sym_tuple || cls == sym_string) {
       fn = new_fun(ast);
       fn->nesting_depth = ctx.scope_stack.n;
       Vec<Sym *> as;
@@ -3874,6 +3891,8 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
         t = if1_const(if1, sym_float64, "0", &imm);
       } else if (cls == sym_bool) {
         t = sym_false;
+      } else if (cls == sym_string) {
+        t = make_string("");
       } else {
         t = new_sym(ast);
         if1_send(if1, &body, 3, 1, sym_primitive, sym_make, cls, t)->ast = ast;
@@ -3900,7 +3919,9 @@ void gen_class_pyda(PyDAST *cdef, PycAST *ast, PycCompiler &ctx, char *vector_si
     // and raise ValueError (__pyc__/01_str.py). `object`'s defaults are the
     // coerce primitive this used to emit, so every other type converts
     // exactly as before. Other numeric kinds keep the bare primitive.
-    if (cls->num_kind == IF1_NUM_KIND_INT || cls->num_kind == IF1_NUM_KIND_FLOAT)
+    if (cls == sym_bool)  // issues/269: bool(x) through a value is truthiness too
+      call_method(&body, ast, rhs, sym___pyc_to_bool__, t, 0);
+    else if (cls->num_kind == IF1_NUM_KIND_INT || cls->num_kind == IF1_NUM_KIND_FLOAT)
       call_method(&body, ast, rhs, if1_make_symbol(if1, cls->num_kind == IF1_NUM_KIND_INT ? "__pyc_int__" : "__pyc_float__"), t, 0);
     else
       if1_send(if1, &body, 4, 1, sym_primitive, sym_coerce, cls, rhs, t)->ast = ast;

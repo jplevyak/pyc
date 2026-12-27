@@ -1,6 +1,11 @@
 class str:
   def __pyc_type_name__(self):
     return "str"
+  # issues/269: `str` called through a value (`map(str, xs)`, `key=str`). The
+  # call by name does not come here (build_builtin_call_pyda).
+  @__pyc_metamethod__
+  def __call__(cls, x):
+    return str(x)
   # os.fspath(s) and open(s): a str is its own path (00_runtime.py).
   def __pyc_fspath__(self):
     return self

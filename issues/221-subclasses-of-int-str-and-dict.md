@@ -129,6 +129,10 @@ Tests, all byte-identical with CPython on both backends:
   `int64` (`implements`, ifa/081, issues/214), but not in the numeric
   lattice that the primitives accept.
 
+Since 2026-12-26 ([269](closed/269-builtin-classes-as-function-values.md)) a subclass of `str` or
+`bytes` without an `__init__` is refused by name, and so is a special method in a subclass of `int`
+or `float`, which was silently ignored. `type(P(3)).__name__` can still print `int`.
+
 ### Design: a scalar subclass is a numeric (or string) type with its own identity
 
 Enum members must stay what they are. An `IntEnum` member has to be an

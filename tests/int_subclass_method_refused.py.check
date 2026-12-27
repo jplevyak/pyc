@@ -1,0 +1,1 @@
+fail: error line 3: class 'I': a __str__ in a subclass of int is not supported (issues/221)

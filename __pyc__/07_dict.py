@@ -312,6 +312,9 @@ class __dict_items__:
 class dict:
   def __pyc_type_name__(self):
     return "dict"
+  @__pyc_metamethod__
+  def __call__(cls, x):  # issues/269: see class str
+    return dict(x)
   def __init__(self):
     # issues/017: without this, _keys/_vals/_len would need to be bare
     # class-body attributes -- shared (via the prototype-clone

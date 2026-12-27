@@ -33,6 +33,9 @@ class __set_iter__:
 class set:
   def __pyc_type_name__(self):
     return "set"
+  @__pyc_metamethod__
+  def __call__(cls, x):  # issues/269: see class str
+    return set(x)
   # issues/118: a hash index over insertion-ordered storage. `_items`
   # holds the elements in insertion order (iteration, printing and
   # pop() see that order, as before); `_index` is an open-addressed
