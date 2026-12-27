@@ -247,7 +247,17 @@ case_guard: 'if' test {
   $$.ast = new_pyast_collect(PY_case_guard, &$n);
 };
 
-case_block: CASE_KW test case_guard? ':' suite [
+// `PATTERN as name` (issues/274). Patterns are parsed as expressions, so
+// this is accepted wherever a sub-pattern can stand, and refused outside a
+// pattern when names are resolved (python_ifa_build_syms.cc).
+as_pattern: test 'as' NAME { $$.ast = new_pyast(PY_as_pattern, &$n, $0.ast, $2.ast); };
+pattern_item: testlist_item | as_pattern;
+// `case 1, x:` is the sequence pattern `case (1, x):`.
+case_pattern: pattern_item (',' pattern_item)* ','? {
+  $$.ast = pass_or_collect2(1, 2, PY_tuple, &$n, $0.ast);
+};
+
+case_block: CASE_KW case_pattern case_guard? ':' suite [
   if (!py_suite_deeper(${parser}, $n0.start_loc.s, &$n4)) return -1;
 ] {
   $$.ast = new_pyast_collect(PY_case_block, &$n);
@@ -452,7 +462,7 @@ listmaker: test list_for {
   // cleanly on a PY_star_expr child there since real literal-unpacking
   // semantics aren't implemented, rather than let it silently
   // miscompile.
-  | testlist_item (',' testlist_item)* ','? {
+  | pattern_item (',' pattern_item)* ','? {
     if (d_get_number_of_children(d_get_child(&$n, 1)) == 0 &&
         d_get_number_of_children(d_get_child(&$n, 2)) == 0) {
       $$.ast = new_pyast(PY_list, &$n, $0.ast);
@@ -466,7 +476,7 @@ testlist_comp: test comp_for {
   }
   // issues/023: same testlist_item reuse as listmaker above, for
   // parenthesized tuple-shaped sequence patterns (`case (a, *rest):`).
-  | testlist_item (',' testlist_item)* ','? {
+  | pattern_item (',' pattern_item)* ','? {
     $$.ast = pass_or_collect2(1, 2, PY_tuple, &$n, $0.ast);  /* single expr → pass through, else tuple */
   }
   ;
@@ -535,7 +545,7 @@ dictorsetmaker:
   // rule -- build_if1_pyda's PY_dict case fails cleanly on a trailing
   // PY_dstar_arg there since real dict-merge-literal semantics aren't
   // implemented.
-  | test ':' test (',' test ':' test)* (',' dict_rest_arg)? ','? {
+  | test ':' (test | as_pattern) (',' test ':' (test | as_pattern))* (',' dict_rest_arg)? ','? {
       $$.ast = new_pyast_collect(PY_dict, &$n);
     }
   // issues/023: bare `case {**rest}:` -- no explicit keys at all.
@@ -578,8 +588,9 @@ argument: test comp_for? {
     /* positional or with comp_for (generator in call) */
     $$.ast = pass_or_collect(1, PY_genexpr, &$n, $0.ast);
   }
-  | test '=' test {
-    $$.ast = new_pyast(PY_keyword_arg, &$n, $0.ast, $2.ast);
+  | as_pattern
+  | test '=' (test | as_pattern) {
+    $$.ast = new_pyast(PY_keyword_arg, &$n, $0.ast, dig_pyast(d_get_child(&$n, 2)));
   }
   ;
 
@@ -929,7 +940,7 @@ Ldone:;
       "while_stmt", "for_stmt",
       "try_stmt", "except_clause", "except_handler", "finally_clause",
       "with_stmt", "with_item",
-      "match_stmt", "case_block", "case_guard", "match_kw", "case_kw",
+      "match_stmt", "case_block", "case_guard", "as_pattern", "match_kw", "case_kw",
       "ternary", "bool_or", "bool_and", "bool_not",
       "compare", "cmp_op", "binop", "unaryop",
       "call", "attribute", "subscript", "power",

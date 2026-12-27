@@ -3296,6 +3296,26 @@ static Sym *combine_bool(Sym *a, Sym *b, cchar *method_name, Code **code, PycAST
 typedef std::function<Sym *(Code **)> PatThen;
 typedef std::vector<std::pair<PyDAST *, Sym *>> PatBinds;
 
+// The names a pattern binds (mark_pattern_captures made them stores).
+static void collect_captures(PyDAST *n, Vec<PyDAST *> &names) {
+  if (n->kind == PY_name && n->ctx == PY_STORE) names.add(n);
+  for (PyDAST *c : n->children.values())
+    if (c) collect_captures(c, names);
+}
+
+// The value recorded for the name `n` stands for.
+static Sym *find_bind(PatBinds &binds, PyDAST *n) {
+  for (auto &b : binds)
+    if (!strcmp(b.first->str_val, n->str_val)) return b.second;
+  return nullptr;
+}
+
+// Does this pattern match anything: a capture, `_`, or one of these `as` a name?
+static bool is_irrefutable(PyDAST *n) {
+  if (n->kind == PY_as_pattern) return is_irrefutable(n->children[0]);
+  return n->kind == PY_name && (n->ctx == PY_STORE || !strcmp(n->str_val, "_"));
+}
+
 // `matched`, then what is left to do.
 static Sym *match_then(Sym *matched, Code **code, PycAST *case_ast, const PatThen *then) {
   if (!then) return matched;
@@ -3339,6 +3359,10 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
     binds.push_back({pattern, subject});
     return match_then(sym_true, code, case_ast, then);
   }
+  if (pattern->kind == PY_as_pattern) {
+    binds.push_back({pattern->children[1], subject});
+    return build_pattern_match(pattern->children[0], subject, code, case_ast, ctx, binds, then);
+  }
   if (pattern->kind == PY_binop && pattern->op == PY_OP_BITOR) {
     // Or-pattern (PEP 634): `1 | 2 | 3` matches if the subject
     // matches ANY alternative. Without this, the pattern parses as
@@ -3349,14 +3373,28 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
     // answer miscompile, not a crash or a diagnostic.
     Vec<PyDAST *> alts;
     flatten_or_pattern(pattern, alts);
-    for (PyDAST *alt : alts.values())
-      if (alt->kind == PY_name)
-        fail("error line %d: or-pattern alternative '%s' is a capture/wildcard pattern -- "
-             "only literal alternatives are supported in 'case ... | ...:'",
-             ctx.lineno, alt->str_val);
+    // Each alternative binds the same names; the one that matched leaves
+    // their values in `bound`.
+    PatBinds bound;
+    for (int j = 0; j < alts.n; j++) {
+      Vec<PyDAST *> names;
+      collect_captures(alts[j], names);
+      if (j < alts.n - 1 && is_irrefutable(alts[j]))
+        fail("error line %d: this alternative makes the remaining patterns unreachable", ctx.lineno);
+      if (!j)
+        for (PyDAST *n : names.values()) bound.push_back({n, new_sym(case_ast)});
+      bool same = names.n == (int)bound.size();
+      for (PyDAST *n : names.values()) same = same && find_bind(bound, n);
+      if (!same) fail("error line %d: alternative patterns bind different names", ctx.lineno);
+    }
     // An alternative is tried only when the ones before it did not match.
     std::function<Sym *(int, Code **)> from = [&](int j, Code **c) -> Sym * {
-      Sym *m = build_pattern_match(alts[j], subject, c, case_ast, ctx, binds);
+      PatBinds mine;
+      PatThen keep = [&](Code **k) -> Sym * {
+        for (auto &b : mine) if1_move(if1, k, b.second, find_bind(bound, b.first), case_ast);
+        return sym_true;
+      };
+      Sym *m = build_pattern_match(alts[j], subject, c, case_ast, ctx, mine, bound.empty() ? nullptr : &keep);
       if (j == alts.n - 1 || m == sym_true) return m;
       Sym *result = new_sym(case_ast);
       Code *yes = 0, *no = 0;
@@ -3366,7 +3404,9 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
       if1_if(if1, c, 0, m, yes, 0, no, 0, 0, case_ast);
       return result;
     };
-    return match_then(from(0, code), code, case_ast, then);
+    Sym *matched = from(0, code);
+    binds.insert(binds.end(), bound.begin(), bound.end());
+    return match_then(matched, code, case_ast, then);
   }
   if (pattern->kind == PY_list || pattern->kind == PY_tuple) {
     // Sequence pattern (PEP 634): `[a, b]` / `(a, b)` matches any
@@ -3593,8 +3633,7 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
       });
     });
   }
-  if (pattern->kind == PY_power && pattern->children.n == 2 && pattern->children[0]->kind == PY_name &&
-      pattern->children[1]->kind == PY_call) {
+  if (pattern->kind == PY_power && pattern->children.last()->kind == PY_call) {
     // Class pattern (PEP 634): `Point(x=0, y=0)` matches when the
     // subject isinstance()s the named class AND every keyword
     // sub-pattern matches the corresponding attribute's value.
@@ -3615,12 +3654,34 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
     // literal (or the nearest base's, if this class declares none).
     // Positional args must come before any keyword args in the call,
     // same as CPython's own grammar restriction on class patterns.
-    cchar *cls_name = pattern->children[0]->str_val;
-    PyDAST *call = pattern->children[1];
+    PyDAST *call = pattern->children.last();
     Vec<cchar *> kw_name_strs;
     Vec<PyDAST *> kw_pats;
+    // `C(...)`, or `m.C(...)` through modules.
+    cchar *cls_name = pattern->children[0]->str_val;
+    if (pattern->children[0]->kind != PY_name) fail("error line %d: not a class pattern", ctx.lineno);
     Sym *cls = resolve_global_class(cls_name, ctx);
-    if (call->children.n > 0) {
+    for (int i = 1; i < pattern->children.n - 1; i++) {
+      PyDAST *t = pattern->children[i];
+      if (t->kind != PY_attribute || !cls || !cls->is_module)
+        fail("error line %d: the class of a class pattern must be a name or a module's member", ctx.lineno);
+      cls_name = t->children[0]->str_val;
+      Sym *m = pyc_module_member(cls, cls_name, ctx);
+      if (!m) fail("error line %d, module '%s' has no attribute '%s'", ctx.lineno, ctx.module_syms.get(cls)->name, cls_name);
+      cls = m;
+    }
+    // `int(n)`: for these builtins one positional sub-pattern matches the
+    // subject itself.
+    PyDAST *self_pat = nullptr;
+    bool self_matching = false;
+    for (cchar *b : {"bool", "bytes", "dict", "float", "int", "list", "set", "str", "tuple"})
+      self_matching = self_matching || cls == resolve_global_class(b, ctx);
+    if (self_matching && call->children.n > 0) {
+      PyDAST *arglist = call->children[0];
+      if (arglist->children.n != 1 || arglist->children[0]->kind == PY_keyword_arg)
+        fail("error line %d: '%s(...)' accepts one positional sub-pattern", ctx.lineno, cls_name);
+      self_pat = arglist->children[0];
+    } else if (call->children.n > 0) {
       PyDAST *arglist = call->children[0];
       int pos_idx = 0;
       bool seen_keyword = false;
@@ -3660,6 +3721,7 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
     // provides is all FA needs before type-checking `.attr` accesses
     // against the narrowed class type.
     return guarded_bool(is_inst, code, case_ast, [&](Code **then_code) -> Sym * {
+      if (self_pat) return build_pattern_match(self_pat, subject, then_code, case_ast, ctx, binds, then);
       Vec<Sym *> items;
       for (int j = 0; j < kw_name_strs.n; j++)
         items.add(build_attribute_get(subject, kw_name_strs[j], then_code, case_ast, ctx));
@@ -3763,14 +3825,6 @@ static Sym *build_pattern_match(PyDAST *pattern, Sym *subject, Code **code, PycA
   return guarded_bool(is_same_type, code, case_ast, do_compare);
 }
 
-// Does this pattern bind a name? (mark_pattern_captures made them stores.)
-static bool has_capture(PyDAST *n) {
-  if (n->kind == PY_name) return n->ctx == PY_STORE;
-  for (PyDAST *c : n->children.values())
-    if (c && has_capture(c)) return true;
-  return false;
-}
-
 // Helper: build if-else chain for PY_match_stmt
 static void build_match_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
   // children[0] = MATCH_KW, children[1] = subject (test), children[2..N-1] = case_blocks
@@ -3825,7 +3879,9 @@ static void build_match_pyda(PyDAST *n, PycAST *ast, PycCompiler &ctx) {
       }
       return guard ? eval_case_guard(guard, c, case_ast, ctx) : sym_true;
     };
-    bool any = guard || has_capture(case_cond);
+    Vec<PyDAST *> names;
+    collect_captures(case_cond, names);
+    bool any = guard || names.n;
     Sym *matched =
         build_pattern_match(case_cond, subject_ast->rval, &case_chain, case_ast, ctx, binds, any ? &finish : nullptr);
     if (matched == sym_true) {

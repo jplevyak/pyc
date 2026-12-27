@@ -583,10 +583,13 @@ static void mark_pattern_captures(PyDAST *n) {
     return;
   }
   if (n->kind == PY_binop && n->op == PY_OP_BITOR) {
-    // Or-pattern: build_pattern_match rejects a capture/wildcard
-    // alternative outright (fail()), so there's nothing to mark --
-    // but recurse anyway rather than assume, in case that
-    // restriction is ever relaxed.
+    mark_pattern_captures(n->children[0]);
+    mark_pattern_captures(n->children[1]);
+    return;
+  }
+  if (n->kind == PY_as_pattern) {  // `PATTERN as name` (issues/274)
+    if (!strcmp(n->children[1]->str_val, "_")) fail("error line %d: cannot use '_' as a target", n->line);
+    n->ctx = PY_STORE;  // seen in a pattern
     mark_pattern_captures(n->children[0]);
     mark_pattern_captures(n->children[1]);
     return;
@@ -624,7 +627,7 @@ static void mark_pattern_captures(PyDAST *n) {
     if (n->children.n % 2 == 1) mark_pattern_captures(n->children[n->children.n - 1]->children[0]);
     return;
   }
-  if (n->kind == PY_power && n->children.n == 2 && n->children[1]->kind == PY_call) {
+  if (n->kind == PY_power && n->children.last()->kind == PY_call) {
     // Class pattern (`ClassName(attr=pat, ...)` or, issues/023,
     // positional `ClassName(pat, ...)` resolved via __match_args__),
     // parsed as an ordinary constructor-call-shaped PY_power/PY_call
@@ -638,7 +641,7 @@ static void mark_pattern_captures(PyDAST *n) {
     // call's keyword-argument names already do (ordinary `foo(x=1)`
     // calls resolve `x` the same harmless way -- see
     // tests/keyword_args.py).
-    PyDAST *call = n->children[1];
+    PyDAST *call = n->children.last();
     if (call->children.n > 0) {
       PyDAST *arglist = call->children[0];
       for (auto arg : arglist->children.values())
@@ -2390,6 +2393,10 @@ int build_syms_pyda(PyDAST *n, PycCompiler &ctx) {
       // it is exactly what assignment targets and `for` variables get
       // (mark_store, above).
       if (n->children.n >= 2) mark_store(n->children[1]);
+      goto generic_recurse;
+
+    case PY_as_pattern:
+      if (n->ctx != PY_STORE) fail("error line %d: invalid syntax: 'as' outside a pattern", n->line);
       goto generic_recurse;
 
     case PY_with_stmt:
