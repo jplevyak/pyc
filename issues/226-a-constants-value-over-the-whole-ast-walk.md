@@ -934,3 +934,223 @@ the two changes was not measured there; it reached pass 112 no faster than `add2
 that, so whether the violations come down is still open. `add5` repeats it with a
 55 GB limit and `GC_FREE_SPACE_DIVISOR=6`, which collects more often to keep the
 heap smaller.
+
+**`add2` ended in pass 115**, killed at its script's 40 GB limit: 53,001 violations after pass 113,
+52,212 after 114, most of them in `re`'s `_match_from`. Those were a victim of a union of about 1,000
+classes reaching it, not a fault in `re`.
+
+## It stops at 55 violations (2026-12-27, `main1` and `main2`)
+
+`main1` is `9cfa0e3d` with the first half of [275](closed/275-a-class-fan-out-edge-returns-to-another-classs-contour.md)
+(`0be1c2be`); `main2` adds the second half (`5b6cc010`), needed because the first alone could dispatch
+to the wrong clone. Limit 75 GB, `IFA_PASS_LIMIT=200`.
+
+| | `main1` | `main2` |
+| --- | --- | --- |
+| stopped by the stall guard; last pass | 128 | 128 |
+| wall time | 72 min | 62 min |
+| violations | 55 | 55 |
+| error lines | 8, in 3 places | 8, in 3 places |
+
+The violation counts agree at every pass compared. The error lines:
+
+- `ast_utils.py:166` (2): `getattr(self, method, None)`, the name is not constant. `method` is
+  the violation in 12 contours of `BaseNodeVisitor.visit`.
+- `python.py:591` (5) and `infer.py:2272` (1): `mv.exc_names`, a dict with no element type.
+
+**The second is probably the first's consequence** (from `main2`'s contours). `exc_names` is filled
+only by `default_var(..., exc_name=True)`, called from the handlers of a `try`, so from a visitor
+method. Of the 29 `BaseNodeVisitor.visit` contours, 15 still hold several node classes (73, 57, 28,
+and `None` with 1 or 3), one of the 28 being every statement class. `visit` is never partitioned by
+class there. While its name is unknown no visitor method is called, the store has no call edge, and
+the dict stays empty.
+
+**Why `visit` is never partitioned: the VIOLATION stage never ran.** It answers the demand for a constant
+name, behind the cascade gate, so only on a pass where stages 1-4 found nothing. In 128 passes
+that never happened before the stall guard fired: the count was 55 from pass 101, and at pass 124
+the guard stopped the analysis. `STAGEDELTA` shows TYPE_CONFL acting in 114 passes, CS_DEF_PARTITION
+in 67, VIOLATION in none, and `IFA_DBG_NAMEBT` printed nothing. So "the gate cannot lose a demand,
+since the loop ends only on a pass where no stage acted" does not hold when the guard ends the loop.
+
+Tried, not committed: before the guard stops, a VIOLATION stage that has not run since the counters
+last restarted gets one pass of its own; if it splits, the counters restart.
+
+17 small visitors with `None` nodes, 4 to 40 classes, a second visitor class and other `"visit_" + x`
+callers do not reproduce it: they compile and match CPython.
+
+### `turn1`: with that pass, 158 violations become 41,590
+
+`turn1` is `main2` with the uncommitted change. At pass 125 the VIOLATION stage got its pass and
+partitioned `visit` by class; the visitor methods are then reached for the first time.
+
+| flow ends | violations | resident | time of day |
+| --- | --- | --- | --- |
+| pass 127 | 173 | | |
+| pass 128 | 158 | 19 GB | 13:35 |
+| pass 128, re-analysis | 41,590 | 32 GB | 14:07 |
+| pass 129 | 41,557 | 52 GB | 15:16 |
+| pass 130 | 41,824 | 64 GB | 18:55 |
+
+Stopped by hand in pass 131 at 66 GB; the count was not falling. In the one re-analysis after pass
+128 the containers with an irrepresentable element (`CSIRREP`) go from 0 to 456, the widest holding 814
+CreationSets, and most of the violation lines have a value about 810 wide. That union mixes AST
+nodes with `RootLogger` and `StreamHandler`, so it is one merge feeding everything, not many
+separate ones. 
+**One path runs through a shared list, `list#35633`, but it is not the cause** (see `late1` and
+`late2` below) (`birthA`, `birthB`, `arr1`: print-only probes that
+record when a class first reaches a variable and walk back). `Function.parent`, which holds a module,
+class or function, receives the AST operator `Add` in that flow, along:
+
+- `do_for`'s `node` -> the tuple `(node, 1)` -> `visit_Assign`'s `rvalue` -> `slice`'s `replace`
+- -> `nodes2 + [replace]` (`list#36407`, 61 creation points) -> `list#35633`
+- -> `self.classes[...]` in `visit_ClassDef` -> `Function.parent`
+
+`visit_FunctionDef`'s `parent` receives it from the same list, by `cl.ancestors_upto(None)`. A set
+reaching `visit`'s `node` passes through it as well.
+
+`list#35633` is the first `[]` container made. It had 127 creation points and a representable element
+at pass 127, and 251 creation points during the re-analysis. A creation point reached for the first
+time joins the first compatible creator of its class (`creation_point`, the start-merged route),
+which at pass 1 is an undecided root, but at pass 128 is a settled CreationSet the rest of the
+program reads. So everything the visitor methods put in a list reaches all of its readers in one
+flow, before any demand can be asked.
+
+**Refuted.** Two arms, active from pass 126 (experiment on `b`, never in the main tree). `late1`: a
+creation point first reached after its class's CreationSets were partitioned shares a fresh root
+with the others reached in that flow. `late2`, an upper bound: each such point gets its own.
+
+| | re-analysis of 128 | after pass 129 | irrepresentable containers (128) |
+| --- | --- | --- | --- |
+| `turn1` | 41,590 | 41,557 | 456 |
+| `late1` | 39,892 | 39,855 | 448 |
+| `late2` | 56,153 | 56,116 | 456 |
+
+The stop condition written before the run was: if `late2` still leaves tens of thousands, the shared
+container is not the cause. It does. The path above is real, but the classes also meet elsewhere,
+so changing which CreationSet a late creation point joins is not the fix.
+
+**An earlier turn does not fix it either** (`plat1`, experiment on `b`). `visit`'s name is unresolved
+from pass 9, when 3 violations are left, so lateness was the next suspect: three passes that leave
+the violation count unchanged gave the VIOLATION stage its own pass.
+
+| pass | violations | |
+| --- | --- | --- |
+| 15 | 3 | VIOLATION's own pass: nothing to split |
+| 45 | 66 | VIOLATION's own pass: 67 new contours, `visit` partitioned |
+| 49, re-analysis | 40,528 | 359 irrepresentable containers, the widest 764 |
+| 51 | 13 | total CreationSets fall from 58,164 to 37,253 |
+| 58 | 37,729 | after CONST_DEMAND acted at pass 55 |
+| 59 | 37,476 | 55 GB; stopped by hand |
+
+The jump has the same size at pass 49 as at 128, so lateness is not the cause. The fall to 13 is not
+progress: one `visit` name is unresolved again (`ast_utils.py:166`), `__setitem__` goes from 627
+contours to 129, and the visitor code is no longer reached. Why a resolved name is lost there is
+not known.
+
+**Nor are the shared empty containers** (2026-12-28, resumed from an in-memory checkpoint before
+pass 49's flow, ifa/198). At pass 49, 42 merged containers have creation points nothing has written
+yet, 264 in all. Arm A gave those their own CreationSets: 52,532 violations. Arm B did it for every
+list, dict and set, new ones included: 52,471. The unchanged arm has 40,528. With containers apart,
+the classes still meet in shared contours of small library methods (`append`, `__getitem__`,
+`__setitem__`), which write one union into several receivers.
+
+**Open: stage 0 keeps the type splitter from running.** In the five blown-up passes checked (49, 58,
+59, 128, 129) TYPE_CONFL never ran, because `reroute_uncovered_edges` returned nonzero and gates it.
+In the jumps that recovered (passes 24 to 35) it ran every pass and split 284 to 1,085 contours. At
+pass 128 the re-routing minted 64 `visit` contours for classes that only the pollution brought there
+(`set`, `RootLogger`), so the pollution keeps stage 0 busy.
+
+- `hold1` (from the same checkpoint, the class partition hidden from the split stages while
+  containers are over 100 wide): TYPE_CONFL ran and added 3,368 contours, CS_DEF_PARTITION 84 more
+  and 266 CreationSets. **The effect was not measured.** The next flow ran from 14:06 and the
+  process ended before 15:55 without finishing it, with no message; its exit status was not kept.
+  The last count in its log, 40,495, is from before the split.
+- `s0a` (a fresh run, `PYC_VIOLPLATEAU=3`, TYPE_CONFL no longer gated by stage 0). **The change does
+  not prevent the jump**: 187 violations become 40,464 at pass 47. `plat1`'s path has it at pass 49.
+  Afterwards TYPE_CONFL split 3,348 contours, and the count went 40,432, 311, 10 (passes 47 to 49) and
+  stayed at 10 through pass 55. **That is not a recovery**; it is `plat1`'s false 13 again.
+  `ast_utils.py:166` (`getattr(self, "visit_" + ...)` in `visit`) is unresolved again, `append` falls
+  from 458 contours before the jump to 107, total CreationSets from 58,160 to 37,009, and the visitor
+  code is no longer reached. VIOLATION's own pass at 52 found nothing to split, so the partition of
+  `visit` is lost and not remade. Ungating TYPE_CONFL is therefore not the fix for shedskin.
+
+**What sets the jump off.** In both runs it is the flow right after a TYPE_CONFL step of 112 or 113
+contours that follows the partition of `visit`. Listing the 118 newest contours before pass 49's flow:
+56 are `visit` (`ast_utils.py:162`), nearly all for one AST class each (`Break`, `Assign`, `Yield`,
+...). So the step finishes the per-class partition of `visit`, which is the wanted split. The likely
+reading was that the visitor methods it resolves are then analysed for the first time. **Checked, and
+true** (probe `reach`, same checkpoint): 71 s into the flow it had reached 233 functions for the first
+time, 73 of them in `graph.py`. 82% of the first 20,000 values over 100 classes wide are in contours
+that already existed. About 110 classes is legitimate, though: a `_children` list really holds every
+node class. The pollution shows sooner in unions the program never makes, a number beside a node class.
+
+### Where a number first meets a node class: two entries (2026-12-28)
+
+Probes `imix` and `imix2` report the first such meetings, with the values that feed them. None exists
+in an EntrySet or container before the flow.
+
+1. **A shared list.** `visit_AnnAssign` (`graph.py:1982`), reached for
+   the first time, makes a list that joins `list#36407`, whose other creation points are `[0] * n` in
+   `re.py:972` and `random.py:30`. The node classes then run through `_match_from`.
+2. **A field read that `isinstance` does not narrow.** With every container kept apart (`SEPMODE=B`),
+   the first meeting is `visit_AugAssign`, `graph.py:1489`:
+
+   ```python
+   elif isinstance(clone.target, ast.Attribute):
+       lnode = ast.Attribute(clone.target.value, ...)
+   ```
+
+   The second read of `clone.target` still has every expression class, so `.value` includes
+   `Constant.value`: `{None, bool, int, float, str, Ellipsis}`. That goes into the new `Attribute`'s
+   `value`, and `deepcopy` carries it to the other classes. `visit_For` (`graph.py:1704`) does the same
+   after an `assert isinstance(node.target, ast.Attribute)`.
+
+This explains why separating the containers alone left 52,471 violations: it closes the first entry
+only. No split can close the second, because one contour with one receiver already has the wrong type.
+It is general defect 1 above, still open. That note called a single such site a wrong lead for the
+memory blow-up of that time; this is a different site, and its effect on the count is not measured yet.
+`graph.py`, `infer.py`, `cpp.py`, `ast_utils.py` and `python.py` have about 208 `isinstance` lines on a field.
+
+Repro, valid Python that prints `x`, `y.z`, `-`; pyc refuses it (`holds both a number and an object`),
+and compiles it once `node.target` is read into a local first:
+
+```python
+class Expr: pass
+class Name(Expr):
+    def __init__(self, id): self.id = id
+class Attr(Expr):
+    def __init__(self, value, attr): self.value = value; self.attr = attr
+class Num(Expr):
+    def __init__(self, value): self.value = value
+class Aug:
+    def __init__(self, target): self.target = target
+def show(e): return e.id if isinstance(e, Name) else "?"
+def direct(node):
+    if isinstance(node.target, Name):
+        return node.target.id
+    elif isinstance(node.target, Attr):
+        return show(node.target.value) + "." + node.target.attr
+    return "-"
+for a in [Aug(Name("x")), Aug(Attr(Name("y"), "z")), Aug(Num(3))]:
+    print(direct(a))
+```
+
+A fix has to keep CPython's answer when something between the test and the second read can change the
+field: a store to a field of that name, a call that may do one, or a property.
+
+**Fixed: the next read of the field is narrowed** (2026-12-28; `python_ifa_fieldload.cc`, `PYC_FIELDREUSE=0`
+turns it off). The frontend reuses the guard's load of `x.f`, as ifa/177 does for a module variable, in
+an `if`'s branch, a ternary's true arm, the later operands of `and` / `or`, and the statements after an
+`assert` or after an `if` whose body leaves. A reuse ends at a store to a field of that name, a new
+binding of `x`, a `yield` or `await`, a mention of `__init__`, and any call, except that a call does not
+end it when every store of the field in the program is `self.f = ...` in an `__init__`. Properties are
+never reused. In the port `op`, `ctx`, `target`, `iter`, `slice`, `thing`, `right`, `type`, `elt` and
+`optional_vars` are such fields; `value`, `func` and `parent` are stored elsewhere, so a call ends theirs.
+
+Tests: `field_isinstance_narrows` (the repro and the other shapes) and `field_load_reuse_kills` (every way
+to change the field in between), both `--strict`, both backends. Checks: 968 passed
+and 0 failed on each backend, test-ir clean, the 300 random visitors the same program by program (270 ok,
+30 refused, 0 wrong), and the corpus sweep's verdicts the same for all 77. Contours moved in three
+programs: plcfrs 1382 to 1388, sunfish 1004 to 1005, and CreationSets only in pylife. Shedskin run `f1`
+on `b` started 21:00.
+

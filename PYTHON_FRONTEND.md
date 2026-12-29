@@ -36,6 +36,7 @@ python_ifa_util.cc           ← globals, PycSymbol/PycAST methods, ast_html (~1
 python_ifa_sym.cc            ← Sym creation, scope mgmt, builtin syms (~359 lines)
 python_ifa_build_syms.cc     ← symbol-table-building pass (~725 lines, pyda-only)
 python_ifa_build_if1.cc      ← IF1-code-generation pass (~1249 lines, pyda-only)
+python_ifa_fieldload.cc      ← reuse of a load of `x.f` that a guard made (issues/226)
 python_ifa_main.cc           ← ast_to_if1 entry, primitive registration, build_environment
 python_ifa_ctypes.cc         ← the static ctypes subset: an AST rewrite before build_syms (§11.1)
 defs.h                       ← top-level includes
@@ -432,6 +433,13 @@ The pass produces:
 - `Code` trees attached via `PycAST::code` / `PyDAST::code`.
 - Each `Sym` for a function/closure gets its body via `if1_closure`.
 - `c_code` accumulates `__pyc_insert_c_code__` blobs.
+
+**A guard's loads are reused.** Every read of a module variable or a field
+is a load of its own, and FA narrows the value a test loaded. So the code a
+guard dominates reuses the guard's load where nothing can have stored to it
+in between: a module variable in `reuse_loads_begin` (ifa/177), and `x.f` in
+`python_ifa_fieldload.cc` (issues/226), whose header lists what ends a reuse.
+`PYC_GUARDREUSE=0` and `PYC_FIELDREUSE=0` turn them off.
 
 ### 5.3 Module attributes
 

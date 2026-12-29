@@ -2521,15 +2521,20 @@ static void build_list_comp_pyda(PyDAST *list_for, Vec<PyDAST *> &elts, PycAST *
   if1_loop(if1, code, if1_alloc_label(if1), if1_alloc_label(if1), cond_var, before, cond, next, body, ast);
 }
 
+// The statements of a suite, in order; their code goes to `code` if given.
+static void build_if1_statements(PyDAST *suite, PycCompiler &ctx, Code **code = nullptr) {
+  for (int i = 0; i < suite->children.n; i++) {
+    build_if1_pyda(suite->children[i], ctx);
+    if (code) if1_gen(if1, code, getAST(suite->children[i], ctx)->code);
+    pyc_reuse_field_loads_after(suite, i, ctx);
+  }
+}
 // Helper: build IF1 code for a suite-or-statement child.
 // The grammar's 'suite' alternative may be a PY_suite node (multi-statement)
 // or a direct statement node (single-statement, e.g. "if x: break").
 static void build_if1_suite_pyda(PyDAST *node, Code **code, PycCompiler &ctx) {
   if (node->kind == PY_suite) {
-    for (auto c : node->children.values()) {
-      build_if1_pyda(c, ctx);
-      if1_gen(if1, code, getAST(c, ctx)->code);
-    }
+    build_if1_statements(node, ctx, code);
   } else {
     build_if1_pyda(node, ctx);
     if1_gen(if1, code, getAST(node, ctx)->code);
@@ -2651,6 +2656,7 @@ static int reuse_loads_begin(PyDAST *src, Vec<PyDAST *> &region, PycCompiler &ct
 static int guard_reuse_begin(PyDAST *cond, PyDAST *suite, PycCompiler &ctx) {
   Vec<PyDAST *> region;
   region.add(suite);
+  pyc_reuse_field_loads(cond, true, region, false, ctx);
   return reuse_loads_begin(cond, region, ctx);
 }
 static void guard_reuse_end(int pushed, PycCompiler &ctx) {
@@ -2691,6 +2697,7 @@ static void build_test_pyda(PyDAST *n, PycAST *ast, Code **code, Label *yes, Lab
       Vec<PyDAST *> later;  // ifa/216: a later operand reuses this one's loads
       for (int j = i + 1; j < nc; j++) later.add(n->children[j]);
       reused += reuse_loads_begin(n->children[i], later, ctx);
+      pyc_reuse_field_loads(n->children[i], is_and, later, true, ctx);
     }
     build_test_pyda(n->children[nc - 1], ast, code, yes, no, ctx);
     guard_reuse_end(reused, ctx);
@@ -4551,10 +4558,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
 
   switch (n->kind) {
     case PY_suite:
-      for (auto c : n->children.values()) {
-        build_if1_pyda(c, ctx);
-        if1_gen(if1, &ast->code, getAST(c, ctx)->code);
-      }
+      build_if1_statements(n, ctx, &ast->code);
       return 0;
 
     case PY_funcdef: {
@@ -4600,7 +4604,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       if (n->children.n >= 3) {
         PyDAST *body_node = n->children[2];
         if (body_node->kind == PY_suite) {
-          for (auto c : body_node->children.values()) build_if1_pyda(c, ctx);
+          build_if1_statements(body_node, ctx);
         } else {
           build_if1_pyda(body_node, ctx);
         }
@@ -4707,7 +4711,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         build_default_exprs(varargsl, ctx);
         if (def->children.n >= 3) {
           PyDAST *bn = def->children[2];
-          if (bn->kind == PY_suite) { for (auto c : bn->children.values()) build_if1_pyda(c, ctx); }
+          if (bn->kind == PY_suite) build_if1_statements(bn, ctx);
           else build_if1_pyda(bn, ctx);
         }
         gen_fun_pyda(def, def_ast, ctx);
@@ -4954,7 +4958,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
         reenter_scope_pyda(def, ctx);
         {
           PyDAST *bn = def->children.last();
-          if (bn->kind == PY_suite) { for (auto c : bn->children.values()) build_if1_pyda(c, ctx); }
+          if (bn->kind == PY_suite) build_if1_statements(bn, ctx);
           else build_if1_pyda(bn, ctx);
         }
         gen_class_pyda(def, def_ast, ctx, vector_size, derive_compare);
@@ -4972,7 +4976,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // Process body (last child = PY_suite or single stmt)
       {
         PyDAST *bn = n->children.last();
-        if (bn->kind == PY_suite) { for (auto c : bn->children.values()) build_if1_pyda(c, ctx); }
+        if (bn->kind == PY_suite) build_if1_statements(bn, ctx);
         else build_if1_pyda(bn, ctx);
       }
       gen_class_pyda(n, ast, ctx);
@@ -5434,6 +5438,7 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
           Vec<PyDAST *> later;
           for (int j = i + 1; j < nc; j++) later.add(n->children[j]);
           reused += reuse_loads_begin(n->children[i], later, ctx);
+          pyc_reuse_field_loads(n->children[i], is_and, later, true, ctx);
         }
         if1_gen(if1, &ast->code, v->code);
         Sym *t;
@@ -5893,7 +5898,12 @@ static int build_if1_pyda(PyDAST *n, PycCompiler &ctx) {
       // an @classmethod. Consumed by the PY_call trailer; every site
       // that consumes or flushes pending_member resets them.
       Sym *qual_cls = nullptr, *qual_fn = nullptr;
-      for (int i = 1; i < n->children.n; i++) {
+      int first = 1;
+      if (FieldLoad *f = ctx.field_loads.get(n)) {  // issues/226: a guard has loaded these fields
+        cur_val = f->value;
+        first = 1 + f->steps;
+      }
+      for (int i = first; i < n->children.n; i++) {
         PyDAST *trailer = n->children[i];
         if (temp_open_chain && i == 2) temp_file = cur_val;  // open(...)'s file
         if (trailer->kind == PY_attribute) {
@@ -7364,10 +7374,7 @@ int build_if1_module_pyda(PyDAST *mod, PycCompiler &ctx, Code **code) {
   void *saved_node = ctx.node;
   ctx.node = mod;
   enter_scope(ctx);  // re-enters module scope created during build_syms
-  for (auto c : mod->children.values()) {
-    build_if1_pyda(c, ctx);
-    if1_gen(if1, code, getAST(c, ctx)->code);
-  }
+  build_if1_statements(mod, ctx, code);
   // issue 011: the module's unhandled-exception block, reached by
   // module-level raises/checks with no enclosing try. Placed after
   // the module's statements behind a skip-goto so normal completion

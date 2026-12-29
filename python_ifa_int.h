@@ -94,6 +94,11 @@ struct PycTryFrame {
 
 bool is_module_data_var(Sym *s);  // python_ifa_build_if1.cc
 
+struct FieldLoad : public gc {  // issues/226: PycCompiler::field_loads
+  Sym *value;
+  int steps;  // how many of the chain's fields it covers
+};
+
 class PycCompiler : public PycCallbacks {
  public:
   // --- State (formerly PycContext) ---
@@ -182,6 +187,12 @@ class PycCompiler : public PycCallbacks {
   // reads of `reuse_var[i]` in scope `reuse_scope[i]` use `reuse_temp[i]`.
   Vec<Sym *> reuse_var, reuse_temp;
   Vec<PycScope *> reuse_scope;
+  // issues/226 (python_ifa_fieldload.cc): reads of `x.f...` that use a load a
+  // guard made, and what decides it: the fields stored outside construction,
+  // and the names some function declares `nonlocal`.
+  Map<PyDAST *, FieldLoad *> field_loads;
+  Vec<cchar *> stored_fields, nonlocal_names;
+  bool field_reuse = false;  // compute_stored_fields has run
 
   // issue 025 module subsystem phase 2: for `import X`, X is bound to
   // a module-marker Sym (is_module set). This maps that marker to the
@@ -482,6 +493,15 @@ bool pyc_is_fstring(PyDAST *n);
 extern bool pyc_program_catches;  // does user code catch exceptions?
 bool pyc_none_checked_attribute(PyDAST *power, int i, Sym *fn, PycCompiler &ctx);
 void compute_construction_set_fields(Vec<PycModule *> &mods, PycCompiler &ctx);
+// issues/226 (python_ifa_fieldload.cc): `region` runs after `test`, just
+// lowered, came out as `sense`: its reads of a field the test loaded reuse
+// that load where nothing can have changed the field. `operands`: the region
+// is the later operands of an `and` / `or`, whose truth is taken too.
+void compute_stored_fields(Vec<PycModule *> &mods, PycCompiler &ctx);
+void pyc_reuse_field_loads(PyDAST *test, bool sense, Vec<PyDAST *> &region, bool operands, PycCompiler &ctx);
+// The same for the statements after suite->children[i], an `assert` or an
+// `if` whose body always leaves.
+void pyc_reuse_field_loads_after(PyDAST *suite, int i, PycCompiler &ctx);
 bool pyc_unset_check_name(cchar *name);
 // issues/011/049: whole-program precise scan -- true if user code
 // (module top level or inside any def/lambda/method) directly raises,

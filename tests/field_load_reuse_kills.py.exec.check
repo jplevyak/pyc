@@ -1,0 +1,9 @@
+A1 no B1 A1
+B2 B9 B9 B3
+['A1', 'B0', 'B1'] ['A1', 'A2', 'B0']
+A1B9 A1 A1B9 early
+['B2', 'A3'] B5 B5 B7
+A1
+B6
+2 B4 A1 else B9
+B31 B6 A1 ['A1', 'A1'] B8
