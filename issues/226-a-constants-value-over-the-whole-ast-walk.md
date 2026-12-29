@@ -1180,4 +1180,30 @@ The 134 at pass 74 are the first settled list for shedskin with its visitor code
 shedskin calls `copy.deepcopy` on AST nodes at graph.py:696, 1479, 2262 and 2730. Next: why a copied
 `Constant` holds up to 7 types, on the state of pass 72 (it needs a checkpoint run; `f1` took none).
 A small recursive copy does not reproduce it: its analysis succeeds, and it hits
-[276](276-recursive-copy-of-nodes-with-mixed-constants.md) in codegen instead.
+[276](closed/276-recursive-copy-of-nodes-with-mixed-constants.md) in codegen instead.
+
+**The boxing group is the copies** (2026-12-29, checkpoint run `sf1`: `f1` repeated, violation counts equal
+through pass 73, checkpoints before passes 72 and 74; traces `vcon`, `why`). At pass 72 `Constant` has
+twelve CreationSets. Two hold no value, eight hold one type each, and two hold all 7: #47219 and #57094,
+both made only in `Constant.__pyc_deepcopy__`. Constants that are not copies are clean.
+
+- The method has 18 contours. The receiver of each holds 8 or 9 kinds of `Constant` together. The body makes one new
+  object and stores the copy of `self.value` in it, so the new one holds every type. 13 of the 18 also
+  take #57094 as a receiver, 12 take #47219: mixed copies are copied again.
+- The callers cannot be told apart to fix it: one call site passes all 8 or 9 (27 or 28 node classes in one
+  field), and that is so in each of them. The contour has to be split by what its receiver holds, one call
+  fanning out to several contours.
+- Route 4 sees the demand on both and declines: `KEY sets=398 groups=1`, `NO OWNER reached`, `[esblock]
+  candidates=0`. Not the futile ledger (it is empty), and not for want of sharing (16 of the 18 have more than one
+  live in-edge, up to 853). Its walk follows the NEW object back to its creation point and ends there; the
+  mix comes in through the receiver, by way of the value stored.
+- The nearest existing step, `partition_own_self`, partitions by CLASS, and `record_class_partition`
+  returns when the formal holds one class. These are several CreationSets of one class.
+- A small program with the same shape does reach the wanted state: one call with three kinds of constant is
+  bound to three `__pyc_deepcopy__` contours, one each. Which step gives it that, and why it does not here,
+  is not known yet. It is then refused by [276](closed/276-recursive-copy-of-nodes-with-mixed-constants.md).
+
+The `visit` group has a like shape: the contours with several node classes (all 28, or `{Call, Constant}`,
+or `{Return, None}`) have one or two in-edges each. There the parts are classes, which the class partition
+exists for; why it does not hold for these contours is open.
+
