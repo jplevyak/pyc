@@ -1154,3 +1154,30 @@ and 0 failed on each backend, test-ir clean, the 300 random visitors the same pr
 programs: plcfrs 1382 to 1388, sunfish 1004 to 1005, and CreationSets only in pylife. Shedskin run `f1`
 on `b` started 21:00.
 
+**`f1`: no jump at pass 49; one at 75** (same settings as `plat1`, no other change). Violations: 16,458 at pass 30, 399
+at 35, 19,468 at 36, 774 at 40, 384 at 45, 433 at 50, 378 at 56. The widest container holds 425 classes at
+pass 36 and 4 or 5 from pass 44 on, against 764 at `plat1`'s pass 49. The code analysed grows, unlike in
+the false recoveries: `append` has 565 contours at pass 51 against 458 before the old jump, total
+CreationSets 53,935 at pass 55, and some of the errors left are inside `graph.py`. TYPE_CONFL ran on
+every pass from 44 on, with stage 0's gate as it was. About 40 of the 378 violations at pass 56 are
+`ast_utils.py:166`, where some contours of `visit` still cannot name the method.
+
+**It settled at 134 violations, and then stage 5 undid it.** 113 at pass 58, 137 at 65, 134 from 71 to 74:
+TYPE_CONFL made 5, 4 and 1 contours at passes 70, 71 and 72 and nothing else had work. VIOLATION then ran
+in its own pass (73) and made 47 contours. `visit`'s violations went from 42 to 112 and the total from 134
+to 316; CS_DEF_PARTITION answered with 107 CreationSets, and pass 75 ended at 69,199, with containers of up
+to 1145 classes. Memory went to 63 GB. Stopped by hand there (log kept on `b` as `ck/f1/main_to_p75.log`).
+
+The 134 at pass 74 are the first settled list for shedskin with its visitor code reached:
+
+| violations | where |
+|---|---|
+| 60 | boxing (k6): 40 in `__pyc_deepcopy__`, 19 on a CreationSet, 1 other. By line, 54 are `ast.py:913` (`Constant.__init__`), 3 `MatchSingleton` |
+| 42 | `ast_utils.py:166`, `visit`'s method lookup: 26 k5, 16 k0 |
+| 20 | `dict.__contains__` (`__pyc__.py:5185`, 5186) |
+| 12 | `visit_Name` (graph.py:2673), `__pyc_fspath__`, `__getitem__`, `cl` (graph.py:682) |
+
+shedskin calls `copy.deepcopy` on AST nodes at graph.py:696, 1479, 2262 and 2730. Next: why a copied
+`Constant` holds up to 7 types, on the state of pass 72 (it needs a checkpoint run; `f1` took none).
+A small recursive copy does not reproduce it: its analysis succeeds, and it hits
+[276](276-recursive-copy-of-nodes-with-mixed-constants.md) in codegen instead.

@@ -116,6 +116,7 @@ many libraries but are representation decisions, taken separately.
 | [257](closed/257-the-repl-cache-outlives-the-compiler.md) | closed 2026-12-25: the REPL's cache is keyed on the compiler, and a redirected file ends. |
 | [258](closed/258-calling-a-class-taken-from-a-list.md) | closed 2026-12-25: a class known only at run time can be called, read and used in `isinstance`. |
 | [259](259-one-module-variable-for-two-loops.md) | open: a module-level variable reused by a second loop over other classes keeps the first loop's types there, and is refused. |
+| [276](276-recursive-copy-of-nodes-with-mixed-constants.md) | open: a recursive copy of nodes whose field holds several types, read by a recursive function, is refused in codegen. |
 | [260](closed/260-one-variable-holding-different-methods.md) | closed 2026-12-26: `for f in [b.g, b.h, plain]`, then `f(1)`, compiles. |
 | [261](closed/261-a-static-method-through-objects-of-several-classes.md) | closed 2026-12-26: `o.g(1)` with `g` a static or class method and `o` of several classes compiles. |
 | [262](closed/262-an-attribute-of-none-is-not-a-catchable-error.md) | closed 2026-12-26: `except AttributeError` catches an attribute read, call or store on None. |
