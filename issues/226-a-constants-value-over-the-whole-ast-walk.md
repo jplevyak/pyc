@@ -1207,3 +1207,8 @@ The `visit` group has a like shape: the contours with several node classes (all 
 or `{Return, None}`) have one or two in-edges each. There the parts are classes, which the class partition
 exists for; why it does not hold for these contours is open.
 
+**The context-matched walk could fail to end** (fixed 2026-12-29, `heap_pts` in `fa.cc`). A 70-line program that
+copies leaves of a tree and puts them back did not finish in 90 seconds, at 193 contours. `heap_pts` ("which objects
+of this container can this variable hold?") is memoized per call context, and recursive readers have thousands: 42
+pairs of variable and container were asked 40,000 times, 3 in 4 past the 4000-state bound, whose answer is "any
+object". After 16 such answers for a pair the rest of the pass now gives it at once. Test: `copies_substituted_back`.
