@@ -1275,3 +1275,6 @@ copy got its own method slots, on either path, though the dispatch plan reads th
 random copy program crashed on LLVM under `--strict`, and matched on C. Both backends now stamp the tag and store the
 slots as a constructor does, and the copy is allocated at least the size of its own version. Test:
 `copied_copy_keeps_its_version`, which fails on LLVM without the fix.
+
+**Calls on copies of several types (2026-12-30).** A call whose receiver's concrete type picks the version is no longer
+refused ([277](277-one-receiver-reaches-two-versions.md)).

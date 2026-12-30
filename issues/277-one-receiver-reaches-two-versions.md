@@ -62,3 +62,16 @@ in 3, a crash or a run-time trap in 6). None is wrong without the warning. Two s
 - For the copy: why the analysis binds one CreationSet to two contours of a method that takes little besides the
   receiver. If nothing observes a difference, they should be one contour. The same method is where shedskin's
   constants merge ([226](226-a-constants-value-over-the-whole-ast-walk.md)).
+
+## Part fixed 2026-12-30: when the object's type decides
+
+In 8 small programs refused with this message (built with the analysis changes tried for 226), no object reached two
+versions. Several concrete types of one class did, one version each, and they shared the class's run-time tag. Such a
+call is now `ARM_BY_TYPE` (`cg_build_dispatch_arm_plans`): `cg_plan_concrete_tags` gives the family's types their own
+tags, and the call gets one arm for each version. A family is split only where a call would otherwise be refused.
+
+42 random programs that copy mixed trees, `--strict`, both backends: 18 matched CPython, 1 was wrong and 23 were
+refused before this and the copied tags of 226; now 25 match, none is wrong and 17 are refused. The 300 random visitors
+and the strict corpus are unchanged. Test: `copied_types_take_their_own_version`.
+
+**Still open:** the program at the top, where one object does reach two versions, and `pair`.
