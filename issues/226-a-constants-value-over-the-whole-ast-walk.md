@@ -1233,6 +1233,37 @@ newcomer to the contour for its kind does not either.
 built in a loop, deep-copied, with `c.left = copy.deepcopy(c.right)`, then walked. TYPE_CONFL mints one contour and
 CS_DEF_PARTITION one CreationSet of `U` or `B` in every pass up to the limit of 200 (`U#2240, #2245, #2250, ...`), the
 violations grow by about 1.5 a pass, and the first error is `illegal call argument type expression illegal: C`. Here the
-ladder keeps TYPE_CONFL busy, and the repair and the per-object split starve behind it. That shedskin's passes 60 to
-72 are the same ladder is likely but not checked. A late split alone is
+ladder keeps TYPE_CONFL busy, and the repair and the per-object split starve behind it. Shedskin's passes 60 to
+72 are NOT this ladder (checked below). A late split alone is
 harmless: 7 of 8 small programs recover when it is held back 25 passes.
+
+**That ladder is fixed, and it is not shedskin's** (2026-12-29). `copy_source_cs` sent a copy back to its source's
+CreationSet only when the source had ONE of the class. Two classes that hold each other gave a new `U` and a new `B` in
+turn, each holding all the earlier ones and itself, so no copy ever went back.
+
+- *The fix.* Among several, the copy goes to the oldest CreationSet that holds, by structure, all it stores. The
+  comparison is coinductive (`cs_simulates`: a pair met again is assumed), memoizes failures and is bounded; without the
+  memo it was exponential. A parent that is older and equal keeps its copy, or two equal ones pass it back and forth.
+- *A second demand.* A copied field that cannot be represented names the formal its copy reads, when that formal holds
+  two or more CreationSets of the class that are each representable in the field and differ. It asks the content itself,
+  so no dispatch on the copy is needed. Without the "representable and differ" part, 2 of 30 random programs that
+  compiled were refused; run only when nothing else acted, it starved and fixed none of the 7 small programs.
+- *Measured.* The small programs settle in 16 to 28 passes instead of 200. 30 random copy programs under `--strict`: 11
+  match CPython, 19 refused, 0 wrong (before: 9, 20, 1). The 300 random visitors and the corpus, default and `--strict`,
+  are the same program by program. Tests: `copied_classes_that_hold_each_other`, `copied_nodes_of_mixed_values`,
+  `copied_mixed_values_read`.
+
+Shedskin (run `lf2`, an earlier version of the fix with a broader second demand) has the same error counts as before
+through pass 72, 134 there: something else keeps TYPE_CONFL busy, and the second demand waits for it. With that wait
+removed, from the state of pass 72:
+
+| pass | errors | boxing | illegal call argument |
+|---|---|---|---|
+| 72 | 134 | 60 | 7 |
+| 74 | 452 | 20 | 365 |
+| 77 | 2577 | 9 | 2501 |
+| 78 | 2798 | 0 | 2731 |
+| 79 | 3128 | 0 | 3061 |
+
+So the split removes every boxing error, and what is left to fix is the calls it leaves without a contour that takes
+their argument. They are on the class lines of `ast.py` (`IfExp`, `Slice`, `DictComp`, `Call`, ...).
