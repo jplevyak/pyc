@@ -2993,10 +2993,12 @@ static inline _CG_list _CG_tuple_getslice_internal(_CG_list v, uint32 size, int3
 // runtime, and copying the whole block is exactly the shallow-copy
 // semantics P_prim_copy wants (issues/029: __deepcopy__ receivers
 // unioning original+copy CSs of one class).
-inline void *_CG_prim_copy_any(void *p) {
+// `dst_sz` is the size of the copy's own type, 0 when it has none: another
+// version of the class may hold more than the one copied.
+inline void *_CG_prim_copy_any(void *p, size_t dst_sz) {
   if (!p) return p;
   size_t sz = GC_size(p);
-  void *x = GC_MALLOC(sz);
+  void *x = GC_MALLOC(sz > dst_sz ? sz : dst_sz);
   memcpy(x, p, sz);
   return x;
 }

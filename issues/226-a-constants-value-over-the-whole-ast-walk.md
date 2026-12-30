@@ -1267,3 +1267,11 @@ removed, from the state of pass 72:
 
 So the split removes every boxing error, and what is left to fix is the calls it leaves without a contour that takes
 their argument. They are on the class lines of `ast.py` (`IfExp`, `Slice`, `DictComp`, `Call`, ...).
+
+**A copy kept its source's version** (fixed 2026-12-30, code generation only). Where the source of a copy could be one of
+several versions of a class, `_CG_prim_copy_any` copied its bytes and left the new object with the source's type tag. No
+copy got its own method slots, on either path, though the dispatch plan reads them as installed
+(`cg_new_to_val_map` has the entries). So copying a copy, or testing its class, could run another version's code: a
+random copy program crashed on LLVM under `--strict`, and matched on C. Both backends now stamp the tag and store the
+slots as a constructor does, and the copy is allocated at least the size of its own version. Test:
+`copied_copy_keeps_its_version`, which fails on LLVM without the fix.
