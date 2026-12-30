@@ -1212,3 +1212,27 @@ copies leaves of a tree and puts them back did not finish in 90 seconds, at 193 
 of this container can this variable hold?") is memoized per call context, and recursive readers have thousands: 42
 pairs of variable and container were asked 40,000 times, 3 in 4 past the 4000-state bound, whose answer is "any
 object". After 16 such answers for a pair the rest of the pass now gives it at once. Test: `copies_substituted_back`.
+
+**Why the copied Constants never separate** (2026-12-29, experiments on the state of pass 72 by plugin; `pcs*.cc` on
+`b`). The per-object split of a formal (`per_cs_formals`, UNTAGGED_DISPATCH) is the step that would do it, and it
+never acts:
+
+- It needs an idle pass, and TYPE_CONFL acts in every one from 60 to 72. The stall guard's extra pass (the experiment
+  in the shedskin tree) then goes to VIOLATION.
+- It is skipped when any CreationSet with two creation points holds two of the values. For all 18 contours 18
+  unrelated ones do (8 lists, the two mixed Constants, ...), and route 4 declines them.
+
+Forced at pass 72, it gives 7 contours of one kind each, and boxing errors go from 60 to 11. Then a second problem:
+calls that passed one mixed Constant now pass the other, which no contour's filter takes (2154 `illegal call argument`
+errors, 2239 in all). `repair_filtered_edge_coverage` exists for that and also waits for an idle TYPE_CONFL. The jump
+of `f1` at pass 75 begins with the same errors on the same lines. Repairing every pass from the plugin does not
+settle: each new contour's copies get a new CreationSet, which needs a contour (errors 419, then 2800). Sending a
+newcomer to the contour for its kind does not either.
+
+**A small program does the same thing**, on the committed compiler: a tree of `B(left, right)`, `U(x)` and `C(value)`
+built in a loop, deep-copied, with `c.left = copy.deepcopy(c.right)`, then walked. TYPE_CONFL mints one contour and
+CS_DEF_PARTITION one CreationSet of `U` or `B` in every pass up to the limit of 200 (`U#2240, #2245, #2250, ...`), the
+violations grow by about 1.5 a pass, and the first error is `illegal call argument type expression illegal: C`. Here the
+ladder keeps TYPE_CONFL busy, and the repair and the per-object split starve behind it. That shedskin's passes 60 to
+72 are the same ladder is likely but not checked. A late split alone is
+harmless: 7 of 8 small programs recover when it is held back 25 passes.
